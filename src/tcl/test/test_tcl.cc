@@ -107,7 +107,7 @@ BOOST_AUTO_TEST_CASE(foreach_walks_a_list) {
     (void)interp.eval("set total 0\nforeach x {1 2 3 4} { incr total $x }");
     BOOST_TEST(interp.getVariable("total").asInt() == 10);
     (void)interp.eval("set joined {}\nforeach {k v} {a 1 b 2} { lappend joined $k$v }");
-    BOOST_TEST(interp.getVariable("joined").asString() == "{a1 b2}");
+    BOOST_TEST(interp.getVariable("joined").asString() == "a1 b2");
 }
 
 BOOST_AUTO_TEST_CASE(a_multiline_script_is_separated_by_newlines) {
@@ -124,6 +124,90 @@ BOOST_AUTO_TEST_CASE(comments_and_continuations_do_not_become_commands) {
     BOOST_CHECK_THROW(interp.eval("set a 1 # trailing"), Error);
     (void)interp.eval("set list {}\nlappend list \\\n    2\n");
     BOOST_TEST(interp.getVariable("list").asList().size() == 1);
+}
+
+BOOST_AUTO_TEST_CASE(a_word_is_substituted_once) {
+    Interpreter interp;
+    (void)interp.eval("set a {$nosuch [nosuch]}; set b $a; set c \"<$a>\"");
+    BOOST_TEST(interp.getVariable("b").asString() == "$nosuch [nosuch]");
+    BOOST_TEST(interp.getVariable("c").asString() == "<$nosuch [nosuch]>");
+    BOOST_TEST(interp.eval(R"(set d "\$5 [string length "a b"]")").asString() == "$5 3");
+    BOOST_TEST(interp.eval("set v 1.10; set w \"$v 007\"").asString() == "1.10 007");
+    BOOST_TEST(interp.eval("if {1} { set e \"a\\tb\" }").asString() == "a\tb");
+}
+
+BOOST_AUTO_TEST_CASE(comments_may_hold_anything) {
+    Interpreter interp;
+    (void)interp.eval("#no space\n# don't { \" [\nset a 1");
+    BOOST_TEST(interp.getVariable("a").asInt() == 1);
+}
+
+BOOST_AUTO_TEST_CASE(lists_keep_elements_that_hold_spaces_and_braces) {
+    Interpreter interp;
+    BOOST_TEST(interp.eval("llength {{a b} {c d}}").asInt() == 2);
+    BOOST_TEST(interp.eval("lindex {{a b} {c d}} 1").asString() == "c d");
+    BOOST_TEST(interp.eval("list {a b} {} c").asString() == "{a b} {} c");
+    for (const std::string odd : {"x{y", "a \\ b", "\"q\" $z", "}"}) {
+        const std::string text = Value::list({Value::string(odd), Value::string("z")}).asString();
+        const std::vector<Value> back = Value::string(text).asList();
+        BOOST_REQUIRE(back.size() == 2U);
+        BOOST_TEST(back.front().asString() == odd);
+    }
+    BOOST_CHECK_THROW((void)interp.eval("llength \"{a\""), Error);
+}
+
+BOOST_AUTO_TEST_CASE(expr_compares_strings_and_stops_when_the_answer_is_known) {
+    Interpreter interp;
+    (void)interp.eval("set name simpl; set n 0");
+    BOOST_TEST(interp.eval(R"(expr {$name == "simpl"})").asBool());
+    BOOST_TEST(!interp.eval(R"(expr {$name == "abacus"})").asBool());
+    BOOST_TEST(interp.eval("expr {$name ne {abacus} && $n eq 0}").asBool());
+    BOOST_TEST(!interp.eval("expr {$n != 0 && 1 / $n > 2 && [nosuch]}").asBool());
+    BOOST_TEST(interp.eval("expr {1 || $missing}").asBool());
+    BOOST_TEST(interp.eval("expr {[llength {a b}] * 2 - -1}").asInt() == 5);
+    BOOST_TEST(interp.eval("expr {10 - 3 - 2}").asInt() == 5);
+    BOOST_TEST(interp.eval("expr {-7 % 3}").asInt() == 2);
+    BOOST_TEST(interp.eval("expr {9223372036854775807 % -1}").asInt() == 0);
+    BOOST_TEST(interp.eval("expr {int(7 / 2)}").isInt());
+    (void)interp.eval("set flag 0");
+    BOOST_TEST(!interp.eval("expr {$flag}").asBool());
+}
+
+BOOST_AUTO_TEST_CASE(a_malformed_expression_is_an_error) {
+    Interpreter interp;
+    for (const std::string text : {"abs()", "min()", "max(1", "pow(2)", "(1", "1 +", "1 2", "1 / 0",
+                                   "1 % 0", "nosuch(1)", "1abc", "", "\"a\" + 1"}) {
+        BOOST_CHECK_THROW((void)interp.eval("expr {" + text + "}"), Error);
+    }
+}
+
+BOOST_AUTO_TEST_CASE(string_takes_the_pattern_first_as_tcl_does) {
+    Interpreter interp;
+    BOOST_TEST(interp.eval("string match ad* adaptec1").asBool());
+    BOOST_TEST(!interp.eval("string match adaptec1 ad*").asBool());
+    BOOST_TEST(interp.eval("string first b abcb").asInt() == 1);
+    BOOST_TEST(interp.eval("string last b abcb").asInt() == 3);
+    BOOST_TEST(interp.eval("string first z abc").asInt() == -1);
+    BOOST_TEST(interp.eval("string toupper aBc").asString() == "ABC");
+    BOOST_TEST(interp.eval("string trim {  a b }").asString() == "a b");
+    BOOST_CHECK_THROW((void)interp.eval("string match a"), Error);
+}
+
+BOOST_AUTO_TEST_CASE(a_script_that_sources_itself_is_stopped) {
+    ScriptFile script("");
+    std::ofstream(script.getStr()) << "source " << script.getStr();
+    Interpreter interp;
+    BOOST_CHECK_THROW((void)interp.evalFile(script.getStr()), Error);
+    BOOST_TEST(interp.eval("set a 1").asInt() == 1);
+}
+
+BOOST_AUTO_TEST_CASE(an_unfinished_script_is_recognised) {
+    for (const std::string text : {"if {1} {", "puts \"a", "set a [list b", "set a \\\n"}) {
+        BOOST_TEST(!isCompleteScript(text), text);
+    }
+    for (const std::string text : {"set a 1", "puts {a \"b}", "# it's {", "set a {b}c"}) {
+        BOOST_TEST(isCompleteScript(text), text);
+    }
 }
 
 BOOST_AUTO_TEST_CASE(a_failure_stops_the_script) {
@@ -317,11 +401,12 @@ BOOST_AUTO_TEST_CASE(component_names_round_trip) {
 
 BOOST_AUTO_TEST_CASE(help_describes_every_registered_command) {
     Interpreter interpreter;
-    interpreter.registerCommand({.name = "greet", .usage = "greet <who>", .summary = "say hello"},
-                                [](Interpreter &self, const Arguments &args, Value &result) -> int {
-                                    result =
-                                        Value::string("hello " + self.substitute(args[1].text));
-                                    return 0;
+    interpreter.registerCommand({.name = "greet",
+                                 .usage = "greet <who>",
+                                 .summary = "say hello",
+                                 .arity = {.min = 1, .max = 1}},
+                                [](Interpreter &, Arguments args) {
+                                    return Value::string("hello " + args[0].asString());
                                 });
     const std::string all = interpreter.eval("help").asString();
     BOOST_TEST(all.find("greet <who>") != std::string::npos);
@@ -336,6 +421,7 @@ BOOST_AUTO_TEST_CASE(help_describes_every_registered_command) {
     BOOST_TEST(interpreter.eval("help foreach").asString().starts_with("foreach <var>"));
     BOOST_TEST(interpreter.eval("set h -h").asString() == "-h");
     BOOST_CHECK_THROW((void)interpreter.eval("help nonesuch"), Error);
+    BOOST_CHECK_THROW((void)interpreter.eval("greet"), Error);
     BOOST_TEST(TclMgr::getInstance()
                    .interpreter.eval("help add_option")
                    .asString()

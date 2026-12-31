@@ -1,122 +1,72 @@
 #pragma once
 
-#include <cstdint>
+#include "tcl/kt_tclParser.h"
+#include "tcl/kt_tclValue.h"
+
+#include <cstddef>
 #include <functional>
+#include <limits>
 #include <map>
-#include <optional>
-#include <set>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace ktplace::tcl {
 
-class Value {
-public:
-    enum class Kind { Int, Double, Bool, List, String };
-
-    Value() = default;
-
-    [[nodiscard]] static Value integer(std::int64_t value);
-    [[nodiscard]] static Value real(double value);
-    [[nodiscard]] static Value boolean(bool value);
-    [[nodiscard]] static Value list(std::vector<Value> items);
-    [[nodiscard]] static Value string(std::string text);
-
-    [[nodiscard]] Kind getKind() const noexcept {
-        return kindOf;
-    }
-    [[nodiscard]] bool isInt() const noexcept {
-        return kindOf == Kind::Int;
-    }
-    [[nodiscard]] bool isDouble() const noexcept {
-        return kindOf == Kind::Double;
-    }
-    [[nodiscard]] bool isList() const noexcept {
-        return kindOf == Kind::List;
-    }
-
-    [[nodiscard]] std::int64_t asInt() const noexcept;
-    [[nodiscard]] double asDouble() const noexcept;
-    [[nodiscard]] bool asBool() const noexcept;
-    [[nodiscard]] const std::vector<Value> &asList() const noexcept;
-    [[nodiscard]] std::string asString() const;
-
-private:
-    Kind kindOf = Kind::String;
-    std::int64_t intValue = 0;
-    double doubleValue = 0.0;
-    bool boolValue = false;
-    std::vector<Value> listValue;
-    std::string stringValue;
-};
-
-class Error {
-public:
-    explicit Error(std::string text) : message(std::move(text)) {}
-
-    [[nodiscard]] const std::string &what() const noexcept {
-        return message;
-    }
-
-private:
-    std::string message;
-};
-
-struct Word {
-    std::string text;
-    bool literal = false;
-};
-
-using Arguments = std::vector<Word>;
-
 class Interpreter;
 
-using Command = std::function<int(Interpreter &, const Arguments &, Value &)>;
+using Arguments = std::span<const Value>;
+using Command = std::function<Value(Interpreter &, Arguments)>;
 
-struct CommandHelp {
+struct Arity {
+    static constexpr std::size_t unlimited = std::numeric_limits<std::size_t>::max();
+
+    std::size_t min = 0;
+    std::size_t max = 0;
+};
+
+struct CommandSpec {
     std::string name;
     std::string usage;
     std::string summary;
+    Arity arity;
 };
 
 class Interpreter {
 public:
     Interpreter();
 
-    [[nodiscard]] Value eval(const std::string &script, int depth = 0);
-    [[nodiscard]] Value evalFile(const std::string &path);
+    Value eval(std::string_view script);
+    Value evalFile(const std::string &path);
 
-    void registerCommand(CommandHelp help, Command command);
+    void registerCommand(CommandSpec spec, Command command);
+    [[nodiscard]] std::vector<Value> getCommandNames() const;
     [[nodiscard]] std::string getHelpText(const std::string &name = {}) const;
-    [[nodiscard]] const std::map<std::string, Command> &getCommands() const noexcept;
 
     void setVariable(const std::string &name, Value value);
     void unsetVariable(const std::string &name);
-    [[nodiscard]] Value getVariable(const std::string &name) const;
-    [[nodiscard]] bool hasVariable(const std::string &name) const noexcept;
+    [[nodiscard]] const Value &getVariable(const std::string &name) const;
+    [[nodiscard]] bool hasVariable(const std::string &name) const;
 
-    [[nodiscard]] std::string substitute(const std::string &text, int depth = 0);
-
-    [[nodiscard]] std::vector<Value> splitList(const std::string &text) const;
+    [[nodiscard]] Value getValue(const Part &part);
+    [[nodiscard]] Value getValue(const ParsedWord &word);
 
 private:
-    void installBuiltins();
-    [[nodiscard]] Value run(const Arguments &args, int depth);
-    [[nodiscard]] std::size_t matchBracket(const std::string &script, std::size_t open) const;
-    [[nodiscard]] std::vector<std::string> parseListNames(const std::string &text) const;
+    struct CommandEntry {
+        CommandSpec spec;
+        Command run;
+        bool isBuiltin = false;
+    };
 
-    std::map<std::string, Command> commandTable;
-    std::map<std::string, CommandHelp> helpTable;
-    std::set<std::string> builtinNames;
-    std::map<std::string, Value> variableTable;
-    std::string currentCommand;
+    Value run(const ParsedScript &script);
+    Value run(const ParsedCommand &command);
+
+    std::map<std::string, CommandEntry> commands;
+    std::map<std::string, Value> variables;
+    int depth = 0;
 };
 
-[[nodiscard]] bool isGlobMatch(const std::string &pattern, const std::string &text);
-
-[[nodiscard]] bool isIntegerLiteral(const std::string &text);
-[[nodiscard]] bool isDoubleLiteral(const std::string &text);
-
-[[nodiscard]] Value parseLiteral(const std::string &text);
+void registerBuiltins(Interpreter &interpreter);
 
 }  // namespace ktplace::tcl

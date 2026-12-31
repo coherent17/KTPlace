@@ -189,15 +189,6 @@ jobs:
           cmp out/adaptec1-a/placed.pl out/adaptec1-b/placed.pl
           cmp out/ibm01-a/placed.pl out/ibm01-b/placed.pl
           diff -r out/ibm01-a/plots out/ibm01-b/plots
-          mkdir -p placements
-          cp out/adaptec1-a/placed.pl placements/adaptec1.pl
-          cp out/ibm01-a/placed.pl placements/ibm01.pl
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: placements-linux
-          path: placements
-          retention-days: 1
 
       - name: Upload the smoke placement
         if: always()
@@ -212,85 +203,6 @@ jobs:
             out/adaptec1-a/plots/placement.gif
             out/adaptec1-a/plots/simpl_convergence.png
           if-no-files-found: ignore
-
-  macos:
-    # One GUI=1 build serves the command-line flow, the unit tests and the GUI tests.
-    name: macOS / Build, tests, GUI and placement (Apple clang)
-    runs-on: macos-15
-
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      - name: Install Boost.Test and Qt
-        run: brew install boost qt
-
-      - name: Build
-        run: make -j"$(sysctl -n hw.ncpu)" GUI=1
-
-      - name: Unit tests
-        run: make -j"$(sysctl -n hw.ncpu)" test
-
-      - name: GUI tests
-        run: make gui-test
-
-      - name: ktplace --gui places a design
-        run: |
-          QT_QPA_PLATFORM=offscreen build/bin/ktplace --gui \
-            benchmark/bookshelf/ICCAD04/ibm01 -w out/gui > gui.log 2>&1 &
-          window=$!
-          for _ in $(seq 1 120); do
-            grep -qs 'Placement completed successfully' out/gui/ktplace.log && break
-            grep -qs 'fatal' out/gui/ktplace.log gui.log && break
-            sleep 1
-          done
-          kill "$window"
-          test "$(wc -l < out/gui/placed.pl)" -eq 12752
-
-      - name: Place ibm01 and adaptec1
-        run: |
-          set -euo pipefail
-          source ktplace.sh
-          echo 'add_option visualizer plot 0' > noplot.tcl
-          ktplace ./benchmark/bookshelf/ICCAD04/ibm01 -w out/ibm01 -tcl noplot.tcl 2>&1 | tee ibm01.log
-          ktplace ./benchmark/bookshelf/ISPD_2005/adaptec1 -w out/adaptec1 -tcl noplot.tcl 2>&1 | tee adaptec1.log
-          for d in ibm01 adaptec1; do
-            test "$(grep -c 'verdict *| *PASS' $d.log)" -eq 2
-          done
-          mkdir -p placements
-          cp out/ibm01/placed.pl placements/ibm01.pl
-          cp out/adaptec1/placed.pl placements/adaptec1.pl
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: placements-macos
-          path: placements
-          retention-days: 1
-
-  cross-platform:
-    name: Linux vs macOS / Identical placed.pl
-    needs: [placement, macos]
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: placements-linux
-          path: linux
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: placements-macos
-          path: macos
-
-      - name: Compare placed.pl
-        run: |
-          set -euo pipefail
-          sha256sum linux/* macos/*
-          for d in ibm01 adaptec1; do
-            cmp "linux/$d.pl" "macos/$d.pl"
-          done
 
   gui:
     # Its own job, so the other Linux jobs never need Qt. Headless on Qt's

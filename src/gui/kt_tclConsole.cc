@@ -1,5 +1,6 @@
 #include "gui/kt_tclConsole.h"
 
+#include "gui/kt_logView.h"
 #include "util/kt_history.h"
 
 #include <QFontDatabase>
@@ -7,7 +8,6 @@
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QTextCharFormat>
-#include <QTextCursor>
 #include <QVBoxLayout>
 
 namespace ktplace::gui {
@@ -77,13 +77,7 @@ void TclConsole::append(const QString &text, Kind kind) {
     } else if (kind == Kind::Error) {
         format.setForeground(errorColour);
     }
-    QTextCursor cursor(pImpl->output->document());
-    cursor.movePosition(QTextCursor::End);
-    if (!pImpl->output->document()->isEmpty()) {
-        cursor.insertBlock();
-    }
-    cursor.insertText(text, format);
-    pImpl->output->ensureCursorVisible();
+    appendLine(*pImpl->output, text, format);
 }
 
 void TclConsole::setBusy(bool busy) {

@@ -5,7 +5,6 @@
 
 #include "datamodel/kt_dm.h"
 #include "datamodel/kt_optionDb.h"
-#include "tcl/kt_tcl.h"
 #include "util/kt_log.h"
 #include "util/kt_scopedTimer.h"
 
@@ -22,6 +21,16 @@ namespace ktplace::gui {
 namespace {
 
 struct StopRequested {};
+
+kt_option getOptions(const RunRequest &request) {
+    kt_option options;
+    options.inputPath = request.design;
+    options.workDir = request.workDir;
+    options.mode = Mode::Gui;
+    std::error_code failure;
+    std::filesystem::create_directories(options.workDir, failure);
+    return options;
+}
 
 }  // namespace
 
@@ -40,7 +49,8 @@ public:
 
     void openSession();
     void beginSession(const RunRequest &request);
-    void launch(std::function<RunResult()> job);
+    void launch(std::function<RunResult()> job, bool fromConsole = false);
+    static RunResult attempt(const std::function<RunResult()> &job, bool fromConsole);
     RunResult load(const RunRequest &request);
     RunResult evaluate(const std::string &command, const RunRequest &request);
 
@@ -99,92 +109,62 @@ void Runner::Impl::openSession() {
 
 RunResult Runner::Impl::place(const RunRequest &request) {
     OptionDb::getInstance().clear();
-    const bool reuseSession = session && session->isFreshlyLoaded(request.design);
-    if (!reuseSession) {
+    if (!session || !session->isFreshlyLoaded(request.design)) {
         TimerRegistry::getInstance().reset();
-    }
-
-    kt_option options;
-    options.inputPath = request.design;
-    options.workDir = request.workDir;
-    options.tclFile = request.script;
-    options.mode = Mode::Gui;
-
-    std::error_code ec;
-    std::filesystem::create_directories(options.workDir, ec);
-    if (!reuseSession) {
         openSession();
     }
-    RunResult result;
-    try {
-        session->run(options);
-        result = {.outcome = RunResult::Outcome::Placed, .message = options.getOutputPath()};
-        ktlog.echo("Placement completed successfully!");
-    } catch (const StopRequested &) {
-        result = {RunResult::Outcome::Stopped, "stopped"};
-        ktlog.warning("run stopped before it finished; nothing was written");
-    } catch (const FatalError &error) {
-        result = {RunResult::Outcome::Failed, error.what()};
-    } catch (const std::exception &error) {
-        result = {RunResult::Outcome::Failed, error.what()};
-        ktlog.warning("run failed: {}", error.what());
-    }
-    return result;
+    kt_option options = getOptions(request);
+    options.tclFile = request.script;
+    session->run(options);
+    ktlog.echo("Placement completed successfully!");
+    return {.outcome = RunResult::Outcome::Placed, .message = options.getOutputPath()};
 }
 
 void Runner::Impl::beginSession(const RunRequest &request) {
     OptionDb::getInstance().clear();
-    kt_option options;
-    options.inputPath = request.design;
-    options.workDir = request.workDir;
-    options.mode = Mode::Gui;
-    std::error_code ec;
-    std::filesystem::create_directories(options.workDir, ec);
     openSession();
-    session->begin(options);
+    session->begin(getOptions(request));
 }
 
 RunResult Runner::Impl::load(const RunRequest &request) {
     session.reset();
     beginSession(request);
-    try {
-        session->readDesign(request.design);
-        return {.outcome = RunResult::Outcome::Loaded, .message = request.design};
-    } catch (const FatalError &error) {
-        return {RunResult::Outcome::Failed, error.what()};
-    } catch (const std::exception &error) {
-        return {RunResult::Outcome::Failed, error.what()};
-    }
+    session->readDesign(request.design);
+    return {.outcome = RunResult::Outcome::Loaded, .message = request.design};
 }
 
 RunResult Runner::Impl::evaluate(const std::string &command, const RunRequest &request) {
     if (!session) {
         beginSession(request);
     }
+    return {.outcome = RunResult::Outcome::Evaluated, .message = session->evaluate(command)};
+}
+
+RunResult Runner::Impl::attempt(const std::function<RunResult()> &job, bool fromConsole) {
     RunResult result;
-    result.fromConsole = true;
     try {
-        result.message = session->evaluate(command);
-        result.outcome = RunResult::Outcome::Evaluated;
-    } catch (const tcl::Error &error) {
-        result.message = error.what();
+        result = job();
     } catch (const StopRequested &) {
-        result = {RunResult::Outcome::Stopped, "stopped", true};
+        result = {.outcome = RunResult::Outcome::Stopped, .message = "stopped"};
+        ktlog.warning("stopped before it finished; nothing was written");
     } catch (const FatalError &error) {
         result.message = error.what();
     } catch (const std::exception &error) {
         result.message = error.what();
+        if (!fromConsole) {
+            ktlog.warning("run failed: {}", error.what());
+        }
     }
+    result.fromConsole = fromConsole;
     return result;
 }
 
-void Runner::Impl::launch(std::function<RunResult()> job) {
+void Runner::Impl::launch(std::function<RunResult()> job, bool fromConsole) {
     join();
     stopRequested = false;
     framePending->store(false);
-    thread.reset(QThread::create([this, job = std::move(job)] {
-        const RunResult result = job();
-        post([onFinished = callbacks.finished, result] {
+    thread.reset(QThread::create([this, job = std::move(job), fromConsole] {
+        post([onFinished = callbacks.finished, result = attempt(job, fromConsole)] {
             if (onFinished) {
                 onFinished(result);
             }
@@ -227,9 +207,11 @@ bool Runner::execute(const std::string &command, const RunRequest &request) {
     if (isRunning()) {
         return false;
     }
-    pImpl->launch([impl = pImpl.get(), command, request] {
-        return impl->evaluate(command, request);
-    });
+    pImpl->launch(
+        [impl = pImpl.get(), command, request] {
+            return impl->evaluate(command, request);
+        },
+        true);
     return true;
 }
 

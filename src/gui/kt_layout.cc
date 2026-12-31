@@ -2,11 +2,11 @@
 
 #include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
+#include "util/kt_glob.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <span>
 #include <utility>
 
@@ -127,51 +127,51 @@ bool LayoutFrame::isDrawable() const {
 }
 
 BBox LayoutFrame::getCellBounds(std::uint32_t cell) const {
-    return BBox(Point(x[cell], y[cell]),
-                Point(x[cell] + geometry->width[cell], y[cell] + geometry->height[cell]));
+    return BBox::of(x[cell], y[cell], geometry->width[cell], geometry->height[cell]);
 }
 
-std::optional<BBox> LayoutFrame::getCellsBounds(std::span<const std::uint32_t> cells) const {
-    std::optional<BBox> box;
+BBox LayoutFrame::getCellsBounds(std::span<const std::uint32_t> cells) const {
+    BBox box = BBox::getEmpty();
     for (const std::uint32_t cell : cells) {
-        const BBox own = getCellBounds(cell);
-        if (box) {
-            box->extend(own);
-        } else {
-            box = own;
-        }
+        box.extend(getCellBounds(cell));
     }
     return box;
 }
 
-std::optional<BBox> LayoutFrame::getNetBounds(std::uint32_t net) const {
+BBox LayoutFrame::getNetBounds(std::uint32_t net) const {
     const LayoutGeometry &g = *geometry;
-    std::optional<BBox> box;
+    BBox box = BBox::getEmpty();
     for (std::uint32_t pin = g.netPinStart[net]; pin < g.netPinStart[net + 1]; ++pin) {
         const std::uint32_t owner = g.pinCell[pin];
-        const double px = x[owner] + g.pinDx[pin];
-        const double py = y[owner] + g.pinDy[pin];
-        if (box) {
-            box->extend(px, py);
-        } else {
-            box = BBox(Point(px, py), Point(px, py));
-        }
+        box.extend(x[owner] + g.pinDx[pin], y[owner] + g.pinDy[pin]);
     }
     return box;
 }
 
-std::optional<BBox> LayoutFrame::getNetsBounds(std::span<const std::uint32_t> nets) const {
-    std::optional<BBox> box;
+BBox LayoutFrame::getNetsBounds(std::span<const std::uint32_t> nets) const {
+    BBox box = BBox::getEmpty();
     for (const std::uint32_t net : nets) {
-        if (const std::optional<BBox> own = getNetBounds(net)) {
-            if (box) {
-                box->extend(*own);
-            } else {
-                box = own;
-            }
-        }
+        box.extend(getNetBounds(net));
     }
     return box;
+}
+
+RoutingDemand LayoutFrame::getDemand(std::size_t binsAcross) const {
+    const LayoutGeometry &g = *geometry;
+    return getRoutingDemand(g.netPinStart, g.pinCell, g.pinDx, g.pinDy, x, y, g.die, binsAcross);
+}
+
+std::vector<std::uint32_t> matchNames(const std::vector<std::string> &names,
+                                      std::span<const std::string> patterns) {
+    std::vector<std::uint32_t> found;
+    for (std::uint32_t id = 0; id < names.size(); ++id) {
+        if (std::ranges::any_of(patterns, [&name = names[id]](const std::string &pattern) {
+                return isGlobMatch(pattern, name);
+            })) {
+            found.push_back(id);
+        }
+    }
+    return found;
 }
 
 }  // namespace ktplace::gui

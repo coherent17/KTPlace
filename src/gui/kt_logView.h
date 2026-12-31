@@ -3,8 +3,11 @@
 #include "util/kt_log.h"
 
 #include <QPlainTextEdit>
+#include <QTextCharFormat>
 
 namespace ktplace::gui {
+
+void appendLine(QPlainTextEdit &target, const QString &line, const QTextCharFormat &format);
 
 class LogView : public QPlainTextEdit {
 public:

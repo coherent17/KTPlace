@@ -1,6 +1,5 @@
 #pragma once
 
-#include "datamodel/kt_optionDb.h"
 #include "tcl/kt_tcl.h"
 
 #include <string>
@@ -15,12 +14,7 @@ public:
 
     void loadScript(const std::string &path);
 
-    void registerCommand(tcl::CommandHelp help, tcl::Command command);
-
-    tcl::Interpreter interpreter;
-
-private:
-    void installCommands();
+    Interpreter interpreter;
 };
 
 }  // namespace ktplace::tcl

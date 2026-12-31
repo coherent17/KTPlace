@@ -12,7 +12,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -42,6 +41,9 @@ QString getNumber(double value) {
 }
 
 QString getBoundsText(const BBox &box) {
+    if (box.isEmpty()) {
+        return {};
+    }
     return QStringLiteral("(%1, %2) to (%3, %4)")
         .arg(getNumber(box.lowerLeft.x), getNumber(box.lowerLeft.y), getNumber(box.upperRight.x),
              getNumber(box.upperRight.y));
@@ -85,8 +87,7 @@ public:
 
     void updateNetValues(const LayoutFrame &frame) {
         for (int row = 0; row < nets->rowCount(); ++row) {
-            const std::optional<BBox> box = frame.getNetBounds(getNetInRow(row));
-            const double hpwl = box ? box->getHalfPerimeter() : 0.0;
+            const double hpwl = frame.getNetBounds(getNetInRow(row)).getHalfPerimeter();
             if (auto *item = dynamic_cast<NumericItem *>(nets->item(row, 2))) {
                 item->setValue(hpwl, getNumber(hpwl));
             }
@@ -128,8 +129,7 @@ public:
         for (int row = 0; row < static_cast<int>(ids.size()); ++row) {
             const std::uint32_t net = ids[static_cast<std::size_t>(row)];
             const std::uint32_t pins = geometry.netPinStart[net + 1] - geometry.netPinStart[net];
-            const std::optional<BBox> box = frame.getNetBounds(net);
-            const double hpwl = box ? box->getHalfPerimeter() : 0.0;
+            const double hpwl = frame.getNetBounds(net).getHalfPerimeter();
             auto *name = new QTableWidgetItem(QString::fromStdString(geometry.netName[net]));
             name->setData(netIdRole, net);
             nets->setItem(row, 0, name);
@@ -186,7 +186,6 @@ public:
             area += static_cast<double>(geometry.width[cell]) * geometry.height[cell];
         }
         heading->setText(QStringLiteral("%1 cells selected").arg(cells.size()));
-        const std::optional<BBox> box = frame.getCellsBounds(cells);
         const auto count = [&counts](CellKind kind) {
             return QString::number(counts[static_cast<std::size_t>(kind)]);
         };
@@ -196,7 +195,7 @@ public:
             {getKindName(CellKind::Macro), count(CellKind::Macro)},
             {getKindName(CellKind::Pad), count(CellKind::Pad)},
             {QStringLiteral("Total area"), getNumber(area)},
-            {QStringLiteral("BBox"), box ? getBoundsText(*box) : QString()},
+            {QStringLiteral("BBox"), getBoundsText(frame.getCellsBounds(cells))},
         }};
         setProperties(rows);
         setNets(frame, {});
@@ -210,15 +209,12 @@ public:
         double hpwl = 0.0;
         for (const std::uint32_t net : ids) {
             pins += geometry.netPinStart[net + 1] - geometry.netPinStart[net];
-            if (const std::optional<BBox> box = frame.getNetBounds(net)) {
-                hpwl += box->getHalfPerimeter();
-            }
+            hpwl += frame.getNetBounds(net).getHalfPerimeter();
         }
-        const std::optional<BBox> box = frame.getNetsBounds(ids);
         const std::array<std::pair<QString, QString>, 3> rows{{
             {QStringLiteral("Pins"), QString::number(pins)},
             {QStringLiteral("HPWL"), getNumber(hpwl)},
-            {QStringLiteral("BBox"), box ? getBoundsText(*box) : QString()},
+            {QStringLiteral("BBox"), getBoundsText(frame.getNetsBounds(ids))},
         }};
         setProperties(rows);
         setNets(frame, ids);
