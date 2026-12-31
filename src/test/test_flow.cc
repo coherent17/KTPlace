@@ -565,7 +565,7 @@ BOOST_AUTO_TEST_CASE(keep_snapshots_leaves_the_snapshot_file) {
     BOOST_TEST(fs::exists(fs::path(options.getPlotDir()) / "snapshots.ktsnap"));
 }
 
-BOOST_AUTO_TEST_CASE(an_observer_sees_every_commit_and_the_stage_frames_without_plots) {
+BOOST_AUTO_TEST_CASE(the_hooks_see_every_commit_and_the_stage_frames_without_plots) {
     const ScratchDir dir("observed");
     writeBookshelfDesign(dir);
     const kt_option options = getOptionsFor(dir, getDesignDir(dir).string());
@@ -576,17 +576,15 @@ BOOST_AUTO_TEST_CASE(an_observer_sees_every_commit_and_the_stage_frames_without_
     std::size_t frames = 0;
     std::size_t frameSize = 0;
     FlowMgr flow;
-    flow.observe({.committed =
-                      [&](std::string_view stage, const ktDM &db) {
-                          stages.emplace_back(stage);
-                          cells = db.getNumCells();
-                      },
-                  .frame =
-                      [&](std::string_view, const std::vector<float> &x,
-                          const std::vector<float> &y, double) {
-                          ++frames;
-                          frameSize = std::min(x.size(), y.size());
-                      }});
+    flow.setCommitHook([&](std::string_view stage, const ktDM &db) {
+        stages.emplace_back(stage);
+        cells = db.getNumCells();
+    });
+    flow.setFrameHook(
+        [&](std::string_view, const std::vector<float> &x, const std::vector<float> &y, double) {
+            ++frames;
+            frameSize = std::min(x.size(), y.size());
+        });
     flow.run(options);
     OptionDb::getInstance().clear();
 
@@ -600,7 +598,7 @@ BOOST_AUTO_TEST_CASE(an_observer_sees_every_commit_and_the_stage_frames_without_
     BOOST_TEST(!fs::exists(dir.getFile("plots")));
 }
 
-BOOST_AUTO_TEST_CASE(an_observer_that_throws_stops_the_run_before_it_writes) {
+BOOST_AUTO_TEST_CASE(a_frame_hook_that_throws_stops_the_run_before_it_writes) {
     const ScratchDir dir("stopped");
     writeBookshelfDesign(dir);
     const kt_option options = getOptionsFor(dir, getDesignDir(dir).string());
@@ -608,11 +606,10 @@ BOOST_AUTO_TEST_CASE(an_observer_that_throws_stops_the_run_before_it_writes) {
 
     struct Stop {};
     FlowMgr flow;
-    flow.observe({.committed = {},
-                  .frame = [](std::string_view, const std::vector<float> &,
-                              const std::vector<float> &, double) {
-                      throw Stop{};
-                  }});
+    flow.setFrameHook(
+        [](std::string_view, const std::vector<float> &, const std::vector<float> &, double) {
+            throw Stop{};
+        });
     BOOST_CHECK_THROW(flow.run(options), Stop);
     OptionDb::getInstance().clear();
     BOOST_TEST(!fs::exists(options.getOutputPath()));

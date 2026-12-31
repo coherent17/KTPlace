@@ -1,4 +1,4 @@
-#include "kt_plotRecorder.h"
+#include "visualization/kt_plotRecorder.h"
 
 #include "datamodel/kt_dm.h"
 #include "util/kt_log.h"
@@ -23,16 +23,6 @@ std::string getSnapshotFile(const std::string &plotDir) {
 VisualFrame toVisualFrame(const FrameInfo &info) {
     return {info.series, info.step,        info.numSteps, info.note,
             info.hpwl,   info.hpwlInitial, info.overflow, info.mandatory};
-}
-
-void recordBounds(SnapshotWriter &snapshots, std::span<const BoundsPoint> curve) {
-    std::vector<BoundsSample> samples;
-    samples.reserve(curve.size());
-    for (const BoundsPoint &point : curve) {
-        samples.push_back({.upper = point.upper, .lower = point.lower});
-    }
-    snapshots.boundsCurve("simpl_convergence",
-                          "SimPL convergence: HPWL of the lower and upper bounds", samples);
 }
 
 void finishAnimation(const ktDM &db) {
@@ -73,29 +63,30 @@ void PlotRecorder::releaseHeldFrames() {
     }
 }
 
-void PlotRecorder::watch(Stage &stage, const StageEntry &entry, const ktDM &db,
-                         const FlowObserver &observer) {
-    if (!entry.offersFrames() || (!snapshots && !observer.frame)) {
+void PlotRecorder::beginStage(std::string_view name, std::string_view directory) {
+    if (snapshots) {
+        snapshots->beginStage({.stage = std::string(name), .subdir = std::string(directory)});
+    }
+}
+
+void PlotRecorder::recordFrame(const std::vector<float> &xs, const std::vector<float> &ys,
+                               const BBox &die, const FrameInfo &info) {
+    if (snapshots) {
+        snapshots->frame(xs, ys, die, true, toVisualFrame(info));
+    }
+}
+
+void PlotRecorder::recordBounds(std::span<const BoundsPoint> curve) {
+    if (!snapshots) {
         return;
     }
-    SnapshotWriter *writer = snapshots.get();
-    if (writer != nullptr) {
-        writer->beginStage(
-            {.stage = std::string(entry.frameName), .subdir = std::string(entry.frameDirectory)});
-        stage.setBoundsHook([writer](std::span<const BoundsPoint> curve) {
-            recordBounds(*writer, curve);
-        });
+    std::vector<BoundsSample> samples;
+    samples.reserve(curve.size());
+    for (const BoundsPoint &point : curve) {
+        samples.push_back({.upper = point.upper, .lower = point.lower});
     }
-    stage.setFrameHook(
-        [writer, frame = observer.frame, name = entry.frameName, die = db.getPlacementDieBox()](
-            const std::vector<float> &xs, const std::vector<float> &ys, const FrameInfo &info) {
-            if (writer != nullptr) {
-                writer->frame(xs, ys, die, true, toVisualFrame(info));
-            }
-            if (frame) {
-                frame(name, xs, ys, info.hpwl);
-            }
-        });
+    snapshots->boundsCurve("simpl_convergence",
+                           "SimPL convergence: HPWL of the lower and upper bounds", samples);
 }
 
 void PlotRecorder::draw(const ktDM &db) {
@@ -122,6 +113,10 @@ void PlotRecorder::draw(const ktDM &db) {
 void PlotRecorder::discard() {
     snapshots.reset();
     isPrepared = false;
+}
+
+bool PlotRecorder::isRecording() const noexcept {
+    return snapshots != nullptr;
 }
 
 }  // namespace ktplace

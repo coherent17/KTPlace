@@ -1,13 +1,15 @@
 #pragma once
 
-#include "kt_flowObserver.h"
-#include "kt_stageCatalog.h"
-
+#include "geometry/kt_geometry.h"
+#include "stage/kt_stage.h"
 #include "visualization/kt_plotOptions.h"
 #include "visualization/kt_snapshots.h"
 
 #include <memory>
+#include <span>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace ktplace {
 
@@ -17,9 +19,13 @@ class PlotRecorder {
 public:
     void prepare(const std::string &plotDir);
     void releaseHeldFrames();
-    void watch(Stage &stage, const StageEntry &entry, const ktDM &db, const FlowObserver &observer);
+    void beginStage(std::string_view name, std::string_view directory);
+    void recordFrame(const std::vector<float> &xs, const std::vector<float> &ys, const BBox &die,
+                     const FrameInfo &info);
+    void recordBounds(std::span<const BoundsPoint> curve);
     void draw(const ktDM &db);
     void discard();
+    [[nodiscard]] bool isRecording() const noexcept;
 
 private:
     PlotOptions options;

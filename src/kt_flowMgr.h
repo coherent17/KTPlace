@@ -1,16 +1,22 @@
 #pragma once
 
-#include "kt_flowObserver.h"
-
+#include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace ktplace {
 
+class ktDM;
 class kt_option;
 
 class FlowMgr {
 public:
+    using CommitHook = std::function<void(std::string_view stage, const ktDM &db)>;
+    using FrameHook = std::function<void(std::string_view stage, const std::vector<float> &xs,
+                                         const std::vector<float> &ys, double hpwl)>;
+
     FlowMgr();
     ~FlowMgr();
 
@@ -21,7 +27,8 @@ public:
 
     void run(const kt_option &options);
 
-    void observe(FlowObserver observer);
+    void setCommitHook(CommitHook hook);
+    void setFrameHook(FrameHook hook);
 
     void begin(const kt_option &options);
     [[nodiscard]] std::string evaluate(const std::string &script);

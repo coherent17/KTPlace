@@ -1,31 +1,72 @@
 #include "kt_flowMgr.h"
 
 #include "kt_option.h"
-#include "kt_plotRecorder.h"
-#include "kt_runSummary.h"
-#include "kt_stageCatalog.h"
 #include "kt_tclCmd.h"
 
 #include "adaptor/kt_inputReader.h"
 #include "adaptor/kt_placementWriter.h"
 #include "datamodel/kt_dm.h"
+#include "stage/kt_stageCatalog.h"
 #include "tcl/kt_tclMgr.h"
 #include "util/kt_log.h"
+#include "util/kt_reportTable.h"
 #include "util/kt_scopedTimer.h"
+#include "visualization/kt_plotRecorder.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
+#include <format>
 #include <memory>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace ktplace {
 
+namespace {
+
+struct CommittedStage {
+    std::string stage;
+    std::string step;
+    double hpwl = 0.0;
+    std::uint32_t checksum = 0;
+};
+
+std::string getSeconds(const TimerStats *time, double TimerStats::*field) {
+    return time != nullptr ? std::format("{:.3f}s", time->*field) : std::string();
+}
+
+std::string getChange(double before, double after) {
+    return before > 0.0 ? std::format("{:+.2f}%", 100.0 * (after / before - 1.0)) : std::string();
+}
+
+void reportSummary(std::span<const CommittedStage> stages) {
+    ktReportTable table("Run summary");
+    table.setHeaders({"stage", "HPWL", "change", "wall", "cpu", "ktDM"});
+    double before = 0.0;
+    for (const CommittedStage &entry : stages) {
+        const TimerStats *time = TimerRegistry::getInstance().find(entry.stage);
+        table.addRow({entry.step == entry.stage ? entry.stage
+                                                : std::format("{} ({})", entry.stage, entry.step),
+                      std::format("{:.6e}", entry.hpwl), getChange(before, entry.hpwl),
+                      getSeconds(time, &TimerStats::wallSeconds),
+                      getSeconds(time, &TimerStats::cpuSeconds),
+                      std::format("{:08x}", entry.checksum)});
+        before = entry.hpwl;
+    }
+    table.emit();
+}
+
+}  // namespace
+
 class FlowMgr::Impl {
 public:
-    FlowObserver observer;
+    CommitHook commitHook;
+    FrameHook frameHook;
     kt_option options;
     std::unique_ptr<ktDM> db;
 
@@ -48,7 +89,7 @@ private:
     std::string loadedDesign;
     std::string sessionLog;
     PlotRecorder plots;
-    RunSummary summary;
+    std::vector<CommittedStage> committed;
     bool stepsRun = false;
     bool placementWritten = false;
 
@@ -79,8 +120,12 @@ void FlowMgr::run(const kt_option &options) {
     pImpl->run(options);
 }
 
-void FlowMgr::observe(FlowObserver observer) {
-    pImpl->observer = std::move(observer);
+void FlowMgr::setCommitHook(CommitHook hook) {
+    pImpl->commitHook = std::move(hook);
+}
+
+void FlowMgr::setFrameHook(FrameHook hook) {
+    pImpl->frameHook = std::move(hook);
 }
 
 void FlowMgr::begin(const kt_option &options) {
@@ -185,22 +230,22 @@ void FlowMgr::Impl::finish() {
         ktlog.warning("the placement was not written; call write_placement to save it");
     }
     drawPictures();
-    if (!summary.empty()) {
+    if (!committed.empty()) {
         ktlog.beginStep("summary");
         TimerRegistry::getInstance().report();
-        summary.report();
+        reportSummary(committed);
     }
 }
 
 bool FlowMgr::Impl::isFreshlyLoaded(const std::string &dirPath) const {
-    return db && !dirPath.empty() && dirPath == loadedDesign && !stepsRun && summary.size() == 1;
+    return db && !dirPath.empty() && dirPath == loadedDesign && !stepsRun && committed.size() == 1;
 }
 
 void FlowMgr::Impl::readDesign(const std::string &dirPath) {
     options.inputPath = dirPath;
     loadedDesign = dirPath;
     plots.discard();
-    summary.clear();
+    committed.clear();
     loadDesign(dirPath);
 }
 
@@ -286,7 +331,20 @@ void FlowMgr::Impl::runScript() {
 }
 
 void FlowMgr::Impl::runStage(Stage &stage, const StageEntry &entry) {
-    plots.watch(stage, entry, *db, observer);
+    if (entry.offersFrames() && (plots.isRecording() || frameHook)) {
+        plots.beginStage(entry.frameName, entry.frameDirectory);
+        stage.setBoundsHook([this](std::span<const BoundsPoint> curve) {
+            plots.recordBounds(curve);
+        });
+        stage.setFrameHook(
+            [this, name = entry.frameName, die = db->getPlacementDieBox()](
+                const std::vector<float> &xs, const std::vector<float> &ys, const FrameInfo &info) {
+                plots.recordFrame(xs, ys, die, info);
+                if (frameHook) {
+                    frameHook(name, xs, ys, info.hpwl);
+                }
+            });
+    }
     stage.run();
     db->setSolution(stage.getSolution());
 }
@@ -345,9 +403,9 @@ void FlowMgr::Impl::commit(std::string_view stageName) {
                                .hpwl = db->getHpwl(),
                                .checksum = db->getChecksum()};
     ktlog.echo("committed to ktDM: HPWL {:.6e}, checksum {:08x}", entry.hpwl, entry.checksum);
-    summary.add(entry);
-    if (observer.committed) {
-        observer.committed(stageName, *db);
+    committed.push_back(entry);
+    if (commitHook) {
+        commitHook(stageName, *db);
     }
 }
 

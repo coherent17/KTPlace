@@ -1,4 +1,4 @@
-#include "kt_stageCatalog.h"
+#include "stage/kt_stageCatalog.h"
 
 #include "datamodel/kt_dm.h"
 #include "datamodel/kt_optionDb.h"

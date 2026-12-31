@@ -85,8 +85,7 @@ LIBS := $(STATIC_LDFLAGS) $(BUNDLED_LIBS) -pthread
 SUBDIRS := datamodel solver stage adaptor globalPlacer legalizer detailPlacer visualization util tcl geometry
 
 # Source files in current directory
-LOCAL_SRCS := kt_batch.cc kt_flowMgr.cc kt_stageCatalog.cc kt_plotRecorder.cc kt_runSummary.cc \
-              kt_tclCmd.cc kt_place.cc kt_option.cc kt_shell.cc
+LOCAL_SRCS := kt_place.cc kt_option.cc kt_flowMgr.cc kt_batch.cc kt_shell.cc kt_tclCmd.cc
 
 GUI ?= 0
 ifeq ($(GUI)$(STATIC),11)
