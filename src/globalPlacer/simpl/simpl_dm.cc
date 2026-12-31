@@ -1,7 +1,6 @@
 #include "globalPlacer/simpl/simpl_dm.h"
 
 #include "datamodel/kt_dm.h"
-#include "datamodel/kt_placementAlgorithm.h"
 #include "globalPlacer/simpl/simpl_placer.h"
 #include "util/kt_log.h"
 
@@ -10,7 +9,6 @@
 #include <cstdint>
 #include <limits>
 #include <numeric>
-#include <utility>
 
 namespace ktplace::simpl {
 namespace {
@@ -230,25 +228,22 @@ std::vector<Point> Design::getPositions() const {
     return positions;
 }
 
-void simplDM::run() {
-    simplPlacer placer(design);
-    placer.place(options);
-}
-
-simplDM buildSimplDM(const ktDM &db) {
+Solution runSimpl(const ktDM &db, const SimplOptions &options, const ProgressHooks &hooks) {
     Design design;
     collectCells(db.getGraph(), design);
     collectNets(db.getGraph(), design.netlist);
     design.rows = copyRows(db.getRows());
     design.fences = copyFences(db.getConstraints());
     design.die = db.getPlacementDieBox();
-    const std::size_t movable = design.netlist.numMovable;
-
-    auto dm = makeAlgorithm<simplDM>(db, std::move(design), movable);
-    if (!dm.getOptions().fences) {
+    workingcopy::reportStart(db, design.netlist.numMovable, options);
+    if (!options.fences) {
         ktlog.echo("SimPL: fence enforcement disabled by 'add_option simpl fences 0'");
     }
-    return dm;
+    design.onBounds = hooks.onBounds;
+    design.onFrame = hooks.onFrame;
+    simplPlacer placer(design);
+    placer.place(options);
+    return {.positions = design.getPositions()};
 }
 
 }  // namespace ktplace::simpl

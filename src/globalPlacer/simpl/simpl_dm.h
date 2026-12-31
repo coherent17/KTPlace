@@ -1,6 +1,6 @@
 #pragma once
 
-#include "datamodel/kt_placementAlgorithm.h"
+#include "datamodel/kt_solution.h"
 #include "datamodel/kt_workingCopy.h"
 #include "geometry/kt_geometry.h"
 #include "globalPlacer/simpl/simpl_grid.h"
@@ -76,16 +76,7 @@ struct Design {
     [[nodiscard]] std::vector<Point> getPositions() const;
 };
 
-class simplDM final : public PlacementAlgorithmBase<Design, SimplOptions> {
-public:
-    using PlacementAlgorithmBase::PlacementAlgorithmBase;
-
-    void run() override;
-    void setBoundsHook(BoundsHook hook) override {
-        design.onBounds = std::move(hook);
-    }
-};
-
-[[nodiscard]] simplDM buildSimplDM(const ktDM &db);
+[[nodiscard]] Solution runSimpl(const ktDM &db, const SimplOptions &options,
+                                const ProgressHooks &hooks = {});
 
 }  // namespace ktplace::simpl

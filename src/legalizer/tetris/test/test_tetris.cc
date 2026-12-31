@@ -41,10 +41,7 @@ std::vector<std::size_t> addCells(ktDM &db, const std::string &prefix, int n, Po
 }
 
 void legalize(ktDM &db, const TetrisOptions &options = {}) {
-    auto flow = tetris::buildTetrisDM(db);
-    flow.getOptions() = options;
-    flow.run();
-    db.setSolution(flow.getSolution());
+    db.setSolution(tetris::runTetris(db, options));
 }
 
 double getWidth(const ktDM &db, std::size_t id) {
@@ -201,13 +198,13 @@ BOOST_AUTO_TEST_CASE(frame_count_is_tetris_own_option) {
         ktDM db;
         addRows(db, 10, 100.0);
         (void)addCells(db, "c", 30, Point(30.0, 30.0));
-        tetris::tetrisDM dm = tetris::buildTetrisDM(db);
         std::size_t frames = 0;
-        dm.setFrameHook(
-            [&frames](const std::vector<float> &, const std::vector<float> &, const FrameInfo &) {
+        (void)tetris::runTetris(
+            db, loadOptions<TetrisOptions>(),
+            {.onFrame = [&frames](const std::vector<float> &, const std::vector<float> &,
+                                  const FrameInfo &) {
                 ++frames;
-            });
-        dm.run();
+            }});
         return frames;
     };
     {

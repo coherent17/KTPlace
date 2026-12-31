@@ -1,6 +1,6 @@
 #pragma once
 
-#include "datamodel/kt_placementAlgorithm.h"
+#include "datamodel/kt_solution.h"
 #include "datamodel/kt_workingCopy.h"
 #include "detailPlacer/fastdp/fastdp_options.h"
 #include "geometry/kt_geometry.h"
@@ -29,13 +29,8 @@ struct Design : workingcopy::MovableCellDesign {
     std::size_t tallCells = 0;
 };
 
-class fastdpDM final : public PlacementAlgorithmBase<Design, FastdpOptions> {
-public:
-    using PlacementAlgorithmBase::PlacementAlgorithmBase;
-
-    void run() override;
-};
-
-[[nodiscard]] fastdpDM buildFastdpDM(const ktDM &db);
+[[nodiscard]] Design buildDesign(const ktDM &db);
+[[nodiscard]] Solution runFastdp(const ktDM &db, const FastdpOptions &options,
+                                 const ProgressHooks &hooks = {});
 
 }  // namespace ktplace::fastdp

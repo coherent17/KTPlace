@@ -1,22 +1,18 @@
 #include "legalizer/tetris/tetris_dm.h"
 
 #include "datamodel/kt_dm.h"
-#include "datamodel/kt_placementAlgorithm.h"
 #include "legalizer/tetris/tetris_legalizer.h"
 
-#include <utility>
 
 namespace ktplace::tetris {
 
-void tetrisDM::run() {
+Solution runTetris(const ktDM &db, const TetrisOptions &options, const ProgressHooks &hooks) {
+    Design design = workingcopy::copyMovableCellDesign(db);
+    workingcopy::reportStart(db, design.cells.size(), options);
+    design.onFrame = hooks.onFrame;
     TetrisLegalizer legalizer(design);
     legalizer.legalize(options);
-}
-
-tetrisDM buildTetrisDM(const ktDM &db) {
-    Design design = workingcopy::copyMovableCellDesign(db);
-    const std::size_t movable = design.cells.size();
-    return makeAlgorithm<tetrisDM>(db, std::move(design), movable);
+    return {.positions = design.getPositions()};
 }
 
 }  // namespace ktplace::tetris

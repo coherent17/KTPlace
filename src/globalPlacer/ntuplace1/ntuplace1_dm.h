@@ -1,7 +1,7 @@
 #pragma once
 
 #include "datamodel/kt_constraintMgr.h"
-#include "datamodel/kt_placementAlgorithm.h"
+#include "datamodel/kt_solution.h"
 #include "geometry/kt_geometry.h"
 #include "globalPlacer/ntuplace1/ntuplace1_options.h"
 
@@ -52,13 +52,7 @@ struct Design {
     [[nodiscard]] std::vector<Point> getPositions() const;
 };
 
-class ntuplace1DM final : public PlacementAlgorithmBase<Design, Ntuplace1Options> {
-public:
-    using PlacementAlgorithmBase::PlacementAlgorithmBase;
-
-    void run() override;
-};
-
-[[nodiscard]] ntuplace1DM buildNtuplace1DM(const ktDM &db);
+[[nodiscard]] Solution runNtuplace1(const ktDM &db, const Ntuplace1Options &options,
+                                    const ProgressHooks &hooks = {});
 
 }  // namespace ktplace::ntuplace1

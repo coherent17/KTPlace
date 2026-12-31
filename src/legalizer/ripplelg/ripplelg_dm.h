@@ -1,6 +1,6 @@
 #pragma once
 
-#include "datamodel/kt_placementAlgorithm.h"
+#include "datamodel/kt_solution.h"
 #include "datamodel/kt_workingCopy.h"
 #include "legalizer/ripplelg/ripplelg_options.h"
 
@@ -17,13 +17,7 @@ using workingcopy::Subrow;
 using NetPin = workingcopy::CellPin;
 using Design = workingcopy::AllCellDesign;
 
-class ripplelgDM final : public PlacementAlgorithmBase<Design, RipplelgOptions> {
-public:
-    using PlacementAlgorithmBase::PlacementAlgorithmBase;
-
-    void run() override;
-};
-
-[[nodiscard]] ripplelgDM buildRipplelgDM(const ktDM &db);
+[[nodiscard]] Solution runRipplelg(const ktDM &db, const RipplelgOptions &options,
+                                   const ProgressHooks &hooks = {});
 
 }  // namespace ktplace::ripplelg

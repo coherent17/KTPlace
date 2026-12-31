@@ -1,6 +1,6 @@
 #pragma once
 
-#include "datamodel/kt_placementAlgorithm.h"
+#include "datamodel/kt_solution.h"
 #include "datamodel/kt_workingCopy.h"
 #include "globalPlacer/kraftwerk2/kraftwerk2_options.h"
 
@@ -20,13 +20,7 @@ struct Design : workingcopy::MovableCellDesign {
     std::vector<double> netWeight;
 };
 
-class kraftwerk2DM final : public PlacementAlgorithmBase<Design, Kraftwerk2Options> {
-public:
-    using PlacementAlgorithmBase::PlacementAlgorithmBase;
-
-    void run() override;
-};
-
-[[nodiscard]] kraftwerk2DM buildKraftwerk2DM(const ktDM &db);
+[[nodiscard]] Solution runKraftwerk2(const ktDM &db, const Kraftwerk2Options &options,
+                                     const ProgressHooks &hooks = {});
 
 }  // namespace ktplace::kraftwerk2

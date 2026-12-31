@@ -46,10 +46,7 @@ void addFence(ktDM &db, double x0, double y0, double x1, double y1, const std::s
 }
 
 void legalize(ktDM &db) {
-    auto flow = abacus::buildAbacusDM(db);
-    flow.getOptions() = AbacusOptions{};
-    flow.run();
-    db.setSolution(flow.getSolution());
+    db.setSolution(abacus::runAbacus(db, AbacusOptions{}));
 }
 
 bool isEveryCellOnARow(const ktDM &db) {
@@ -160,13 +157,13 @@ BOOST_AUTO_TEST_CASE(frame_count_is_abacus_own_option) {
         ktDM db;
         addRows(db);
         (void)addCells(db, "c", 30, 30.0, 30.0);
-        abacus::abacusDM dm = abacus::buildAbacusDM(db);
         std::size_t frames = 0;
-        dm.setFrameHook(
-            [&frames](const std::vector<float> &, const std::vector<float> &, const FrameInfo &) {
+        (void)abacus::runAbacus(
+            db, loadOptions<AbacusOptions>(),
+            {.onFrame = [&frames](const std::vector<float> &, const std::vector<float> &,
+                                  const FrameInfo &) {
                 ++frames;
-            });
-        dm.run();
+            }});
         return frames;
     };
     {

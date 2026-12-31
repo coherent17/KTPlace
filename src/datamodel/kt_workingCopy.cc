@@ -2,8 +2,10 @@
 
 #include "datamodel/kt_dm.h"
 #include "datamodel/kt_rowFence.h"
+#include "util/kt_log.h"
 
 #include <algorithm>
+#include <string>
 
 namespace ktplace::workingcopy {
 
@@ -92,6 +94,15 @@ void AllCellDesign::offerFrame(const std::vector<double> &cellX, const std::vect
     const std::vector<float> xs(cellX.begin(), cellX.end());
     const std::vector<float> ys(cellY.begin(), cellY.end());
     onFrame(xs, ys, info);
+}
+
+void reportCopied(const ktDM &db, Component component, std::size_t movable) {
+    ktlog.beginStep(std::string(toString(component)));
+    ktlog.echo(
+        "database built from ktDM {:08x}: {} cells ({} movable, {} fixed), {} nets, {} pins, {} "
+        "rows",
+        db.getChecksum(), db.getNumCells(), movable, db.getNumCells() - movable, db.getNumNets(),
+        db.getNumPins(), db.getNumRows());
 }
 
 std::vector<Row> copyFencedRows(const ktDM &db) {

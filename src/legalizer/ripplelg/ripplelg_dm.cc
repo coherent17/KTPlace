@@ -1,22 +1,18 @@
 #include "legalizer/ripplelg/ripplelg_dm.h"
 
 #include "datamodel/kt_dm.h"
-#include "datamodel/kt_placementAlgorithm.h"
 #include "legalizer/ripplelg/ripplelg_legalizer.h"
 
-#include <utility>
 
 namespace ktplace::ripplelg {
 
-void ripplelgDM::run() {
+Solution runRipplelg(const ktDM &db, const RipplelgOptions &options, const ProgressHooks &hooks) {
+    Design design = workingcopy::copyAllCellDesign(db);
+    workingcopy::reportStart(db, design.getNumMovable(), options);
+    design.onFrame = hooks.onFrame;
     RippleLegalizer legalizer(design);
     legalizer.legalize(options);
-}
-
-ripplelgDM buildRipplelgDM(const ktDM &db) {
-    Design design = workingcopy::copyAllCellDesign(db);
-    const std::size_t movable = design.getNumMovable();
-    return makeAlgorithm<ripplelgDM>(db, std::move(design), movable);
+    return {.positions = design.getPositions()};
 }
 
 }  // namespace ktplace::ripplelg

@@ -2,7 +2,6 @@
 
 #include "datamodel/kt_die.h"
 #include "datamodel/kt_dm.h"
-#include "datamodel/kt_placementAlgorithm.h"
 #include "datamodel/kt_workingCopy.h"
 #include "globalPlacer/ntuplace1/ntuplace1_placer.h"
 
@@ -109,12 +108,7 @@ std::vector<Point> Design::getPositions() const {
     return workingcopy::getMergedPositions(vertexX, vertexY, cells.id, cells.x, cells.y);
 }
 
-void ntuplace1DM::run() {
-    RatioPlacer placer(design);
-    placer.place(options);
-}
-
-ntuplace1DM buildNtuplace1DM(const ktDM &db) {
+Solution runNtuplace1(const ktDM &db, const Ntuplace1Options &options, const ProgressHooks &hooks) {
     Design design;
     const Graph &graph = db.getGraph();
     collectCells(graph, design);
@@ -122,9 +116,11 @@ ntuplace1DM buildNtuplace1DM(const ktDM &db) {
     design.die = db.getPlacementDieBox();
     collectRows(db.getRows(), design);
     design.fences = db.getConstraints();
-    const std::size_t movable = design.cells.size();
-
-    return makeAlgorithm<ntuplace1DM>(db, std::move(design), movable);
+    workingcopy::reportStart(db, design.cells.size(), options);
+    design.onFrame = hooks.onFrame;
+    RatioPlacer placer(design);
+    placer.place(options);
+    return {.positions = design.getPositions()};
 }
 
 }  // namespace ktplace::ntuplace1

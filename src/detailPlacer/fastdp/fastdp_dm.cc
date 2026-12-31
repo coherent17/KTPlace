@@ -1,13 +1,11 @@
 #include "detailPlacer/fastdp/fastdp_dm.h"
 
 #include "datamodel/kt_dm.h"
-#include "datamodel/kt_placementAlgorithm.h"
 #include "detailPlacer/fastdp/fastdp_placer.h"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <utility>
 
 namespace ktplace::fastdp {
 
@@ -23,9 +21,8 @@ double getSmallestRowHeight(const std::vector<Row> &rows) {
     return std::isfinite(height) ? height : 1.0;
 }
 
-std::size_t copyCells(const Graph &graph, double macroHeight, Design &design) {
+void copyCells(const Graph &graph, double macroHeight, Design &design) {
     const double rowHeight = getSmallestRowHeight(design.rows);
-    std::size_t placeable = 0;
     for (std::size_t v = 0; v < graph.getNumCells(); ++v) {
         const Vertex &cell = graph.getCell(v);
         const bool fixed = cell.isFixed || cell.height > macroHeight;
@@ -37,7 +34,6 @@ std::size_t copyCells(const Graph &graph, double macroHeight, Design &design) {
             design.fixedBoxes.push_back(box);
         }
         const bool movable = !fixed && !cell.isTerminal;
-        placeable += movable ? 1 : 0;
         if (movable && !tall) {
             design.cells.add(v, cell, cell.regionId);
             continue;
@@ -47,24 +43,26 @@ std::size_t copyCells(const Graph &graph, double macroHeight, Design &design) {
             design.blockages.push_back(box);
         }
     }
-    return placeable;
 }
 
 }  // namespace
 
-void fastdpDM::run() {
-    FastDetailedPlacer placer(design);
-    placer.place(options);
-}
-
-fastdpDM buildFastdpDM(const ktDM &db) {
+Design buildDesign(const ktDM &db) {
     Design design;
     design.rows = workingcopy::copyFencedRows(db);
-    const std::size_t placeable = copyCells(db.getGraph(), db.getMacroHeight(), design);
+    copyCells(db.getGraph(), db.getMacroHeight(), design);
     design.nets = workingcopy::packMovableCellNets(db.getGraph(), design);
     design.die = db.getPlacementDieBox();
+    return design;
+}
 
-    return makeAlgorithm<fastdpDM>(db, std::move(design), placeable);
+Solution runFastdp(const ktDM &db, const FastdpOptions &options, const ProgressHooks &hooks) {
+    Design design = buildDesign(db);
+    workingcopy::reportStart(db, design.cells.size() + design.tallCells, options);
+    design.onFrame = hooks.onFrame;
+    FastDetailedPlacer placer(design);
+    placer.place(options);
+    return {.positions = design.getPositions()};
 }
 
 }  // namespace ktplace::fastdp

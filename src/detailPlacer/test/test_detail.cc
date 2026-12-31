@@ -23,10 +23,7 @@ static Run runAndCommit(ktplace::ktDM &db, const ktplace::FastdpOptions &params 
         before.push_back(db.getCellPosition(i));
     }
     Run run{.hpwlBefore = db.getHpwl()};
-    auto flow = ktplace::fastdp::buildFastdpDM(db);
-    flow.getOptions() = params;
-    flow.run();
-    db.setSolution(flow.getSolution());
+    db.setSolution(ktplace::fastdp::runFastdp(db, params));
     run.hpwlAfter = db.getHpwl();
     for (std::size_t i = 0; i < db.getNumCells(); ++i) {
         run.moved += db.getCellPosition(i) != before[i] ? 1 : 0;
@@ -565,11 +562,11 @@ BOOST_AUTO_TEST_CASE(a_vertical_swap_does_not_carry_cells_across_a_fence) {
         db.setConstraints(std::move(mgr));
     }
 
-    fastdp::Design design = fastdp::buildFastdpDM(db).getDesign();
+    fastdp::Design design = fastdp::buildDesign(db);
     fastdp::FastDetailedPlacer dp(design);
     (void)dp.place(only(1));
     (void)dp.place(only(1));
-    db.setSolution(fastdp::fastdpDM(std::move(design), only(1)).getSolution());
+    db.setSolution({.positions = design.getPositions()});
 
     const auto [mx, my] = db.getCellPosition("m0");
     BOOST_TEST((my == 10.0 && mx >= 0.0 && mx + 1.0 <= 30.0 + 1e-9),

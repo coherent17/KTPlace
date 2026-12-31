@@ -1,6 +1,6 @@
 #pragma once
 
-#include "datamodel/kt_placementAlgorithm.h"
+#include "datamodel/kt_solution.h"
 #include "datamodel/kt_workingCopy.h"
 #include "legalizer/abacus/abacus_options.h"
 
@@ -18,13 +18,7 @@ using workingcopy::Subrow;
 using NetPin = workingcopy::MovableCellPin;
 using Design = workingcopy::MovableCellDesign;
 
-class abacusDM final : public PlacementAlgorithmBase<Design, AbacusOptions> {
-public:
-    using PlacementAlgorithmBase::PlacementAlgorithmBase;
-
-    void run() override;
-};
-
-[[nodiscard]] abacusDM buildAbacusDM(const ktDM &db);
+[[nodiscard]] Solution runAbacus(const ktDM &db, const AbacusOptions &options,
+                                 const ProgressHooks &hooks = {});
 
 }  // namespace ktplace::abacus

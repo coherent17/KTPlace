@@ -1,9 +1,10 @@
 #pragma once
 
+#include "datamodel/kt_configMgr.h"
 #include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_die.h"
 #include "datamodel/kt_graph.h"
-#include "datamodel/kt_placementAlgorithm.h"
+#include "datamodel/kt_solution.h"
 #include "geometry/kt_geometry.h"
 #include "util/kt_packedLists.h"
 
@@ -106,6 +107,14 @@ struct AllCellDesign {
                                                     std::span<const std::size_t> movedVertices,
                                                     std::span<const double> movedX,
                                                     std::span<const double> movedY);
+
+void reportCopied(const ktDM &db, Component component, std::size_t movable);
+
+template <ComponentOptionSet Options>
+void reportStart(const ktDM &db, std::size_t movable, const Options &options) {
+    reportCopied(db, Options::component, movable);
+    reportOptions(options);
+}
 
 [[nodiscard]] std::vector<Row> copyFencedRows(const ktDM &db);
 

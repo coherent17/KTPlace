@@ -1,22 +1,20 @@
 #include "legalizer/multirow/multirow_dm.h"
 
 #include "datamodel/kt_dm.h"
-#include "datamodel/kt_placementAlgorithm.h"
 #include "legalizer/multirow/multirow_legalizer.h"
+#include "util/kt_log.h"
 
-#include <utility>
 
 namespace ktplace::multirow {
 
-void multirowDM::run() {
+Solution runMultiRow(const ktDM &db, const MultiRowOptions &options, const ProgressHooks &hooks) {
+    Design design = workingcopy::copyAllCellDesign(db);
+    workingcopy::reportStart(db, design.getNumMovable(), options);
+    ktlog.echo("multi-row legalization ({} cell(s) taller than a row)", db.getMultiRowCells());
+    design.onFrame = hooks.onFrame;
     MultiRowLegalizer legalizer(design);
     legalizer.legalize(options);
-}
-
-multirowDM buildMultiRowDM(const ktDM &db) {
-    Design design = workingcopy::copyAllCellDesign(db);
-    const std::size_t movable = design.getNumMovable();
-    return makeAlgorithm<multirowDM>(db, std::move(design), movable);
+    return {.positions = design.getPositions()};
 }
 
 }  // namespace ktplace::multirow

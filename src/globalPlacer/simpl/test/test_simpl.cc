@@ -85,19 +85,17 @@ Built buildDesign(ktDM &db, bool withFence, bool pullOthersIn = false) {
 }
 
 double place(ktDM &db, bool useFences) {
-    auto flow = simpl::buildSimplDM(db);
-    flow.getOptions() = SimplOptions{};
-    flow.getOptions().maxIters = 30;
-    flow.getOptions().fences = useFences;
+    SimplOptions options;
+    options.maxIters = 30;
+    options.fences = useFences;
     double warmUpHpwl = 0.0;
-    flow.setFrameHook([&warmUpHpwl](const std::vector<float> &, const std::vector<float> &,
-                                    const FrameInfo &info) {
+    const FrameHook onFrame = [&warmUpHpwl](const std::vector<float> &, const std::vector<float> &,
+                                            const FrameInfo &info) {
         if (info.series.starts_with("LSS_init")) {
             warmUpHpwl = info.hpwl;
         }
-    });
-    flow.run();
-    db.setSolution(flow.getSolution());
+    };
+    db.setSolution(simpl::runSimpl(db, options, {.onFrame = onFrame, .onBounds = {}}));
     return warmUpHpwl;
 }
 
@@ -126,17 +124,18 @@ struct Offered {
 Offered getOffered() {
     ktDM db;
     (void)buildDesign(db, false);
-    simpl::simplDM dm = simpl::buildSimplDM(db);
+    auto options = loadOptions<SimplOptions>();
+    options.maxIters = 30;
+    ProgressHooks hooks;
     Offered n;
-    dm.setFrameHook(
-        [&n](const std::vector<float> &, const std::vector<float> &, const FrameInfo &info) {
-            n.lss += info.series == "LSS" ? 1u : 0u;
-        });
-    dm.setBoundsHook([&n](std::span<const BoundsPoint> curve) {
+    hooks.onFrame = [&n](const std::vector<float> &, const std::vector<float> &,
+                         const FrameInfo &info) {
+        n.lss += info.series == "LSS" ? 1u : 0u;
+    };
+    hooks.onBounds = [&n](std::span<const BoundsPoint> curve) {
         n.bounds = curve.size();
-    });
-    dm.getOptions().maxIters = 30;
-    dm.run();
+    };
+    (void)simpl::runSimpl(db, options, hooks);
     return n;
 }
 

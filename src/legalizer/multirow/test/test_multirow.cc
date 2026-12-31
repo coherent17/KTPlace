@@ -39,9 +39,7 @@ void fenceLeftHalf(ktDM &db) {
 }
 
 void legalize(ktDM &db) {
-    auto stage = multirow::buildMultiRowDM(db);
-    stage.run();
-    db.setSolution(stage.getSolution());
+    db.setSolution(multirow::runMultiRow(db, MultiRowOptions{}));
 }
 
 }  // namespace

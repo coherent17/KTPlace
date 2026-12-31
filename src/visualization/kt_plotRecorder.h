@@ -1,6 +1,6 @@
 #pragma once
 
-#include "datamodel/kt_placementAlgorithm.h"
+#include "datamodel/kt_solution.h"
 #include "geometry/kt_geometry.h"
 #include "visualization/kt_plotOptions.h"
 #include "visualization/kt_snapshots.h"
