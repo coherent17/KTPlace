@@ -228,8 +228,7 @@ simplDM buildSimplDM(const ktDM &db) {
     design.die = db.getPlacementDieBox();
     const std::size_t movable = design.netlist.numMovable;
 
-    simplDM dm(std::move(design), loadOptions<SimplOptions>());
-    reportStageBuild(db, movable, dm.getOptions());
+    auto dm = makeStageModel<simplDM>(db, std::move(design), movable);
     if (!dm.getOptions().fences) {
         ktlog.echo("SimPL: fence enforcement disabled by 'add_option simpl fences 0'");
     }

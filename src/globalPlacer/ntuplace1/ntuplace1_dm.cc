@@ -124,9 +124,7 @@ ntuplace1DM buildNtuplace1DM(const ktDM &db) {
     design.fences = db.getConstraints();
     const std::size_t movable = design.cells.size();
 
-    ntuplace1DM dm(std::move(design), loadOptions<Ntuplace1Options>());
-    reportStageBuild(db, movable, dm.getOptions());
-    return dm;
+    return makeStageModel<ntuplace1DM>(db, std::move(design), movable);
 }
 
 }  // namespace ktplace::ntuplace1

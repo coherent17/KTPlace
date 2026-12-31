@@ -14,16 +14,9 @@ void multirowDM::run() {
 }
 
 multirowDM buildMultiRowDM(const ktDM &db) {
-    Design design;
-    layout::copyCellLayout(db, design);
-    design.nets = layout::packNets(db.getGraph(), [](const Pin &pin) {
-        return NetPin{.cellId = pin.cellId, .offset = pin.offset};
-    });
+    Design design = layout::copyCellLayout(db);
     const std::size_t movable = design.getNumMovable();
-
-    multirowDM dm(std::move(design), loadOptions<MultiRowOptions>());
-    reportStageBuild(db, movable, dm.getOptions());
-    return dm;
+    return makeStageModel<multirowDM>(db, std::move(design), movable);
 }
 
 }  // namespace ktplace::multirow

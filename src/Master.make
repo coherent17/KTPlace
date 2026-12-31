@@ -249,7 +249,7 @@ endif
 TEST_SRCS := datamodel/test/test_datamodel.cc datamodel/test/test_constraint.cc adaptor/test/test_adaptor.cc \
              test/test_flow.cc test/test_option.cc util/test/test_util.cc visualization/test/test_viz.cc \
              detailPlacer/test/test_detail.cc globalPlacer/ntuplace1/test/test_ntuplace1.cc \
-             globalPlacer/simpl/test/test_simpl.cc geometry/test/test_geometry.cc tcl/test/test_tcl.cc \
+             globalPlacer/simpl/test/test_simpl.cc globalPlacer/kraftwerk2/test/test_kraftwerk2.cc geometry/test/test_geometry.cc tcl/test/test_tcl.cc \
              legalizer/abacus/test/test_abacus.cc legalizer/tetris/test/test_tetris.cc \
              legalizer/ripplelg/test/test_ripplelg.cc legalizer/multirow/test/test_multirow.cc
 TEST_BINS := $(patsubst %.cc,$(BIN_DIR)/%,$(notdir $(TEST_SRCS)))

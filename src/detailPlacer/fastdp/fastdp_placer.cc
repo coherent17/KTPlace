@@ -368,7 +368,7 @@ private:
     std::vector<double> used;
     std::vector<std::vector<std::size_t>> spansInRow;
     std::vector<double> rowY;
-    const Nets &netPins = design.nets;
+    const PackedLists<NetPin> &netPins = design.nets;
     PackedLists<CellPin> cellPins;
     mutable std::vector<NetBox> netBox;
     mutable std::vector<std::size_t> staleNets;

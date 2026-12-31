@@ -3,6 +3,7 @@
 #include "datamodel/kt_dm.h"
 #include "datamodel/kt_optionDb.h"
 #include "detailPlacer/fastdp/fastdp_dm.h"
+#include "globalPlacer/kraftwerk2/kraftwerk2_dm.h"
 #include "globalPlacer/ntuplace1/ntuplace1_dm.h"
 #include "globalPlacer/simpl/simpl_dm.h"
 #include "legalizer/abacus/abacus_dm.h"
@@ -31,6 +32,10 @@ constexpr std::array globalPlacers{
                .frameName = "simpl",
                .frameDirectory = "simpl"},
     StageEntry{.name = "ntuplace1", .build = build<ntuplace1::buildNtuplace1DM>},
+    StageEntry{.name = "kraftwerk2",
+               .build = build<kraftwerk2::buildKraftwerk2DM>,
+               .frameName = "kraftwerk2",
+               .frameDirectory = "kraftwerk2"},
 };
 
 constexpr std::array legalizers{

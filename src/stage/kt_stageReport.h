@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <string>
+#include <utility>
 
 namespace ktplace {
 
@@ -18,6 +19,13 @@ void reportStageBuild(const ktDM &db, std::size_t movable, const Options &option
         db.getChecksum(), db.getNumCells(), movable, db.getNumCells() - movable, db.getNumNets(),
         db.getNumPins(), db.getNumRows());
     reportOptions(options);
+}
+
+template <typename Model, typename Design>
+[[nodiscard]] Model makeStageModel(const ktDM &db, Design design, std::size_t movable) {
+    Model model(std::move(design), loadOptions<typename Model::OptionSet>());
+    reportStageBuild(db, movable, model.getOptions());
+    return model;
 }
 
 }  // namespace ktplace

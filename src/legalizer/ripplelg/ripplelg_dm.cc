@@ -14,16 +14,9 @@ void ripplelgDM::run() {
 }
 
 ripplelgDM buildRipplelgDM(const ktDM &db) {
-    Design design;
-    layout::copyCellLayout(db, design);
-    design.nets = layout::packNets(db.getGraph(), [](const Pin &pin) {
-        return NetPin{.cellId = pin.cellId, .offset = pin.offset};
-    });
+    Design design = layout::copyCellLayout(db);
     const std::size_t movable = design.getNumMovable();
-
-    ripplelgDM dm(std::move(design), loadOptions<RipplelgOptions>());
-    reportStageBuild(db, movable, dm.getOptions());
-    return dm;
+    return makeStageModel<ripplelgDM>(db, std::move(design), movable);
 }
 
 }  // namespace ktplace::ripplelg

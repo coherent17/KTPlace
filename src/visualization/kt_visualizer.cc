@@ -114,9 +114,10 @@ Visualizer::SharedCoordinates Visualizer::getPlacement(const Graph &graph) {
 }
 
 std::string Visualizer::getHeading() const {
-    constexpr std::array<std::pair<std::string_view, std::string_view>, 7> headings{{
+    constexpr std::array<std::pair<std::string_view, std::string_view>, 8> headings{{
         {"simpl", "Global placement - SimPL"},
         {"ntuplace1", "Global placement - NTUPlace"},
+        {"kraftwerk2", "Global placement - Kraftwerk2"},
         {"legalize", "Legalization - Abacus"},
         {"legalize_multi", "Legalization - multi-row"},
         {"legalize_tetris", "Legalization - Tetris"},

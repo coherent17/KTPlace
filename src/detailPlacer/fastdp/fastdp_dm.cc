@@ -50,15 +50,6 @@ std::size_t copyCells(const Graph &graph, double macroHeight, Design &design) {
     return placeable;
 }
 
-Nets packNets(const Graph &graph, const Design &design) {
-    return layout::packNets(graph, [&, slotOf = design.getSlotOfVertex()](const Pin &pin) {
-        const Point origin = graph.getCell(pin.cellId).position;
-        return NetPin{.slot = slotOf[pin.cellId],
-                      .offset = pin.offset,
-                      .fixedPosition = Point(origin.x + pin.offset.x, origin.y + pin.offset.y)};
-    });
-}
-
 }  // namespace
 
 void fastdpDM::run() {
@@ -70,12 +61,10 @@ fastdpDM buildFastdpDM(const ktDM &db) {
     Design design;
     design.rows = layout::copyFencedRows(db);
     const std::size_t placeable = copyCells(db.getGraph(), db.getMacroHeight(), design);
-    design.nets = packNets(db.getGraph(), design);
+    design.nets = layout::packSlotNets(db.getGraph(), design);
     design.die = db.getPlacementDieBox();
 
-    fastdpDM dm(std::move(design), loadOptions<FastdpOptions>());
-    reportStageBuild(db, placeable, dm.getOptions());
-    return dm;
+    return makeStageModel<fastdpDM>(db, std::move(design), placeable);
 }
 
 }  // namespace ktplace::fastdp

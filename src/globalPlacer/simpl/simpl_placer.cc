@@ -3,8 +3,8 @@
 #include "globalPlacer/simpl/simpl_grid.h"
 #include "globalPlacer/simpl/simpl_lal.h"
 #include "globalPlacer/simpl/simpl_lss.h"
-#include "globalPlacer/simpl/simpl_parallel.h"
 #include "util/kt_log.h"
+#include "util/kt_parallel.h"
 #include "util/kt_reportTable.h"
 #include "util/kt_scopedTimer.h"
 

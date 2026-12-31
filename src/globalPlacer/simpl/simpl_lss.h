@@ -1,8 +1,8 @@
 #pragma once
 
 #include "geometry/kt_geometry.h"
-#include "globalPlacer/simpl/simpl_parallel.h"
 #include "util/kt_packedLists.h"
+#include "util/kt_parallel.h"
 
 #include <cstddef>
 #include <cstdint>

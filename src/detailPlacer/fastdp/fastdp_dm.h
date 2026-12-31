@@ -23,16 +23,8 @@ using layout::Subrow;
 
 inline constexpr double eps = 1e-6;
 
-struct NetPin {
-    std::size_t slot = noSlot;
-    Point offset;
-    Point fixedPosition;
-};
-
-using Nets = PackedLists<NetPin>;
-
+using NetPin = layout::SlotPin;
 struct Design : layout::SlotLayout {
-    Nets nets;
     std::vector<BBox> blockages;
     std::size_t tallCells = 0;
 };

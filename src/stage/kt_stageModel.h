@@ -19,6 +19,8 @@ concept StageDesign = requires(Design &design, const Design &finished, FrameHook
 template <StageDesign Design, ComponentOptionSet Options>
 class StageModel : public Stage {
 public:
+    using OptionSet = Options;
+
     StageModel(Design workingDesign, Options stageOptions)
         : design(std::move(workingDesign)), options(std::move(stageOptions)) {}
 

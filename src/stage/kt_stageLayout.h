@@ -60,8 +60,20 @@ struct Cell {
     bool isMovable = false;
 };
 
+struct SlotPin {
+    std::size_t slot = noSlot;
+    Point offset;
+    Point fixedPosition;
+};
+
+struct CellPin {
+    std::size_t cellId = 0;
+    Point offset;
+};
+
 struct SlotLayout {
     Cells cells;
+    PackedLists<SlotPin> nets;
     std::vector<BBox> fixedBoxes;
     std::vector<Row> rows;
     std::vector<double> vertexX;
@@ -77,6 +89,7 @@ struct SlotLayout {
 
 struct CellLayout {
     std::vector<Cell> cells;
+    PackedLists<CellPin> nets;
     std::vector<BBox> blockages;
     std::vector<Row> rows;
     BBox die;
@@ -103,8 +116,9 @@ struct CellLayout {
 [[nodiscard]] std::vector<Subrow> getFreeSubrows(const Row &row, std::span<const BBox> blockages,
                                                  double tolerance);
 
-void copySlotLayout(const ktDM &db, SlotLayout &out);
-void copyCellLayout(const ktDM &db, CellLayout &out);
+[[nodiscard]] PackedLists<SlotPin> packSlotNets(const Graph &graph, const SlotLayout &cells);
+[[nodiscard]] SlotLayout copySlotLayout(const ktDM &db);
+[[nodiscard]] CellLayout copyCellLayout(const ktDM &db);
 
 template <typename MakePin>
 [[nodiscard]] auto packNets(const Graph &graph, MakePin makePin) {

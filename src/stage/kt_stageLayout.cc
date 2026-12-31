@@ -169,7 +169,17 @@ std::vector<Subrow> getFreeSubrows(const Row &row, std::span<const BBox> blockag
     return open;
 }
 
-void copySlotLayout(const ktDM &db, SlotLayout &out) {
+PackedLists<SlotPin> packSlotNets(const Graph &graph, const SlotLayout &cells) {
+    return packNets(graph, [&, slotOf = cells.getSlotOfVertex()](const Pin &pin) {
+        const Point origin = graph.getCell(pin.cellId).position;
+        return SlotPin{.slot = slotOf[pin.cellId],
+                       .offset = pin.offset,
+                       .fixedPosition = Point(origin.x + pin.offset.x, origin.y + pin.offset.y)};
+    });
+}
+
+SlotLayout copySlotLayout(const ktDM &db) {
+    SlotLayout out;
     const Graph &graph = db.getGraph();
     const std::size_t numRegions = db.getConstraints().getNumRegions();
     for (std::size_t v = 0; v < graph.getNumCells(); ++v) {
@@ -182,11 +192,14 @@ void copySlotLayout(const ktDM &db, SlotLayout &out) {
             out.cells.add(v, cell, getKnownRegion(cell.regionId, numRegions));
         }
     }
+    out.nets = packSlotNets(graph, out);
     out.rows = copyFencedRows(db);
     out.die = db.getPlacementDieBox();
+    return out;
 }
 
-void copyCellLayout(const ktDM &db, CellLayout &out) {
+CellLayout copyCellLayout(const ktDM &db) {
+    CellLayout out;
     const Graph &graph = db.getGraph();
     const std::size_t numRegions = db.getConstraints().getNumRegions();
     out.cells.reserve(graph.getNumCells());
@@ -202,8 +215,12 @@ void copyCellLayout(const ktDM &db, CellLayout &out) {
             out.blockages.push_back(getBox(cell));
         }
     }
+    out.nets = packNets(graph, [](const Pin &pin) {
+        return CellPin{.cellId = pin.cellId, .offset = pin.offset};
+    });
     out.rows = copyFencedRows(db);
     out.die = db.getPlacementDieBox();
+    return out;
 }
 
 }  // namespace ktplace::layout
