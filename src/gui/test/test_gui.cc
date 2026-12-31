@@ -493,6 +493,22 @@ BOOST_AUTO_TEST_CASE(opening_a_design_loads_it_and_read_design_reads_it_again) {
     BOOST_TEST(results.back().message == design);
 }
 
+BOOST_AUTO_TEST_CASE(stop_while_a_design_loads_ends_the_load_only) {
+    const ScratchDir dir("stopload");
+    const std::string design = dir.getDesign();
+    MainWindow window({"", dir.getFile("work").string(), ""});
+    std::vector<RunResult> results;
+    window.onFinished([&results](const RunResult &r) {
+        results.push_back(r);
+    });
+    window.openDesign(QString::fromStdString(design));
+    window.stop();
+    BOOST_REQUIRE(waitUntil([&] {
+        return !results.empty();
+    }));
+    BOOST_TEST((results.back().outcome == RunResult::Outcome::Stopped));
+}
+
 BOOST_AUTO_TEST_CASE(names_are_matched_by_any_of_the_patterns) {
     const std::vector<std::string> names{"c0", "c1", "padA", "c2"};
     BOOST_TEST(matchNames(names, std::vector<std::string>{"c*"}) ==
