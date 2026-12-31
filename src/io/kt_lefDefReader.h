@@ -64,6 +64,8 @@ private:
         std::string ioPin;
     };
 
+    class DefParser;
+
     bool parseLefFile(const std::string &filePath);
     bool parseDefFile(const std::string &filePath);
     void peekDefUnits(const std::string &filePath);
