@@ -613,6 +613,53 @@ BOOST_AUTO_TEST_CASE(the_hooks_see_every_commit_and_the_stage_frames_without_plo
     BOOST_TEST(!fs::exists(dir.getFile("plots")));
 }
 
+BOOST_AUTO_TEST_CASE(small_cells_are_placed_again_around_the_legal_macros) {
+    const ScratchDir dir("macros");
+    writeBookshelfDesign(dir);
+    dir.write("tiny/tiny.nodes", R"(UCLA nodes 1.0
+
+NumNodes : 6
+NumTerminals : 2
+
+c0 4.0 8.0
+c1 1.0 2.0
+c2 1.0 2.0
+c3 1.0 2.0
+padA 1.0 2.0 terminal
+padB 1.0 2.0 terminal
+)");
+    std::string rows = "UCLA scl 1.0\n\nNumRows : 6\n\n";
+    for (int r = 0; r < 6; ++r) {
+        rows += "CoreRow Horizontal\n  Coordinate : " + std::to_string(2 * r) +
+                "\n  Height : 2\n  Sitewidth : 1\n  Sitespacing : 1\n"
+                "  SubrowOrigin : 0 NumSites : 20\nEnd\n";
+    }
+    dir.write("tiny/tiny.scl", rows);
+    ConfigMgr::getInstance().set(Component::Visualizer, "plot", OptionValue{0});
+
+    std::vector<std::string> stages;
+    std::vector<Point> macroPositions;
+    bool isMovable = true;
+    FlowMgr flow;
+    flow.setCommitHook([&](std::string_view stage, const ktDM &db) {
+        const std::size_t macro = db.getCellId("c0");
+        stages.emplace_back(stage);
+        macroPositions.push_back(db.getCellPosition(macro));
+        isMovable = isMovable && db.getGraph().getCell(macro).isMovable();
+    });
+    flow.run(getOptionsFor(dir, getDesignDir(dir).string()));
+    ConfigMgr::getInstance().clear();
+
+    const std::vector<std::string> expected{
+        "load",         "global placement",  "macro legalization", "placement around macros",
+        "legalization", "detailed placement"};
+    BOOST_TEST(stages == expected, boost::test_tools::per_element());
+    BOOST_TEST(isMovable);
+    BOOST_TEST((macroPositions.at(3) == macroPositions.at(2)));
+    BOOST_TEST((macroPositions.at(4) == macroPositions.at(2)));
+    BOOST_TEST(flow.isPlacementLegal());
+}
+
 BOOST_AUTO_TEST_CASE(a_frame_hook_that_throws_stops_the_run_before_it_writes) {
     const ScratchDir dir("stopped");
     writeBookshelfDesign(dir);

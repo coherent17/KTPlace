@@ -250,7 +250,7 @@ keys and defaults are in its `*_options.h`.
 | `abacus`, `tetris`, `multirow` | `frames` | frames while legalizing, showing the cells placed so far at their legal positions; `0` keeps only the first and last (`24`) |
 | `tetris` | `width_factor`, `left_factor`, `y_weight` | the patent's settings: cells are taken in order of x minus `width_factor` times their width (`0.5`); a cell's candidates start at x minus `left_factor` times the widest cell (`1`); the cost is dx² plus `y_weight` times dy² (`1`) |
 | `ripplelg` | `max_rows`, `window_width`, `window_rows`, `window_growth`, `pg_alignment`, `matching`, `delta0`, `matching_group`, `fixed_order`, `frames` | cells up to `max_rows` rows tall are legalized by RippleLG, taller ones placed first nearest-fit (`4`); initial MGL window half-width in row heights (`8`) and half-height in rows (`2`), doubled up to `window_growth` times (`8`); even-height cells on even rows (`1`); the max-displacement matching (`1`) with its tolerated displacement in rows (`4`) and group size (`128`); the fixed-row, fixed-order min-cost flow (`1`) |
-| `multirow` | `macro_rows` | cells spanning more rows than this are legalized first as blocks, before the standard cells are legalized around them (`3`) |
+| `multirow` | `macro_rows` | cells spanning more rows than this are macros: they are legalized first; with SimPL that happens right after global placement, which then runs again with the macros held in place (`3`) |
 | `fastdp` | `window`, `wt1`, `wt2`, `max_iterations`, `min_improvement` | detailed placer: local re-ordering window (`3`), overlap penalty weights (`0.1`, `1`), iteration limit and stop threshold |
 
 </details>

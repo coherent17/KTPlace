@@ -10,6 +10,7 @@
 #include <boost/test/unit_test.hpp>
 #include <string>
 #include <utility>
+#include <vector>
 
 using namespace ktplace;
 
@@ -53,6 +54,24 @@ BOOST_AUTO_TEST_CASE(a_mixed_height_cluster_becomes_legal) {
         (void)addCell(db, "c" + std::to_string(i), 4.0, 1 + i % 5, Point(40.3, 33.0));
     }
     legalize(db);
+    BOOST_TEST(db.getDefects().empty());
+}
+
+BOOST_AUTO_TEST_CASE(legal_macros_stay_put_when_the_cells_are_legalized) {
+    ktDM db;
+    addRows(db, 10, 100.0);
+    const std::size_t left = addCell(db, "left", 20.0, 5, Point(40.3, 21.0));
+    const std::size_t right = addCell(db, "right", 20.0, 5, Point(45.0, 22.0));
+    const std::size_t small = addCell(db, "small", 4.0, 1, Point(45.0, 30.0));
+    BOOST_TEST(multirow::getMacros(db, MultiRowOptions{}) == (std::vector{left, right}),
+               boost::test_tools::per_element());
+    db.setSolution(multirow::legalizeMacros(db, MultiRowOptions{}));
+    BOOST_TEST((db.getCellPosition(small) == Point(45.0, 30.0)));
+    const Point leftBefore = db.getCellPosition(left);
+    const Point rightBefore = db.getCellPosition(right);
+    legalize(db);
+    BOOST_TEST((db.getCellPosition(left) == leftBefore));
+    BOOST_TEST((db.getCellPosition(right) == rightBefore));
     BOOST_TEST(db.getDefects().empty());
 }
 

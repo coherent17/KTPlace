@@ -168,6 +168,12 @@ public:
         : db(database), onFrame(std::move(frameHook)) {}
 
     Stats run(const MultiRowOptions &params);
+    void runMacrosOnly(const MultiRowOptions &params);
+
+    [[nodiscard]] std::vector<std::size_t> getMacros(const MultiRowOptions &params) {
+        readCells(params);
+        return {macros.begin(), macros.end()};
+    }
 
     [[nodiscard]] const Solution &getSolution() const {
         return solution;
@@ -770,6 +776,12 @@ Stats MultiRowLegalizer::run(const MultiRowOptions &params) {
     return stats;
 }
 
+void MultiRowLegalizer::runMacrosOnly(const MultiRowOptions &params) {
+    readCells(params);
+    legalizeMacros();
+    ktlog.echo("{} of {} macros legalized", stats.macrosPlaced, stats.macros);
+}
+
 void MultiRowLegalizer::resolvePlaced(Solution &positions) const {
     std::vector<double> clusterX(graph.getNumCells(), 0.0);
     for (const Cluster &c : clusters) {
@@ -806,6 +818,16 @@ Solution runMultiRow(const ktDM &db, const MultiRowOptions &options, const Progr
     ktlog.echo("multi-row legalization ({} cell(s) taller than a row)", db.getMultiRowCells());
     MultiRowLegalizer legalizer(db, hooks.onFrame);
     report(legalizer.run(options));
+    return legalizer.getSolution();
+}
+
+std::vector<std::size_t> getMacros(const ktDM &db, const MultiRowOptions &options) {
+    return MultiRowLegalizer(db, {}).getMacros(options);
+}
+
+Solution legalizeMacros(const ktDM &db, const MultiRowOptions &options) {
+    MultiRowLegalizer legalizer(db, {});
+    legalizer.runMacrosOnly(options);
     return legalizer.getSolution();
 }
 

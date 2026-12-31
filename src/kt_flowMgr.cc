@@ -60,13 +60,15 @@ struct AlgorithmEntry {
     std::string_view frameName = {};
     std::string_view frameDirectory = {};
     bool placesTallCells = false;
+    bool needsLegalMacros = false;
 };
 
 constexpr std::array globalPlacers{
     AlgorithmEntry{.name = "simpl",
                    .run = run<simpl::runSimpl, SimplOptions>,
                    .frameName = "simpl",
-                   .frameDirectory = "simpl"},
+                   .frameDirectory = "simpl",
+                   .needsLegalMacros = true},
     AlgorithmEntry{.name = "ntuplace1", .run = run<ntuplace1::runNtuplace1, Ntuplace1Options>},
     AlgorithmEntry{.name = "kraftwerk2",
                    .run = run<kraftwerk2::runKraftwerk2, Kraftwerk2Options>,
@@ -111,6 +113,29 @@ const AlgorithmEntry &getChosen(std::span<const AlgorithmEntry> entries, std::st
     }
     return *found;
 }
+
+class CellsHeldFixed {
+public:
+    CellsHeldFixed(ktDM &database, const std::vector<std::size_t> &heldCells)
+        : db(database), cells(heldCells) {
+        setFixed(true);
+    }
+    ~CellsHeldFixed() {
+        setFixed(false);
+    }
+    CellsHeldFixed(const CellsHeldFixed &) = delete;
+    CellsHeldFixed &operator=(const CellsHeldFixed &) = delete;
+
+private:
+    void setFixed(bool fixed) {
+        for (const std::size_t c : cells) {
+            db.setCellFixed(c, fixed);
+        }
+    }
+
+    ktDM &db;
+    const std::vector<std::size_t> &cells;
+};
 
 struct CommittedStage {
     std::string stage;
@@ -182,6 +207,7 @@ private:
     void loadDesign(const std::string &dirPath);
     void runScript();
     void runGlobalPlacement();
+    void placeAroundMacros(const std::vector<std::size_t> &macros);
     void runLegalization();
     void runDetailedPlacement();
     void chooseAlgorithms();
@@ -451,6 +477,29 @@ void FlowMgr::Impl::runGlobalPlacement() {
     plots.prepare(options.getPlotDir());
     run(*globalPlacer);
     commit("global placement");
+    if (!globalPlacer->needsLegalMacros) {
+        return;
+    }
+    const std::vector<std::size_t> macros =
+        multirow::getMacros(*db, loadOptions<MultiRowOptions>());
+    if (!macros.empty()) {
+        placeAroundMacros(macros);
+    }
+}
+
+void FlowMgr::Impl::placeAroundMacros(const std::vector<std::size_t> &macros) {
+    {
+        const ScopedTimer timer("macro legalization", true);
+        ktlog.beginStep("macros");
+        db->setSolution(multirow::legalizeMacros(*db, loadOptions<MultiRowOptions>()));
+        commit("macro legalization");
+    }
+    const ScopedTimer timer("placement around macros", true);
+    {
+        const CellsHeldFixed held(*db, macros);
+        run(*globalPlacer);
+    }
+    commit("placement around macros");
 }
 
 void FlowMgr::Impl::runLegalization() {
