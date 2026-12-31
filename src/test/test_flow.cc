@@ -5,8 +5,8 @@
 #include "kt_option.h"
 #include "kt_shell.h"
 
+#include "datamodel/kt_configMgr.h"
 #include "datamodel/kt_dm.h"
-#include "datamodel/kt_optionDb.h"
 #include "tcl/kt_tcl.h"
 #include "util/kt_history.h"
 
@@ -250,7 +250,7 @@ BOOST_AUTO_TEST_CASE(flow_places_a_bookshelf_design_and_writes_pl) {
 BOOST_AUTO_TEST_CASE(flow_writes_visualization_output_when_asked) {
     const ScratchDir dir("plots");
     writeBookshelfDesign(dir);
-    OptionDb::getInstance().set(Component::Visualizer, "svg_frames", OptionValue{1});
+    ConfigMgr::getInstance().set(Component::Visualizer, "svg_frames", OptionValue{1});
     const kt_option opt = getOptionsFor(dir, getDesignDir(dir).string());
     const fs::path plots = opt.getPlotDir();
 
@@ -258,7 +258,7 @@ BOOST_AUTO_TEST_CASE(flow_writes_visualization_output_when_asked) {
         FlowMgr flow;
         flow.run(opt);
     }
-    OptionDb::getInstance().clear();
+    ConfigMgr::getInstance().clear();
 
     BOOST_REQUIRE(fs::exists(plots / "simpl_convergence.png"));
 
@@ -340,7 +340,7 @@ BOOST_AUTO_TEST_CASE(flow_exits_on_an_unknown_algorithm) {
     expectFatalExit(
         [&] {
             FlowMgr flow;
-            OptionDb::getInstance().set(Component::Flow, "algorithm", std::string("no_such_algo"));
+            ConfigMgr::getInstance().set(Component::Flow, "algorithm", std::string("no_such_algo"));
             const kt_option opt = getOptionsFor(dir, getDesignDir(dir).string());
             flow.run(opt);
         },
@@ -353,7 +353,7 @@ BOOST_AUTO_TEST_CASE(an_unknown_legalizer_stops_the_run_before_global_placement)
     const std::string output = expectFatalExit(
         [&] {
             FlowMgr flow;
-            OptionDb::getInstance().set(Component::Flow, "legalizer", std::string("no_such_algo"));
+            ConfigMgr::getInstance().set(Component::Flow, "legalizer", std::string("no_such_algo"));
             flow.run(getOptionsFor(dir, getDesignDir(dir).string()));
         },
         "unknown legalizer 'no_such_algo'");
@@ -393,7 +393,7 @@ BOOST_AUTO_TEST_CASE(a_script_with_steps_is_the_flow) {
         FlowMgr flow;
         flow.run(opt);
     }
-    OptionDb::getInstance().clear();
+    ConfigMgr::getInstance().clear();
     BOOST_TEST(fs::exists(fs::path(dir.getStr()) / "mine.pl"));
     BOOST_TEST(!fs::exists(opt.getOutputPath()));
     BOOST_TEST(countNonEmptyLines(fs::path(dir.getStr()) / "mine.pl") == 6);
@@ -449,7 +449,7 @@ BOOST_AUTO_TEST_CASE(the_shell_remembers_its_commands) {
 BOOST_AUTO_TEST_CASE(running_a_freshly_loaded_design_does_not_read_it_again) {
     const ScratchDir dir("freshrun");
     writeBookshelfDesign(dir);
-    OptionDb::getInstance().set(Component::Visualizer, "plot", OptionValue{0});
+    ConfigMgr::getInstance().set(Component::Visualizer, "plot", OptionValue{0});
     const kt_option opt = getOptionsFor(dir, getDesignDir(dir).string());
     const auto reads = [&opt] {
         std::ifstream log(opt.getLogFile());
@@ -469,16 +469,16 @@ BOOST_AUTO_TEST_CASE(running_a_freshly_loaded_design_does_not_read_it_again) {
     BOOST_TEST(fs::exists(opt.getOutputPath()));
     flow.run(opt);
     BOOST_TEST(reads() == 2U);
-    OptionDb::getInstance().clear();
+    ConfigMgr::getInstance().clear();
 }
 
 BOOST_AUTO_TEST_CASE(a_batch_run_places_the_design_and_succeeds) {
     const ScratchDir dir("batch");
     writeBookshelfDesign(dir);
-    OptionDb::getInstance().set(Component::Visualizer, "plot", OptionValue{0});
+    ConfigMgr::getInstance().set(Component::Visualizer, "plot", OptionValue{0});
     const kt_option opt = getOptionsFor(dir, getDesignDir(dir).string());
     BOOST_TEST(runBatch(opt) == 0);
-    OptionDb::getInstance().clear();
+    ConfigMgr::getInstance().clear();
     BOOST_TEST(fs::exists(opt.getOutputPath()));
 }
 
@@ -512,7 +512,7 @@ BOOST_AUTO_TEST_CASE(the_shell_runs_commands_and_survives_a_bad_one) {
         "exit\n");
     const kt_option opt = getOptionsFor(dir, getDesignDir(dir).string());
     BOOST_TEST(runShell(opt, input) == 0);
-    OptionDb::getInstance().clear();
+    ConfigMgr::getInstance().clear();
     BOOST_TEST(fs::exists(opt.getOutputPath()));
 }
 
@@ -570,13 +570,13 @@ BOOST_AUTO_TEST_CASE(a_run_draws_its_recorded_pictures_and_removes_the_snapshot_
 BOOST_AUTO_TEST_CASE(keep_snapshots_leaves_the_snapshot_file) {
     const ScratchDir dir("kept");
     writeBookshelfDesign(dir);
-    OptionDb::getInstance().set(Component::Visualizer, "keep_snapshots", OptionValue{1});
+    ConfigMgr::getInstance().set(Component::Visualizer, "keep_snapshots", OptionValue{1});
     const kt_option options = getOptionsFor(dir, getDesignDir(dir).string());
     {
         FlowMgr flow;
         flow.run(options);
     }
-    OptionDb::getInstance().clear();
+    ConfigMgr::getInstance().clear();
     BOOST_TEST(fs::exists(fs::path(options.getPlotDir()) / "snapshots.ktsnap"));
 }
 
@@ -584,7 +584,7 @@ BOOST_AUTO_TEST_CASE(the_hooks_see_every_commit_and_the_stage_frames_without_plo
     const ScratchDir dir("observed");
     writeBookshelfDesign(dir);
     const kt_option options = getOptionsFor(dir, getDesignDir(dir).string());
-    OptionDb::getInstance().set(Component::Visualizer, "plot", OptionValue{0});
+    ConfigMgr::getInstance().set(Component::Visualizer, "plot", OptionValue{0});
 
     std::vector<std::string> stages;
     std::size_t cells = 0;
@@ -601,7 +601,7 @@ BOOST_AUTO_TEST_CASE(the_hooks_see_every_commit_and_the_stage_frames_without_plo
             frameSize = std::min(x.size(), y.size());
         });
     flow.run(options);
-    OptionDb::getInstance().clear();
+    ConfigMgr::getInstance().clear();
 
     const std::vector<std::string> expected{"load", "global placement", "legalization",
                                             "detailed placement"};
@@ -617,7 +617,7 @@ BOOST_AUTO_TEST_CASE(a_frame_hook_that_throws_stops_the_run_before_it_writes) {
     const ScratchDir dir("stopped");
     writeBookshelfDesign(dir);
     const kt_option options = getOptionsFor(dir, getDesignDir(dir).string());
-    OptionDb::getInstance().set(Component::Visualizer, "plot", OptionValue{0});
+    ConfigMgr::getInstance().set(Component::Visualizer, "plot", OptionValue{0});
 
     struct Stop {};
     FlowMgr flow;
@@ -626,6 +626,6 @@ BOOST_AUTO_TEST_CASE(a_frame_hook_that_throws_stops_the_run_before_it_writes) {
             throw Stop{};
         });
     BOOST_CHECK_THROW(flow.run(options), Stop);
-    OptionDb::getInstance().clear();
+    ConfigMgr::getInstance().clear();
     BOOST_TEST(!fs::exists(options.getOutputPath()));
 }

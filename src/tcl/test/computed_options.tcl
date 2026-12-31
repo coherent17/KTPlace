@@ -20,4 +20,4 @@ foreach {component key value} {
 
 # A key computed like any other value.
 set scale 4
-add_option simpl cluster_scale $scale
+add_option simpl report_every [expr {$scale * 5}]

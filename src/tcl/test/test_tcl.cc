@@ -3,7 +3,7 @@
 #define BOOST_TEST_MODULE ktplace_tcl
 #define BOOST_TEST_DYN_LINK
 
-#include "datamodel/kt_optionDb.h"
+#include "datamodel/kt_configMgr.h"
 #include "globalPlacer/simpl/simpl_options.h"
 #include "tcl/kt_tclMgr.h"
 
@@ -235,11 +235,11 @@ namespace {
 class OptionsFixture {
 public:
     OptionsFixture() : manager(std::make_unique<tcl::TclMgr>()) {
-        OptionDb::getInstance().clear();
+        ConfigMgr::getInstance().clear();
     }
 
     ~OptionsFixture() {
-        OptionDb::getInstance().clear();
+        ConfigMgr::getInstance().clear();
     }
 
     OptionsFixture(const OptionsFixture &) = delete;
@@ -258,7 +258,7 @@ private:
 namespace {
 
 [[nodiscard]] ComponentOptions getOptionsOf(Component component) {
-    return OptionDb::getInstance().getComponentOption(component);
+    return ConfigMgr::getInstance().getComponentOption(component);
 }
 
 template <OptionType T>
@@ -291,7 +291,7 @@ BOOST_AUTO_TEST_CASE(the_types_example_keeps_each_type) {
     BOOST_TEST(getStored<int>(Component::Simpl, "grid") == 64);
     BOOST_TEST(getStored<double>(Component::Simpl, "alpha_base") == 1.5e-3);
     BOOST_TEST(getOptionsOf(Component::Simpl).get<bool>("fences").value_or(true) == false);
-    BOOST_TEST(getStored<std::string>(Component::Simpl, "tag") == "a name with spaces");
+    BOOST_TEST(getStored<std::string>(Component::Flow, "algorithm") == "kraftwerk2");
 }
 
 BOOST_AUTO_TEST_CASE(the_computed_example_runs_ordinary_tcl) {
@@ -301,13 +301,13 @@ BOOST_AUTO_TEST_CASE(the_computed_example_runs_ordinary_tcl) {
     BOOST_TEST(getStored<int>(Component::Simpl, "grid") == 64);
     BOOST_TEST(getStored<int>(Component::Abacus, "max_row_dist") == 3);
     BOOST_TEST(getStored<int>(Component::FastDp, "window") == 2);
-    BOOST_TEST(getStored<int>(Component::Simpl, "cluster_scale") == 4);
+    BOOST_TEST(getStored<int>(Component::Simpl, "report_every") == 20);
 }
 
 BOOST_AUTO_TEST_CASE(a_broken_example_names_the_file_and_the_mistake) {
     OptionsFixture fixture;
     BOOST_CHECK_THROW(fixture.getMgr().loadScript(getExampleScript("invalid_option.tcl")), Error);
-    BOOST_TEST(OptionDb::getInstance().size() == 0);
+    BOOST_TEST(ConfigMgr::getInstance().size() == 0);
 }
 
 BOOST_AUTO_TEST_CASE(add_option_records_a_typed_value_per_component) {
@@ -318,7 +318,7 @@ BOOST_AUTO_TEST_CASE(add_option_records_a_typed_value_per_component) {
         "add_option simpl fences 0\n"
         "add_option abacus max_row_dist 3\n");
 
-    BOOST_TEST(!getOptionsOf(Component::Simpl).contains("cluster_scale"));
+    BOOST_TEST(!getOptionsOf(Component::Simpl).contains("iters"));
     BOOST_TEST(getOptionsOf(Component::FastDp).empty());
 
     BOOST_TEST(getStored<double>(Component::Simpl, "cg_tol") == 1e-6);
@@ -333,7 +333,29 @@ BOOST_AUTO_TEST_CASE(add_option_needs_three_arguments) {
     BOOST_CHECK_THROW(fixture.getMgr().interpreter.eval("add_option simpl grid"), tcl::Error);
     BOOST_CHECK_THROW(fixture.getMgr().interpreter.eval("add_option simpl grid 1 extra"),
                       tcl::Error);
-    BOOST_TEST(OptionDb::getInstance().size() == 0);
+    BOOST_TEST(ConfigMgr::getInstance().size() == 0);
+}
+
+BOOST_AUTO_TEST_CASE(a_misspelled_option_is_an_error_that_lists_the_valid_ones) {
+    OptionsFixture fixture;
+    BOOST_CHECK_EXCEPTION((void)fixture.getMgr().interpreter.eval("add_option simpl gird 64"),
+                          tcl::Error, [](const tcl::Error &error) {
+                              const std::string_view message = error.what();
+                              return message.contains("'gird' is not an option of simpl") &&
+                                     message.contains("grid, cg_tol");
+                          });
+    BOOST_TEST(ConfigMgr::getInstance().size() == 0);
+}
+
+BOOST_AUTO_TEST_CASE(every_component_has_options_to_set) {
+    OptionsFixture fixture;
+    for (const std::string_view name : componentNames) {
+        BOOST_CHECK_EXCEPTION(
+            (void)fixture.getMgr().interpreter.eval("add_option " + std::string(name) + " none 1"),
+            tcl::Error, [](const tcl::Error &error) {
+                return !std::string_view(error.what()).contains("(try one of: )");
+            });
+    }
 }
 
 BOOST_AUTO_TEST_CASE(an_option_value_is_taken_from_a_variable) {
@@ -344,8 +366,8 @@ BOOST_AUTO_TEST_CASE(an_option_value_is_taken_from_a_variable) {
 
 BOOST_AUTO_TEST_CASE(a_braced_value_stays_a_string) {
     OptionsFixture fixture;
-    (void)fixture.getMgr().interpreter.eval("add_option simpl tag {64}\n");
-    BOOST_TEST(getStored<std::string>(Component::Simpl, "tag") == "64");
+    (void)fixture.getMgr().interpreter.eval("add_option flow algorithm {64}\n");
+    BOOST_TEST(getStored<std::string>(Component::Flow, "algorithm") == "64");
 }
 
 BOOST_AUTO_TEST_CASE(a_component_reads_its_own_options) {
@@ -356,7 +378,7 @@ BOOST_AUTO_TEST_CASE(a_component_reads_its_own_options) {
     const ComponentOptions simpl = getOptionsOf(Component::Simpl);
     BOOST_TEST(simpl.get<int>("grid").value_or(-1) == 96);
     BOOST_TEST(simpl.get<bool>("fences").value_or(true) == false);
-    BOOST_TEST(!simpl.get<int>("cluster_scale").has_value());
+    BOOST_TEST(!simpl.get<int>("iters").has_value());
 }
 
 BOOST_AUTO_TEST_CASE(load_options_keeps_the_component_defaults_for_unset_keys) {

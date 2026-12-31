@@ -1,7 +1,7 @@
 #pragma once
 
+#include "datamodel/kt_configMgr.h"
 #include "datamodel/kt_dm.h"
-#include "datamodel/kt_optionDb.h"
 #include "datamodel/kt_solution.h"
 #include "util/kt_log.h"
 

@@ -3,9 +3,9 @@
 #define BOOST_TEST_MODULE ktplace_tetris
 #define BOOST_TEST_DYN_LINK
 
+#include "datamodel/kt_configMgr.h"
 #include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
-#include "datamodel/kt_optionDb.h"
 #include "legalizer/tetris/tetris_dm.h"
 
 #include <boost/test/unit_test.hpp>
@@ -75,10 +75,10 @@ std::size_t getOverlappingPairs(const ktDM &db) {
 
 struct ScopedOption {
     ScopedOption(Component component, std::string key, OptionValue value) {
-        OptionDb::getInstance().set(component, std::move(key), std::move(value));
+        ConfigMgr::getInstance().set(component, std::move(key), std::move(value));
     }
     ~ScopedOption() {
-        OptionDb::getInstance().clear();
+        ConfigMgr::getInstance().clear();
     }
     ScopedOption(const ScopedOption &) = delete;
     ScopedOption &operator=(const ScopedOption &) = delete;

@@ -2,7 +2,7 @@
 
 #include "kt_flowMgr.h"
 
-#include "datamodel/kt_optionDb.h"
+#include "datamodel/kt_configMgr.h"
 #include "tcl/kt_tcl.h"
 #include "tcl/kt_tclMgr.h"
 #include "util/kt_log.h"
@@ -50,7 +50,7 @@ std::string getFirstOr(Arguments args, std::string fallback) {
 
 void chooseAlgorithm(const std::string &key, Arguments args) {
     if (!args.empty()) {
-        OptionDb::getInstance().set(Component::Flow, key, OptionValue{args.front().asString()});
+        ConfigMgr::getInstance().set(Component::Flow, key, OptionValue{args.front().asString()});
     }
 }
 
