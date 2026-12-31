@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// @file test_tcl.cc
-// Unit tests for the Tcl interpreter and the option registry.
 
 #define BOOST_TEST_MODULE ktplace_tcl
 #define BOOST_TEST_DYN_LINK
@@ -20,7 +18,6 @@
 using namespace ktplace;
 using namespace ktplace::tcl;
 
-// Boost.Test prints a value when an assertion fails.
 namespace ktplace::tcl {
 std::ostream &operator<<(std::ostream &out, const Value &value) {
     return out << value.asString();
@@ -29,7 +26,6 @@ std::ostream &operator<<(std::ostream &out, const Value &value) {
 
 namespace {
 
-/// A throwaway script file, deleted with the guard.
 class ScriptFile {
 public:
     explicit ScriptFile(std::string body) {
@@ -64,8 +60,6 @@ BOOST_AUTO_TEST_CASE(a_bare_number_word_is_typed_by_its_spelling) {
     BOOST_TEST(interp.eval("set c 1e-3").isDouble());
     BOOST_TEST(interp.eval("set d simpl").isList() == false);
     BOOST_TEST(interp.eval("set d simpl").asString() == "simpl");
-    // The distinction the option registry depends on: quoted text stays a string
-    // even when it reads as a number.
     BOOST_TEST(interp.eval("set e {2}").asString() == "2");
 }
 
@@ -95,7 +89,6 @@ BOOST_AUTO_TEST_CASE(expr_handles_the_operators_a_config_needs) {
     BOOST_TEST(interp.eval("expr {7 % 3}").asInt() == 1);
     BOOST_TEST(interp.eval("expr {abs(-2.5)}").asDouble() == 2.5);
     BOOST_TEST(interp.eval("expr {max(1, 9, 4)}").asDouble() == 9);
-    // Integer arithmetic stays integer; a division becomes real, as in Tcl.
     BOOST_TEST(interp.eval("expr {1 + 2}").isInt());
     BOOST_TEST(interp.eval("expr {1 / 2}").isDouble());
     BOOST_TEST(interp.eval("expr {1 / 2}").asDouble() == 0.5);
@@ -129,7 +122,6 @@ BOOST_AUTO_TEST_CASE(comments_and_continuations_do_not_become_commands) {
     (void)interp.eval("# leading comment\nset a 1\n# final");
     BOOST_TEST(interp.getVariable("a").asInt() == 1);
     BOOST_CHECK_THROW(interp.eval("set a 1 # trailing"), Error);
-    // A bracketed body may run over lines without becoming two commands.
     (void)interp.eval("set list {}\nlappend list \\\n    2\n");
     BOOST_TEST(interp.getVariable("list").asList().size() == 1);
 }
@@ -137,7 +129,6 @@ BOOST_AUTO_TEST_CASE(comments_and_continuations_do_not_become_commands) {
 BOOST_AUTO_TEST_CASE(a_failure_stops_the_script) {
     Interpreter interp;
     BOOST_CHECK_THROW(interp.eval("set a 1\nnosuchcommand x\nset b 2"), Error);
-    // 'a' ran before the failure; 'b' did not run after it.
     BOOST_TEST(interp.hasVariable("a"));
     BOOST_TEST(interp.hasVariable("b") == false);
 }
@@ -157,8 +148,6 @@ BOOST_AUTO_TEST_CASE(a_missing_script_is_reported_by_path) {
 
 namespace {
 
-/// A manager with its own interpreter and its own empty store, so one test's
-/// options cannot be seen by another.
 class OptionsFixture {
 public:
     OptionsFixture() : manager(std::make_unique<tcl::TclMgr>()) {
@@ -182,10 +171,6 @@ private:
 
 }  // namespace
 
-// --------------------------------------------------------------------------
-// The example scripts
-// --------------------------------------------------------------------------
-
 namespace {
 
 [[nodiscard]] ComponentOptions getOptionsOf(Component component) {
@@ -199,8 +184,6 @@ template <OptionType T>
     return *value;
 }
 
-/// One of the .tcl files next to this test. The path is compiled in, so the test
-/// does not depend on the directory the binary is run from.
 [[nodiscard]] std::string getExampleScript(const char *name) {
     return std::string(KTPLACE_SOURCE_ROOT) + "/tcl/test/" + name;
 }
@@ -214,7 +197,6 @@ BOOST_AUTO_TEST_CASE(the_basic_example_sets_what_it_says) {
     BOOST_TEST(getStored<int>(Component::Simpl, "grid") == 64);
     BOOST_TEST(getStored<double>(Component::Simpl, "cg_tol") == 1e-6);
     BOOST_TEST(getStored<int>(Component::Abacus, "max_row_dist") == 3);
-    // The script mentioned no fastdp, so fastdp is unconfigured.
     BOOST_TEST(getOptionsOf(Component::FastDp).empty());
 }
 
@@ -224,9 +206,7 @@ BOOST_AUTO_TEST_CASE(the_types_example_keeps_each_type) {
 
     BOOST_TEST(getStored<int>(Component::Simpl, "grid") == 64);
     BOOST_TEST(getStored<double>(Component::Simpl, "alpha_base") == 1.5e-3);
-    // A bare 0 is an int, and a bool option reads it as false.
     BOOST_TEST(getOptionsOf(Component::Simpl).get<bool>("fences").value_or(true) == false);
-    // Braces keep a string that reads like a number a string.
     BOOST_TEST(getStored<std::string>(Component::Simpl, "tag") == "a name with spaces");
 }
 
@@ -234,27 +214,17 @@ BOOST_AUTO_TEST_CASE(the_computed_example_runs_ordinary_tcl) {
     OptionsFixture fixture;
     fixture.getMgr().loadScript(getExampleScript("computed_options.tcl"));
 
-    // The `if` narrowed the default the script set first.
     BOOST_TEST(getStored<int>(Component::Simpl, "grid") == 64);
-    // `foreach` set an option on each of two components.
     BOOST_TEST(getStored<int>(Component::Abacus, "max_row_dist") == 3);
     BOOST_TEST(getStored<int>(Component::FastDp, "window") == 2);
-    // A value taken from a variable.
     BOOST_TEST(getStored<int>(Component::Simpl, "cluster_scale") == 4);
 }
 
 BOOST_AUTO_TEST_CASE(a_broken_example_names_the_file_and_the_mistake) {
     OptionsFixture fixture;
     BOOST_CHECK_THROW(fixture.getMgr().loadScript(getExampleScript("invalid_option.tcl")), Error);
-    // The mistake is in the script's last command, so nothing was stored.
     BOOST_TEST(OptionDb::getInstance().size() == 0);
 }
-
-
-// --------------------------------------------------------------------------
-// Options
-// --------------------------------------------------------------------------
-
 
 BOOST_AUTO_TEST_CASE(add_option_records_a_typed_value_per_component) {
     OptionsFixture fixture;
@@ -264,15 +234,12 @@ BOOST_AUTO_TEST_CASE(add_option_records_a_typed_value_per_component) {
         "add_option simpl fences 0\n"
         "add_option abacus max_row_dist 3\n");
 
-    // An unset option is nullopt, which is what lets a component keep its own
-    // default instead of inheriting a zero.
     BOOST_TEST(!getOptionsOf(Component::Simpl).contains("cluster_scale"));
     BOOST_TEST(getOptionsOf(Component::FastDp).empty());
 
     BOOST_TEST(getStored<double>(Component::Simpl, "cg_tol") == 1e-6);
     BOOST_TEST(getStored<int>(Component::Simpl, "grid") == 64);
 
-    // Components are independent: the same key in two is two options.
     BOOST_TEST(getStored<int>(Component::Abacus, "max_row_dist") == 3);
     BOOST_TEST(!getOptionsOf(Component::Abacus).contains("grid"));
 }

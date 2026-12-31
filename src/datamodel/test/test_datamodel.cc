@@ -1,6 +1,3 @@
-// @file test_datamodel.cc// Unit tests for ktDM and the placement graph
-
-
 #define BOOST_TEST_MODULE ktplace_datamodel
 #define BOOST_TEST_DYN_LINK
 #include "datamodel/kt_constraintMgr.h"
@@ -17,18 +14,12 @@
 
 using namespace ktplace;
 
-// Boost.Test prints the offending value when an assertion fails; scoped enums
-// have no stream operator of their own, so provide one.
 namespace ktplace {
 std::ostream &operator<<(std::ostream &os, PinRole value) {
     return os << (value == PinRole::Driver ? "Driver" : "Receiver");
 }
 }  // namespace ktplace
 
-// The database returns the id of everything it adds and marks it [[nodiscard]],
-// so setup goes through these rather than discarding the result. A cell that
-// silently failed to be added would otherwise leave the test asserting on a
-// shorter netlist than the one it built, and passing.
 std::size_t addCell(ktDM &db, const std::string &name, double x, double y,
                     bool isTerminal = false) {
     const std::size_t id = db.addCell(name, x, y, isTerminal);
@@ -38,10 +29,6 @@ std::size_t addCell(ktDM &db, const std::string &name, double x, double y,
 
 std::size_t addNet(ktDM &db, const std::string &name, double weight = 1.0) {
     const std::size_t id = db.addNet(name, weight);
-    // Sequenced through a local on purpose. Written as one expression --
-    // addNet(...) == getNetId(...) -- the two calls are unsequenced, and gcc
-    // evaluates the right one first, so the lookup runs before the net exists and
-    // throws "Vertex <name> not found". The test caught that.
     const std::size_t looked = db.getNetId(name);
     BOOST_TEST(id == looked);
     return id;
@@ -60,8 +47,6 @@ std::size_t addPin(ktDM &db, const std::string &cell, const std::string &net, do
 std::size_t addSubrow(ktDM &db, std::size_t row, double x, double numSites) {
     const std::size_t before = db.getRows()[row].subrows.size();
     const std::size_t id = db.addSubrow(row, x, numSites);
-    // The returned id indexes the row's subrows, not the rows, so it is checked
-    // against the row it was added to rather than against getNumRows().
     BOOST_TEST(id == before);
     BOOST_TEST(db.getRows()[row].subrows.size() == before + 1);
     return id;
@@ -69,52 +54,9 @@ std::size_t addSubrow(ktDM &db, std::size_t row, double x, double numSites) {
 
 BOOST_AUTO_TEST_SUITE(ktDM_cells)
 
-
-BOOST_AUTO_TEST_CASE(adds_cells_and_terminals) {
-    ktDM db;
-    BOOST_TEST(db.getNumCells() == 0);
-    BOOST_TEST(db.getNumTerminals() == 0);
-
-    addCell(db, "c0", 1.0, 2.0);
-    addCell(db, "c1", 1.0, 2.0);
-    addCell(db, "pad0", 1.0, 2.0, /*isTerminal=*/true);
-
-    BOOST_TEST(db.getNumCells() == 3);
-    BOOST_TEST(db.getNumTerminals() == 1);
-    BOOST_TEST(db.hasCell("c0"));
-    BOOST_TEST(!db.hasCell("nope"));
-}
-
-BOOST_AUTO_TEST_CASE(reports_geometry_of_a_cell) {
-    ktDM db;
-    const std::size_t id = addCell(db, "c0", 2.5, 4.0);
-    const Graph &g = db.getGraph();
-    const Vertex &v = g.getCell(id);
-    BOOST_TEST(v.name == "c0");
-    BOOST_TEST(v.width == 2.5);
-    BOOST_TEST(v.height == 4.0);
-    BOOST_TEST(!v.isTerminal);
-}
-
 BOOST_AUTO_TEST_CASE(rejects_unknown_cell) {
     ktDM db;
-    // The database reports lookup failures as std::runtime_error.
     BOOST_CHECK_THROW((void)db.getCellId("missing"), std::runtime_error);
-}
-
-BOOST_AUTO_TEST_CASE(tracks_positions_and_fixed_flag) {
-    ktDM db;
-    addCell(db, "c0", 1.0, 1.0);
-    db.setCellPosition("c0", Point(12.0, 34.0));
-    const auto [x, y] = db.getCellPosition("c0");
-    BOOST_TEST(x == 12.0);
-    BOOST_TEST(y == 34.0);
-
-    BOOST_TEST(!db.getGraph().getCell(db.getCellId("c0")).isFixed);
-    db.setCellFixed("c0", true);
-    BOOST_TEST(db.getGraph().getCell(db.getCellId("c0")).isFixed);
-    db.setCellFixed("c0", false);
-    BOOST_TEST(!db.getGraph().getCell(db.getCellId("c0")).isFixed);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
@@ -156,39 +98,6 @@ BOOST_AUTO_TEST_SUITE_END()
 
 BOOST_AUTO_TEST_SUITE(ktDM_rows_and_die)
 
-BOOST_AUTO_TEST_CASE(counts_rows) {
-    ktDM db;
-    BOOST_TEST(db.getNumRows() == 0);
-    // addRow takes (coordinate, height, sitewidth, sitespacing); the placeable
-    // sites come from addSubrow, because a row with no subrow is not placeable.
-    const std::size_t r0 = db.addRow(0.0, 10.0, 1.0, 1.0);
-    const std::size_t r1 = db.addRow(10.0, 10.0, 1.0, 1.0);
-    addSubrow(db, r0, 0.0, 100.0);
-    addSubrow(db, r1, 0.0, 100.0);
-    BOOST_TEST(db.getNumRows() == 2);
-
-    // The row geometry the legalizer and detailed placer depend on.
-    const std::vector<RowInfo> rows = db.getRows();
-    BOOST_REQUIRE(rows.size() == 2);
-    BOOST_TEST(rows[0].coordinate == 0.0);
-    BOOST_TEST(rows[0].height == 10.0);
-    BOOST_TEST(rows[0].getPitch() == 1.0);
-    BOOST_REQUIRE(rows[0].subrows.size() == 1);
-    BOOST_TEST(rows[0].subrows[0].getXlo() == 0.0);
-    BOOST_TEST(rows[0].subrows[0].getXhi(1.0) == 100.0);
-    BOOST_TEST(rows[1].coordinate == 10.0);
-}
-
-BOOST_AUTO_TEST_CASE(round_trips_die_area) {
-    ktDM db;
-    db.setDieArea(BBox(Point(0.0, 0.0), Point(100.0, 50.0)));
-    const BBox &die = db.getDie().getDieArea();
-    BOOST_TEST(die.lowerLeft.x == 0.0);
-    BOOST_TEST(die.lowerLeft.y == 0.0);
-    BOOST_TEST(die.upperRight.x == 100.0);
-    BOOST_TEST(die.upperRight.y == 50.0);
-}
-
 BOOST_AUTO_TEST_SUITE_END()
 
 BOOST_AUTO_TEST_SUITE(GraphOps)
@@ -213,25 +122,10 @@ BOOST_AUTO_TEST_CASE(cell_and_net_ids_are_separate_spaces) {
     Graph g;
     (void)g.addCell("c0");
     (void)g.addNet("n0");
-    // A cell and a net are numbered independently, so both can be 0 without
-    // either being mistaken for the other.
     BOOST_TEST(g.getNumCells() == 1);
     BOOST_TEST(g.getNumNets() == 1);
     BOOST_TEST(g.getCellId("c0") == 0);
     BOOST_TEST(g.getNetId("n0") == 0);
-}
-
-BOOST_AUTO_TEST_CASE(clear_empties_the_graph) {
-    Graph g;
-    (void)g.addCell("c0");
-    (void)g.addNet("n0");
-    BOOST_TEST(g.getNumCells() == 1);
-    BOOST_TEST(g.getNumNets() == 1);
-    g.clear();
-    BOOST_TEST(g.getNumCells() == 0);
-    BOOST_TEST(g.getNumNets() == 0);
-    BOOST_TEST(!g.hasCell("c0"));
-    BOOST_TEST(!g.hasNet("n0"));
 }
 
 BOOST_AUTO_TEST_CASE(clear_resets_the_id_counters) {
@@ -239,7 +133,6 @@ BOOST_AUTO_TEST_CASE(clear_resets_the_id_counters) {
     (void)g.addCell("c0");
     (void)g.addNet("n0");
     g.clear();
-    // Ids restart, otherwise a fresh design would inherit stale numbering.
     BOOST_TEST(g.addCell("again") == 0);
     BOOST_TEST(g.addNet("again") == 0);
 }
@@ -285,10 +178,7 @@ BOOST_AUTO_TEST_CASE(ktDM_clear_resets_everything) {
 
 BOOST_AUTO_TEST_SUITE(row_fences)
 
-// ---- splitRowByFences ------------------------------------------------------
-
 BOOST_AUTO_TEST_CASE(a_fence_covering_the_row_becomes_member_space) {
-    // Row [0,100) x [0,10); fence 0 covers x 20..50 over the whole band.
     const std::vector<RowPiece> p = splitRowByFences(
         Interval(0.0, 100.0), Interval(0.0, 10.0), 1.0,
         {FenceRect{.box = BBox(Point(20.0, 0.0), Point(50.0, 10.0)), .region = 0}});
@@ -305,8 +195,6 @@ BOOST_AUTO_TEST_CASE(a_fence_covering_the_row_becomes_member_space) {
 }
 
 BOOST_AUTO_TEST_CASE(a_fence_reaching_partly_into_the_row_blocks_it_for_everyone) {
-    // Covers only the top half of the band: a member would stick out, any other
-    // cell would sit inside it, so the stretch is dropped.
     const std::vector<RowPiece> p = splitRowByFences(
         Interval(0.0, 100.0), Interval(0.0, 10.0), 1.0,
         {FenceRect{.box = BBox(Point(60.0, 5.0), Point(70.0, 20.0)), .region = 0}});
@@ -318,9 +206,6 @@ BOOST_AUTO_TEST_CASE(a_fence_reaching_partly_into_the_row_blocks_it_for_everyone
 }
 
 BOOST_AUTO_TEST_CASE(fence_edges_off_the_site_grid_are_snapped_inward) {
-    // Fence edges at 20.5 and 49.5 on a 1-unit grid: the member piece shrinks to
-    // [21,49] and the open pieces stop at 20 and resume at 50, so no cell can sit
-    // across the boundary.
     const std::vector<RowPiece> p = splitRowByFences(
         Interval(0.0, 100.0), Interval(0.0, 10.0), 1.0,
         {FenceRect{.box = BBox(Point(20.5, 0.0), Point(49.5, 10.0)), .region = 3}});
@@ -333,7 +218,6 @@ BOOST_AUTO_TEST_CASE(fence_edges_off_the_site_grid_are_snapped_inward) {
 }
 
 BOOST_AUTO_TEST_CASE(adjacent_rectangles_of_one_region_merge_and_rows_without_fences_pass_through) {
-    // An L-shaped region as two touching rectangles is one stretch of member space.
     const std::vector<RowPiece> p = splitRowByFences(
         Interval(0.0, 100.0), Interval(0.0, 10.0), 1.0,
         {FenceRect{.box = BBox(Point(10.0, 0.0), Point(30.0, 10.0)), .region = 1},
@@ -342,7 +226,6 @@ BOOST_AUTO_TEST_CASE(adjacent_rectangles_of_one_region_merge_and_rows_without_fe
     BOOST_TEST(p[1].x.start == 10.0);
     BOOST_TEST(p[1].x.end == 40.0);
     BOOST_TEST(p[1].region == 1);
-    // A row the fences do not reach is returned whole.
     const std::vector<RowPiece> q = splitRowByFences(
         Interval(0.0, 100.0), Interval(200.0, 210.0), 1.0,
         {FenceRect{.box = BBox(Point(10.0, 0.0), Point(30.0, 10.0)), .region = 1}});

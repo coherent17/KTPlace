@@ -1,6 +1,3 @@
-// @file abacus_options.h
-// Abacus legalization options
-
 #pragma once
 
 #include "datamodel/kt_optionDb.h"

@@ -12,7 +12,7 @@ namespace {
 
 constexpr int maxLines = 50000;
 
-}  // namespace
+}
 
 LogView::LogView(QWidget *parent) : QPlainTextEdit(parent) {
     setReadOnly(true);

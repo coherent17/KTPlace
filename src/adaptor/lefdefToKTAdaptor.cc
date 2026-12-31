@@ -1,6 +1,3 @@
-// @file lefdefToKTAdaptor.cc// Implementation of the LEF/DEF format adapter// Parses the contest-style LEF/DEF benchmark format:// - LEF MACRO blocks provide cell dimensions (microns) and pin// locations/directions.// - The DEF file provides the die area, row sites, the instance list// (components) with their placement status, the I/O pads (pins), and// the flat signal netlist (nets).// DEF coordinates already use the DEF unit scale (UNITS DISTANCE MICRONS);// LEF dimensions, which are in microns, are scaled by that factor so both// live in the same coordinate frame.
-
-
 #include "adaptor/lefdefToKTAdaptor.h"
 
 #include "geometry/kt_geometry.h"
@@ -15,14 +12,10 @@
 #include <unordered_map>
 #include <utility>
 
-// Boost.Iostreams - transparent gzip input
-
 namespace ktplace {
 
 namespace {
 
-// Gzip-aware text file: a ".gz" path is decompressed as it is read, anything
-// else is read as plain text.
 class InputTextFile {
 public:
     explicit InputTextFile(const std::string &path) : in(path) {}
@@ -38,8 +31,6 @@ private:
     GzipInputFile in;
 };
 
-// Try to parse a double, returning false on failure (avoids stod exceptions
-// hitting the caller).
 bool tryDouble(const std::string &s, double &out) {
     try {
         std::size_t used = 0;
@@ -137,7 +128,7 @@ std::vector<std::string> LefDefInputAdapter::tokenize(const std::string &line) {
 std::string LefDefInputAdapter::sanitizeName(const std::string &name) {
     std::string out = name;
     if (!out.empty() && out[0] == '\\') {
-        out.erase(0, 1);  // DEF escape prefix
+        out.erase(0, 1);
     }
     for (char &i : out) {
         const char c = i;
@@ -176,8 +167,6 @@ std::unique_ptr<ktDM> LefDefInputAdapter::read(const std::string &dirPath) {
         return nullptr;
     }
     std::unique_ptr<ktDM> database = releaseDM();
-    // The fences go into the database, so the adapter does not have to outlive the
-    // placement it constrains.
     database->setConstraints(std::move(fences));
     return database;
 }
@@ -223,13 +212,8 @@ bool LefDefInputAdapter::readFromDirectory(const std::string &dirPath) {
 
 bool LefDefInputAdapter::readFromFiles(const std::string &defFile,
                                        const std::vector<std::string> &lefFiles) {
-    // Timed per format for the same reason as Bookshelf: a LEF/DEF load is
-    // dominated by whichever file is larger, and the LEF files in particular are
-    // numerous and individually small, so a single "lefdef" number would hide
-    // which side of the load is slow.
     {
         ScopedTimer timer("lefdef-units");
-        // DEF coordinate scale must be known before LEF micron sizes are used.
         peekDefUnits(defFile);
     }
 
@@ -294,20 +278,6 @@ bool LefDefInputAdapter::parseLefFile(const std::string &filePath) {
             continue;
         }
 
-        // PROPERTYDEFINITIONS is metadata this parser has no use for, but it
-        // cannot simply be walked past: it contains lines that begin with MACRO
-        // (property *types* are named after what they describe), and taking one
-        // of those for a macro definition puts the parser into macro mode. The
-        // block then closes with "END PROPERTYDEFINITIONS", whose name does not
-        // match the macro it thinks it is inside, so macro mode never ends -- and
-        // every later top-level statement in the file, SITE included, is skipped
-        // because they are all guarded on !inMacro.
-        //
-        // That is not hypothetical: it is why the ISPD 2015 designs came out with
-        // no site height at all, which gave every DEF row a height of zero, which
-        // left the placer's density grid with no available area and made the
-        // overflow, the density term and the legalizer's region growth all read
-        // from an empty map.
         if (inPropDefs) {
             if (tokens[0] == "END" && tokens.size() >= 2 && tokens[1] == "PROPERTYDEFINITIONS") {
                 inPropDefs = false;
@@ -329,7 +299,6 @@ bool LefDefInputAdapter::parseLefFile(const std::string &filePath) {
                 inSite = true;
                 site = tokens[1];
             } else if (tokens[0] == "UNITS") {
-                // LEF may carry its own UNITS block; harmless to skip.
             }
             continue;
         }
@@ -393,27 +362,21 @@ bool LefDefInputAdapter::parseDefFile(const std::string &filePath) {
     }
 
     std::string line;
-    int section = 0;  // 0=none, 1=COMPONENTS, 2=PINS, 3=NETS, 4=REGIONS, 5=GROUPS
+    int section = 0;
 
-    // REGIONS/GROUPS entries wrap over several lines, so tokens accumulate
-    // until the terminating ';'.
     std::vector<std::string> regionTokens;
     std::vector<std::string> groupTokens;
     std::size_t numRegions = 0;
     std::size_t numGroupedCells = 0;
-    // (region name, instance prefix) pairs, applied once the netlist is loaded
-    // because GROUPS comes before COMPONENTS in the file.
     std::vector<std::pair<std::string, std::string>> pendingGroups;
 
-    // Component entry under construction ("- inst macro" + continuation lines).
     std::string compName;
     std::string macroName;
-    bool compSeen = false;  // inside a component entry
+    bool compSeen = false;
     bool compPlaced = false;
     bool compFixed = false;
     double compX = 0.0, compY = 0.0;
 
-    // Pin entry under construction ("- pinName" + continuation lines).
     std::string pinName;
     bool pinSeen = false;
     bool pinPlaced = false;
@@ -423,7 +386,6 @@ bool LefDefInputAdapter::parseDefFile(const std::string &filePath) {
     BBox pinShape;
     std::unordered_map<std::string, Point> ioPinOffset;
 
-    // Nets: assembled token stream for the section.
     std::vector<std::string> netTokens;
 
     const auto flushComponent = [&]() {
@@ -482,12 +444,10 @@ bool LefDefInputAdapter::parseDefFile(const std::string &filePath) {
             continue;
         }
 
-        // ---- Row / die / units lines (only valid outside sections) ----
         if (tokens[0] == "ROW" && tokens.size() >= 13) {
             double x = 0.0, y = 0.0, numX = 0.0, dx = 200.0, dy = 0.0;
             tryDouble(tokens[3], x);
             tryDouble(tokens[4], y);
-            // ROW name site X Y orient DO numX BY numY STEP dx dy
             if (tokens.size() > 7) {
                 tryDouble(tokens[7], numX);
             }
@@ -499,18 +459,11 @@ bool LefDefInputAdapter::parseDefFile(const std::string &filePath) {
                     }
                 }
             }
-            // Many contest DEFs describe a single strip per ROW line with
-            // "STEP <siteWidth> 0"; fall back to the LEF site height for the
-            // row height in that case.
             double rowH = dy > 0.0 ? dy : siteHeightMicrons * unitsPerMicron;
             double siteW = dx > 0.0 ? dx : siteWidthMicrons * unitsPerMicron;
             if (siteW <= 0.0) {
                 siteW = 1.0;
             }
-            // A DEF ROW may carry several "DO n BY m STEP dx dy" segments, and
-            // each is a separate contiguous run of sites, i.e. a subrow. Only
-            // reading the first one modelled a row that is interrupted as one
-            // unbroken span.
             struct Seg {
                 double numX, dx, dy;
             };
@@ -549,9 +502,6 @@ bool LefDefInputAdapter::parseDefFile(const std::string &filePath) {
             continue;
         }
         if (tokens[0] == "DIEAREA") {
-            // DIEAREA ( x0 y0 ) ( x1 y1 ) ;  -- collect the coordinates in
-            // order rather than indexing blindly, since the parentheses are
-            // separate tokens.
             std::vector<double> box;
             for (std::size_t i = 1; i < tokens.size() && box.size() < 4; ++i) {
                 double value = 0.0;
@@ -560,7 +510,7 @@ bool LefDefInputAdapter::parseDefFile(const std::string &filePath) {
                 }
             }
             if (box.size() < 4) {
-                continue;  // malformed; keep whatever die area we had
+                continue;
             }
             double x0 = box[0];
             double y0 = box[1];
@@ -574,16 +524,12 @@ bool LefDefInputAdapter::parseDefFile(const std::string &filePath) {
             continue;
         }
 
-        // ---- REGIONS: "- name ( x y ) ( x y ) ... + TYPE FENCE ;" ----
         if (section == 4) {
             for (const std::string &tok : tokens) {
                 if (tok != ";") {
                     regionTokens.push_back(tok);
                     continue;
                 }
-                // Entry complete: "- <name> ( x y ) ( x y ) ... + TYPE FENCE".
-                // Taking the numeric tokens in order yields the vertices; the
-                // name is the first token after the leading '-'.
                 if (regionTokens.size() >= 2) {
                     const std::string name = regionTokens[1];
                     std::vector<double> coords;
@@ -612,12 +558,9 @@ bool LefDefInputAdapter::parseDefFile(const std::string &filePath) {
             continue;
         }
 
-        // ---- GROUPS: "- regionName instancePattern" then "+ REGION region ;" ----
         if (section == 5) {
             for (const std::string &tok : tokens) {
                 if (tok == ";") {
-                    // "- <region> <pattern>... + REGION <region>" -- a group may
-                    // list several name patterns, e.g. "- er0 h0c/* h0a/* h0/*".
                     if (groupTokens.size() >= 2) {
                         const std::string regionName = sanitizeName(groupTokens[0]);
                         for (std::size_t i = 1; i < groupTokens.size(); ++i) {
@@ -642,7 +585,6 @@ bool LefDefInputAdapter::parseDefFile(const std::string &filePath) {
             continue;
         }
 
-        // ---- Section transitions ----
         if (tokens[0] == "REGIONS") {
             section = 4;
             regionTokens.clear();
@@ -691,7 +633,6 @@ bool LefDefInputAdapter::parseDefFile(const std::string &filePath) {
             continue;
         }
 
-        // ---- COMPONENTS section ----
         if (section == 1) {
             if (tokens[0] == "-" && tokens.size() >= 3) {
                 flushComponent();
@@ -702,7 +643,6 @@ bool LefDefInputAdapter::parseDefFile(const std::string &filePath) {
                 compFixed = false;
                 compX = 0.0;
                 compY = 0.0;
-                // Same-line "+ ..." properties (e.g. "+ FIXED ( x y ) N ;")
                 for (std::size_t i = 3; i < tokens.size(); ++i) {
                     if (tokens[i] == "PLACED" || tokens[i] == "FIXED") {
                         std::size_t c = i + 1;
@@ -738,7 +678,6 @@ bool LefDefInputAdapter::parseDefFile(const std::string &filePath) {
             continue;
         }
 
-        // ---- PINS section ----
         if (section == 2) {
             if (tokens[0] == "-" && tokens.size() >= 2) {
                 flushPin();
@@ -755,10 +694,7 @@ bool LefDefInputAdapter::parseDefFile(const std::string &filePath) {
             continue;
         }
 
-        // ---- NETS section ----
         if (section == 3) {
-            // A DEF net can span multiple lines; accumulate raw tokens and
-            // split them into nets at '-' markers and ';' terminators.
             netTokens.insert(netTokens.end(), tokens.begin(), tokens.end());
             continue;
         }
@@ -767,7 +703,6 @@ bool LefDefInputAdapter::parseDefFile(const std::string &filePath) {
     flushComponent();
     flushPin();
 
-    // ---- Process the accumulated NETS token stream ----
     std::string netName;
     std::vector<NetPinRef> pins;
     bool haveNet = false;
@@ -799,9 +734,6 @@ bool LefDefInputAdapter::parseDefFile(const std::string &filePath) {
         if (name.empty()) {
             return;
         }
-        // The graph keys every vertex (cells AND nets) by name globally, but
-        // in DEF every I/O pad's net is named after the pad itself.  Disambiguate
-        // the net so the pad cell keeps its own name.
         while (db->hasCell(name)) {
             name += "__NET";
         }
@@ -850,7 +782,6 @@ bool LefDefInputAdapter::parseDefFile(const std::string &filePath) {
 
     for (const std::string &tok : netTokens) {
         if (tok == "-") {
-            // New net: finalise the previous one.
             flushNet();
             haveNet = true;
             inGroup = false;
@@ -864,11 +795,9 @@ bool LefDefInputAdapter::parseDefFile(const std::string &filePath) {
             inGroup = false;
             resolveGroup();
         } else if (tok == "+") {
-            // Ignore any + continuations reaching the stream (none expected).
         } else if (inGroup) {
             group.push_back(tok);
         } else if (haveNet) {
-            // Net name tokens up to the first '(' group.
             if (!netName.empty()) {
                 netName += "_";
             }
@@ -877,8 +806,6 @@ bool LefDefInputAdapter::parseDefFile(const std::string &filePath) {
     }
     flushNet();
 
-    // GROUPS is written before COMPONENTS, so the instance -> region mapping
-    // can only be applied now that every cell vertex exists.
     for (const auto &[regionName, pattern] : pendingGroups) {
         int regionId = constraintMgr::noRegion;
         for (std::size_t i = 0; i < fences.getNumRegions(); ++i) {

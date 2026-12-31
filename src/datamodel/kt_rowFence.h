@@ -1,15 +1,3 @@
-// @file kt_rowFence.h
-// Cutting a row into pieces at fence boundaries.
-//
-// Fences are exclusive, as in the ISPD 2015 contest: a region's member cells
-// must lie inside it, and every other cell outside. A row-based stage (the
-// legalizer, the detail placer) enforces that by giving each stretch of a row a
-// label -- the region it belongs to, or open space -- and only letting a cell
-// use stretches with its own label. This is that labelling. ktDM::fencedSubrows()
-// applies it once, and every row-based stage receives the labelled pieces through
-// its DM builder, so the legalizers and the detailed placer always agree on what
-// is legal next to a fence.
-
 #pragma once
 
 #include "geometry/kt_geometry.h"
@@ -20,14 +8,11 @@
 
 namespace ktplace {
 
-/// One rectangle of a fence region, with the region's id.
 struct FenceRect {
     BBox box;
     int region = -1;
 };
 
-/// A labelled stretch of a row: [x.start, x.end) belonging to `region`, or to no
-/// region (open space) when region is openSpace.
 struct RowPiece {
     Interval x;
     int region = -1;
@@ -35,22 +20,13 @@ struct RowPiece {
 
 inline constexpr int openSpace = -1;
 
-/// Split the row's x range within the row band by the fence rectangles.
-///
-/// A rectangle covering the whole band makes its x-interval member space for its
-/// region. A rectangle reaching into the band only partly makes it unusable for
-/// everyone: a member there would stick out of its region, and any other cell
-/// would sit inside it. Edges made by a fence are snapped inward to the site
-/// grid, so a cell placed in a piece lies wholly on its side of the boundary;
-/// the row's own ends are kept as given. Unusable stretches and
-/// slivers narrower than a site are dropped.
 inline std::vector<RowPiece> splitRowByFences(const Interval &row, const Interval &band,
                                               double grid, const std::vector<FenceRect> &rects) {
     constexpr double eps = 1e-9;
     constexpr int blocked = -2;
     struct Span {
         Interval x;
-        int region;  // member region, or blocked
+        int region;
     };
     std::vector<Span> spans;
     for (const FenceRect &rc : rects) {
@@ -77,8 +53,6 @@ inline std::vector<RowPiece> splitRowByFences(const Interval &row, const Interva
     }
     std::sort(cuts.begin(), cuts.end());
     cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
-    // Label by midpoint: member space wins over a blocking rectangle, which wins
-    // over open space.
     const auto labelOf = [&](double mid) {
         int label = openSpace;
         for (const Span &sp : spans) {

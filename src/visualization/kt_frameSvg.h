@@ -10,4 +10,4 @@ namespace ktplace {
 void writeFrameSvg(const std::string &path, const FrameScene &scene, const FrameCaption &caption,
                    std::size_t step, std::size_t numSteps);
 
-}  // namespace ktplace
+}

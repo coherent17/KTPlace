@@ -9,7 +9,7 @@ namespace {
 
 constexpr double tolerance = 1e-7;
 
-}  // namespace
+}
 
 NetworkSimplex::NetworkSimplex(std::size_t nodes)
     : numNodes(nodes),

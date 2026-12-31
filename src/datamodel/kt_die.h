@@ -1,6 +1,3 @@
-// @file kt_die.h
-// Where a cell is allowed to go: the die box and the row structure.
-
 #pragma once
 
 #include "datamodel/kt_graph.h"
@@ -13,8 +10,6 @@
 
 namespace ktplace {
 
-/// One contiguous run of sites within a row. A row is split into subrows by
-/// whatever blocks it, so placing into a row means choosing a subrow.
 struct SubrowInfo {
     double originX = 0.0;
     double numSites = 0.0;
@@ -28,7 +23,7 @@ struct SubrowInfo {
 };
 
 struct RowInfo {
-    double coordinate = 0.0;  ///< y of the row's bottom edge
+    double coordinate = 0.0;
     double height = 0.0;
     double sitewidth = 0.0;
     double sitespacing = 0.0;
@@ -51,7 +46,6 @@ struct RowInfo {
     }
 };
 
-/// The die box and its rows, as the reader parsed them.
 class DieInfo {
 public:
     void setDieArea(const BBox &box);
@@ -73,16 +67,6 @@ private:
     std::vector<RowInfo> rows;
 };
 
-/// The union of the declared die area, the bounding box
-/// of the fixed cells, and the rows.
-///
-/// One definition, shared by the placer and by the legality check, because the
-/// two disagreeing is how a legal placement gets reported as illegal. The rows
-/// are unioned in rather than used only as a fallback, because for adaptec3 they
-/// reach past the fixed cells -- its rows start at y=58 while its fixed cells
-/// start at y=82 -- so a box built from the fixed cells alone excludes the bottom
-/// row, and every cell the legalizer correctly put in that row is then reported
-/// as outside the die.
 [[nodiscard]] BBox getPlacementDieBox(const DieInfo &die, const Graph &graph);
 
 }  // namespace ktplace

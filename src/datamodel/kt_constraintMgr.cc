@@ -1,6 +1,3 @@
-// @file kt_constraintMgr.cc// Implementation of the placement region constraints
-
-
 #include "datamodel/kt_constraintMgr.h"
 
 #include <algorithm>
@@ -12,20 +9,17 @@ int constraintMgr::addRegion(std::string name, const std::vector<Point> &points)
     Region region;
     region.name = std::move(name);
 
-    // The fence is a flat list of corners taken two at a time: lower-left then
-    // upper-right of one rectangle. A trailing odd corner cannot form a
-    // rectangle and is dropped.
     for (std::size_t i = 0; i + 1 < points.size(); i += 2) {
         const BBox r(
             Point(std::min(points[i].x, points[i + 1].x), std::min(points[i].y, points[i + 1].y)),
             Point(std::max(points[i].x, points[i + 1].x), std::max(points[i].y, points[i + 1].y)));
         if (!(r.getArea() > 0.0)) {
-            continue;  // degenerate rectangle
+            continue;
         }
         region.rects.push_back(r);
     }
     if (region.rects.empty()) {
-        return noRegion;  // unusable as a fence
+        return noRegion;
     }
 
     region.area = 0.0;
@@ -78,7 +72,7 @@ bool constraintMgr::overlapsAnyRegion(const BBox &box) const {
 
 bool constraintMgr::contains(int id, const Point &p) const {
     if (id == noRegion) {
-        return true;  // unconstrained cells are always legal
+        return true;
     }
     const Region *r = getRegion(id);
     return r != nullptr && r->contains(p);
@@ -89,8 +83,6 @@ void constraintMgr::clampToRegion(int id, Point &p) const {
     if (r == nullptr || r->contains(p)) {
         return;
     }
-    // Snap into the rectangle that is nearest, measured as the distance still
-    // to travel along each axis.
     const BBox *best = nullptr;
     double bestDist = std::numeric_limits<double>::max();
     for (const BBox &cand : r->rects) {
@@ -126,12 +118,6 @@ bool constraintMgr::isInsideAnyRegion(const Point &p) const {
 }
 
 bool constraintMgr::pushOutOfRegions(Point &p, const BBox &die) const {
-    // Escaping has to be planned against the *union* of the fences, not one
-    // rectangle at a time. The ISPD fences are often rings or combs of
-    // abutting rectangles, so stepping to the nearest edge of the rectangle that
-    // caught the point can drop it straight into the neighbour and ping-pong
-    // forever. Each pass therefore picks the nearest of the four exits that
-    // actually lands outside every region, which makes progress monotone.
     const std::size_t maxPasses = 4 * (regionList.size() + 1) + 8;
     for (std::size_t pass = 0; pass < maxPasses; ++pass) {
         const BBox *host = nullptr;
@@ -145,14 +131,9 @@ bool constraintMgr::pushOutOfRegions(Point &p, const BBox &die) const {
             }
         }
         if (host == nullptr) {
-            return pass > 0;  // clear of every fence
+            return pass > 0;
         }
 
-        // The step has to be big enough to stay outside the fence once the
-        // placement is written out and read back, so it is scaled to the
-        // geometry rather than to the rectangle that caught the point: a
-        // per-rectangle epsilon can be far below the output resolution, and the
-        // cell then lands back exactly on the (inclusive) boundary.
         const double eps = getEscapeEpsilon();
         const Point exits[4] = {
             Point(host->lowerLeft.x - eps, p.y), Point(host->upperRight.x + eps, p.y),
@@ -172,9 +153,6 @@ bool constraintMgr::pushOutOfRegions(Point &p, const BBox &die) const {
             }
         }
         if (best < 0) {
-            // No side leads to legal die area (every side abuts another fence, or
-            // the rest of the fence is off-die): take the shortest way out and
-            // let the next pass continue from there.
             best = static_cast<int>(std::min_element(dists, dists + 4) - dists);
         }
         p = exits[best];
@@ -191,7 +169,7 @@ std::size_t constraintMgr::assignByPrefix(int regionId, const std::string &prefi
     for (std::size_t v = 0; v < count; ++v) {
         Vertex &vert = graph.getCell(v);
         if (vert.regionId != noRegion) {
-            continue;  // first matching group wins
+            continue;
         }
         if (vert.name.compare(0, prefix.size(), prefix) == 0) {
             vert.regionId = regionId;

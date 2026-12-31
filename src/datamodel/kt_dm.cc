@@ -1,6 +1,3 @@
-// @file kt_dm.cc// Implementation of ktDM using PIMPL pattern with kt_graph
-
-
 #include "datamodel/kt_dm.h"
 
 #include "datamodel/kt_constraintMgr.h"
@@ -18,15 +15,11 @@
 #include <format>
 #include <iterator>
 #include <limits>
-#include <utility>
-
-// oneTBB - parallel stats
 #include <oneapi/tbb/blocked_range.h>
 #include <oneapi/tbb/parallel_reduce.h>
+#include <utility>
 
 namespace ktplace {
-
-// ktDM implementation
 
 std::size_t ktDM::addCell(const std::string &name, double width, double height, bool isTerminal) {
     const std::size_t id = graph.addCell(name);
@@ -173,9 +166,6 @@ ktDM::Utilisation ktDM::measureUtilisation() const {
     for (std::size_t v = 0; v < nv; ++v) {
         const Vertex &vert = g.getCell(v);
         const double a = vert.width * vert.height;
-        // A terminal is fixed area, not absent area. In the ISPD 2005 Bookshelf
-        // suites the macros *are* the terminals, so skipping them reports adaptec1
-        // as having no macros at all and understates the demand on the rows.
         if (vert.isFixed || vert.isTerminal) {
             u.fixedArea += a;
         } else {
@@ -194,8 +184,6 @@ ktDM::Utilisation ktDM::measureUtilisation() const {
             }
         }
     }
-    // Cells that cannot fit a single row: the other way a design can be
-    // unplaceable at any density.
     if (u.rowHeight > 0.0) {
         for (std::size_t v = 0; v < nv; ++v) {
             const Vertex &vert = g.getCell(v);
@@ -209,9 +197,6 @@ ktDM::Utilisation ktDM::measureUtilisation() const {
 
 void ktDM::reportUtilisation() const {
     const Utilisation u = measureUtilisation();
-    // Movable demand against the rows, which decides whether the design fits. The
-    // fixed cells already occupy the rows rather than compete for them, so
-    // charging their area here double-counts it (on adaptec1, 58% reads as 89%).
     const double util = u.rowArea > 0.0 ? 100.0 * u.cellArea / u.rowArea : 0.0;
     const double withFixed = u.rowArea > 0.0 ? 100.0 * (u.cellArea + u.fixedArea) / u.rowArea : 0.0;
     ktReportTable t("Design utilisation (before placement)");
@@ -234,20 +219,10 @@ void ktDM::reportUtilisation() const {
             "fit, however the placer is retried.",
             u.cellArea, u.rowArea, util);
     }
-    // Multi-row cells are not flagged here. This used to warn that no
-    // multi-height legalizer existed and that the result would not be legal --
-    // printed moments before the multi-row legalizer ran and legalized the design
-    // perfectly well, so it described a limitation that had already been removed.
-    // The row of the report carries the count, and legalization announces itself
-    // when it picks the path.
 }
-
 
 void ktDM::report() const {
     const auto [numCells, numNets] = getStats();
-    // What placement did the design ship with? Worth logging: if it is missing or
-    // degenerate every placer silently falls back to its own seed, which looks
-    // like a placer bug and is not one.
     std::size_t moved = 0;
     BBox box = BBox::getEmpty();
     const Graph &g = getGraph();
@@ -287,9 +262,6 @@ void ktDM::setSolution(const Solution &solution) {
 }
 
 double ktDM::getHpwl() const {
-    // The one HPWL, in kt_solution.cc. This used to be a second implementation of
-    // the same arithmetic, alongside the ones in SimplePlacer and FastDP; it is
-    // now the same call they all make, over the positions as committed.
     return getNetHpwl(
         graph.getNumNets(),
         [this](std::size_t n) -> const std::vector<std::size_t> & {
@@ -351,8 +323,6 @@ std::size_t ktDM::getMultiRowCells() const {
 }
 
 void ktDM::checkPlacement() const {
-    // Timed on its own: it reads the whole placement, changes nothing, and is
-    // the phase that goes quadratic if the spatial index degrades.
     const ScopedTimer checkTimer("place-check");
     const std::vector<Defect> defects = getDefects();
     ktReportTable check("Placement check (independent)");

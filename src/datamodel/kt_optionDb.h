@@ -1,6 +1,3 @@
-// @file kt_optionDb.h
-// Where a run's options live, addressed by component.
-
 #pragma once
 
 #include <array>

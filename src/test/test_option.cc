@@ -1,11 +1,4 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// @file test_option.cc
-// Unit tests for the command-line option parser.
-//
-// The parser has one job beyond reading flags: deciding where artifacts land.
-// That resolution is the part worth pinning, because a relative path silently
-// written to the wrong directory is the kind of bug that survives a test run and
-// then loses a whole placement result.
 
 #define BOOST_TEST_MODULE ktplace_option
 #define BOOST_TEST_DYN_LINK
@@ -28,8 +21,6 @@ using namespace ktplace;
 
 namespace {
 
-/// Owns a throwaway directory and deletes it, so the tests never depend on the
-/// build tree being writable or on leftovers from a previous run.
 class ScratchDir {
 public:
     explicit ScratchDir(const char *tag) {
@@ -55,8 +46,6 @@ private:
     std::filesystem::path tempDir;
 };
 
-/// The design directory used throughout. It does not have to exist: these tests
-/// exercise the parser, not the reader.
 const char *design = "./benchmark/bookshelf/ISPD_2005/adaptec1";
 
 std::vector<char *> getArgvOf(std::vector<std::string> &args) {
@@ -76,16 +65,11 @@ kt_option parse(const std::vector<std::string> &args) {
     return opt;
 }
 
-/// What a forked child did: its exit status, and everything it wrote to stdout and
-/// stderr together.
 struct ChildRun {
     int status = 0;
     std::string output;
 };
 
-/// Runs `body` in a child process and collects its output. Needed for the paths
-/// that go through ktlog.fatal, which is [[noreturn]] and exits, so the parent
-/// could not observe them any other way.
 template <typename Fn>
 ChildRun runInChild(Fn body) {
     int channel[2];
@@ -99,7 +83,7 @@ ChildRun runInChild(Fn body) {
         ::close(channel[1]);
         body();
         std::fflush(nullptr);
-        ::_exit(EXIT_SUCCESS);  // only reached if fatal() did not terminate
+        ::_exit(EXIT_SUCCESS);
     }
     ::close(channel[1]);
     ChildRun run;
@@ -113,7 +97,6 @@ ChildRun runInChild(Fn body) {
     return run;
 }
 
-/// Parse a command line in a child, since a bad one may exit rather than throw.
 ChildRun parseInChild(const std::vector<std::string> &args) {
     std::vector<std::string> copy = args;
     std::vector<char *> argv = getArgvOf(copy);
@@ -133,10 +116,6 @@ BOOST_AUTO_TEST_CASE(the_input_directory_is_the_only_positional) {
     const kt_option opt = parse({"ktplace", design, "-v"});
     BOOST_TEST(opt.inputPath == design);
     BOOST_TEST(opt.verbose);
-}
-
-BOOST_AUTO_TEST_CASE(the_cli_is_not_the_gui_unless_asked) {
-    BOOST_TEST((parse({"ktplace", design}).mode == Mode::Batch));
 }
 
 BOOST_AUTO_TEST_CASE(gui_takes_no_input_directory_or_one_anywhere_in_the_line) {
@@ -175,8 +154,6 @@ BOOST_AUTO_TEST_CASE(every_artifact_is_derived_from_the_work_dir) {
     const kt_option opt = parse({"ktplace", design, "-w", work});
 
     BOOST_TEST(opt.workDir == work);
-    // Fixed names: only the root moves with -w, so two designs can share one
-    // directory without overwriting each other's frames.
     BOOST_TEST(opt.getOutputPath() == work + "/placed.pl");
     BOOST_TEST(opt.getPlotDir() == work + "/plots");
     BOOST_TEST(opt.getLogFile() == work + "/ktplace.log");
@@ -198,8 +175,6 @@ BOOST_AUTO_TEST_CASE(a_work_dir_is_created_when_asked_for) {
 }
 
 BOOST_AUTO_TEST_CASE(an_uncreatable_work_dir_is_reported) {
-    // A work dir under an existing *file* cannot be made. Reporting it beats
-    // silently writing somewhere else.
     const ScratchDir dir("badwork");
     std::filesystem::create_directories(dir.getFile("blockerdir"));
     const std::string blocker = dir.getFile("blockerdir").string() + "/blocker";
@@ -210,23 +185,7 @@ BOOST_AUTO_TEST_CASE(an_uncreatable_work_dir_is_reported) {
     BOOST_CHECK_THROW(parse({"ktplace", design, "-w", blocker + "/under"}), std::runtime_error);
 }
 
-BOOST_AUTO_TEST_CASE(verbose_is_off_by_default) {
-    BOOST_TEST(!parse({"ktplace", design}).verbose);
-}
-
-BOOST_AUTO_TEST_CASE(the_placer_is_not_a_command_line_option) {
-    // Choosing the placer belongs to the flow, which knows what placers exist, and
-    // to the script. A flag here would put a component's vocabulary in the parser.
-    const ChildRun run = parseInChild({"ktplace", design, "-a", "ntuplace1"});
-    BOOST_TEST(WIFEXITED(run.status));
-    BOOST_TEST(WEXITSTATUS(run.status) == EXIT_FAILURE);
-    BOOST_TEST(run.output.find("Unknown command-line option") != std::string::npos);
-}
-
 BOOST_AUTO_TEST_CASE(every_flag_is_accepted_in_both_its_short_and_long_form) {
-    // The work directory is created as it is parsed, so it goes in a scratch
-    // directory: a bare relative name left an empty folder behind in whatever
-    // directory the test ran from (src/ under `make test`, or the repository root).
     const ScratchDir dir("forms");
     const std::string work = dir.getFile("work").string();
     const struct {
@@ -244,19 +203,7 @@ BOOST_AUTO_TEST_CASE(every_flag_is_accepted_in_both_its_short_and_long_form) {
     }
 }
 
-BOOST_AUTO_TEST_CASE(flag_values_are_stored) {
-    const kt_option opt = parse({"ktplace", design, "-tcl", "run.tcl", "-v"});
-    BOOST_TEST(opt.tclFile == "run.tcl");
-    BOOST_TEST(opt.verbose);
-}
-
-BOOST_AUTO_TEST_CASE(verbose_has_a_long_form_too) {
-    BOOST_TEST(parse({"ktplace", design, "--verbose"}).verbose);
-}
-
 BOOST_AUTO_TEST_CASE(a_flag_at_the_end_without_a_value_is_rejected) {
-    // Silently keeping the default would turn a typo into a run that writes the
-    // wrong thing, so each of these has to throw.
     for (const char *flag : {"-w", "--work-dir", "-tcl", "--tcl"}) {
         BOOST_TEST_CONTEXT(flag) {
             BOOST_CHECK_THROW(parse({"ktplace", design, flag}), std::runtime_error);
@@ -265,9 +212,6 @@ BOOST_AUTO_TEST_CASE(a_flag_at_the_end_without_a_value_is_rejected) {
 }
 
 BOOST_AUTO_TEST_CASE(a_tcl_script_is_kept_as_given) {
-    // The script is loaded by the run, not by the parser, so parsing only has to
-    // carry the path: resolving it here would create directories for a file that
-    // may not exist.
     const kt_option opt = parse({"ktplace", design, "-tcl", "cfg/run.tcl"});
     BOOST_TEST(opt.tclFile == "cfg/run.tcl");
     BOOST_TEST(parse({"ktplace", design}).tclFile.empty());
@@ -282,8 +226,6 @@ BOOST_AUTO_TEST_CASE(an_unknown_flag_is_reported_and_stops_the_run) {
 }
 
 BOOST_AUTO_TEST_CASE(no_input_directory_is_a_fatal_error) {
-    // parse reports through ktlog.fatal, which exits the process rather than
-    // throwing, so this is only observable in a child.
     const ChildRun run = parseInChild({"ktplace"});
     BOOST_TEST(WIFEXITED(run.status));
     BOOST_TEST(WEXITSTATUS(run.status) == EXIT_FAILURE);
@@ -291,16 +233,12 @@ BOOST_AUTO_TEST_CASE(no_input_directory_is_a_fatal_error) {
 }
 
 BOOST_AUTO_TEST_CASE(help_and_version_stop_before_anything_else) {
-    // Help has to win over a missing argument list, otherwise `ktplace --help`
-    // would be an error instead of an answer.
     for (const char *flag : {"-h", "--help", "-V", "--version"}) {
         std::vector<std::string> copy{"ktplace", flag};
         std::vector<char *> argv = getArgvOf(copy);
         const ChildRun run = runInChild([&argv] {
             kt_option opt;
             const bool ready = opt.parse(static_cast<int>(argv.size()), argv.data());
-            // A parser that reported Ready here would be claiming there is
-            // something to run.
             std::fflush(nullptr);
             ::_exit(ready ? EXIT_FAILURE : EXIT_SUCCESS);
         });

@@ -38,7 +38,7 @@ public:
     virtual void run() = 0;
     [[nodiscard]] virtual Solution getSolution() const = 0;
     virtual void setFrameHook(FrameHook hook) = 0;
-    virtual void setBoundsHook(BoundsHook /*hook*/) {}
+    virtual void setBoundsHook(BoundsHook) {}
 
 protected:
     Stage() = default;

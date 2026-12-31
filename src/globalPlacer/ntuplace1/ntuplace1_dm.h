@@ -12,7 +12,7 @@
 
 namespace ktplace {
 class ktDM;
-}  // namespace ktplace
+}
 
 namespace ktplace::ntuplace1 {
 
