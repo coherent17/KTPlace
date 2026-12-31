@@ -105,12 +105,10 @@ BOOST_AUTO_TEST_CASE(every_stage_offers_a_frame) {
     RipplelgOptions options;
     options.frames = 0;
     std::size_t frames = 0;
-    (void)ripplelg::runRipplelg(
-        db, options,
-        {.onFrame = [&frames](const std::vector<float> &, const std::vector<float> &,
-                              const FrameInfo &) {
-            ++frames;
-        }});
+    (void)ripplelg::runRipplelg(db, options,
+                                {.onFrame = [&frames](const Solution &, const FrameInfo &) {
+                                    ++frames;
+                                }});
     BOOST_TEST(frames == 4u);
 }
 

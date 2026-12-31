@@ -67,8 +67,13 @@ void makeMesh(ktDM &db) {
     connect(db, "pad3", getMeshCell(meshColumns - 1, meshRows - 1), "pad3");
 }
 
-std::vector<Point> place(const ktDM &db) {
-    return kraftwerk2::runKraftwerk2(db, Kraftwerk2Options{}).positions;
+std::vector<Point> place(const ktDM &db, const Kraftwerk2Options &options = {}) {
+    const Solution solution = kraftwerk2::runKraftwerk2(db, options);
+    std::vector<Point> positions;
+    for (std::size_t v = 0; v < db.getNumCells(); ++v) {
+        positions.push_back(solution.getPosition(v));
+    }
+    return positions;
 }
 
 double getOverlapShare(const std::vector<Point> &positions, std::size_t firstCell) {
@@ -94,7 +99,7 @@ BOOST_AUTO_TEST_CASE(a_clump_is_spread_until_little_overlap_is_left) {
     makeMesh(db);
     Kraftwerk2Options noIterations;
     noIterations.maxIters = 0;
-    BOOST_TEST(getOverlapShare(kraftwerk2::runKraftwerk2(db, noIterations).positions, 4) > 1.0);
+    BOOST_TEST(getOverlapShare(place(db, noIterations), 4) > 1.0);
     const std::vector<Point> positions = place(db);
     BOOST_TEST(getOverlapShare(positions, 4) < 0.5);
     for (std::size_t i = 4; i < positions.size(); ++i) {
@@ -120,12 +125,10 @@ BOOST_AUTO_TEST_CASE(frames_follow_trace_every) {
         Kraftwerk2Options options;
         options.traceEvery = 0;
         std::size_t frames = 0;
-        (void)kraftwerk2::runKraftwerk2(
-            db, options,
-            {.onFrame = [&frames](const std::vector<float> &, const std::vector<float> &,
-                                  const FrameInfo &) {
-                ++frames;
-            }});
+        (void)kraftwerk2::runKraftwerk2(db, options,
+                                        {.onFrame = [&frames](const Solution &, const FrameInfo &) {
+                                            ++frames;
+                                        }});
         return frames;
     };
     BOOST_TEST(framesOffered() == 2u);

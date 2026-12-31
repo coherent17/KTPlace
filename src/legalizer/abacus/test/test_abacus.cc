@@ -158,12 +158,10 @@ BOOST_AUTO_TEST_CASE(frame_count_is_abacus_own_option) {
         addRows(db);
         (void)addCells(db, "c", 30, 30.0, 30.0);
         std::size_t frames = 0;
-        (void)abacus::runAbacus(
-            db, loadOptions<AbacusOptions>(),
-            {.onFrame = [&frames](const std::vector<float> &, const std::vector<float> &,
-                                  const FrameInfo &) {
-                ++frames;
-            }});
+        (void)abacus::runAbacus(db, loadOptions<AbacusOptions>(),
+                                {.onFrame = [&frames](const Solution &, const FrameInfo &) {
+                                    ++frames;
+                                }});
         return frames;
     };
     {

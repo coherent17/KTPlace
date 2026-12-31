@@ -82,8 +82,7 @@ std::shared_ptr<const LayoutGeometry> LayoutGeometry::of(const ktDM &db) {
     geometry->netName.reserve(graph.getNumNets());
     for (std::size_t net = 0; net < graph.getNumNets(); ++net) {
         geometry->netName.push_back(graph.getNet(net).name);
-        for (const std::size_t pinId : graph.getNetPins(net)) {
-            const Pin &pin = graph.getPin(pinId);
+        for (const Pin &pin : graph.getNetPins(net)) {
             geometry->pinCell.push_back(static_cast<std::uint32_t>(pin.cellId));
             geometry->pinDx.push_back(static_cast<float>(pin.offset.x));
             geometry->pinDy.push_back(static_cast<float>(pin.offset.y));

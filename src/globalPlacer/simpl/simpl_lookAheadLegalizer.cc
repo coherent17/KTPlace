@@ -36,6 +36,10 @@ struct Stripe {
 
 namespace {
 
+double getSize(const Vertex &cell, bool vertical) {
+    return vertical ? cell.width : cell.height;
+}
+
 Interval getSpan(const BBox &box, bool vertical) {
     return vertical ? box.getX() : box.getY();
 }
@@ -62,9 +66,10 @@ void reverseKeepingTies(std::vector<KeyedCell> &cells) {
 
 }  // namespace
 
-double LookAheadLegalizer::getCentre(const std::vector<double> &pos, std::uint32_t i,
-                                     bool vertical) const {
-    return pos[i] + 0.5 * (vertical ? width[i] : height[i]);
+std::size_t LookAheadLegalizer::getBin(const Solution &placement, std::size_t c) const {
+    const Vertex &cell = graph.getCell(c);
+    return grid.getBinOf(
+        Point(placement.x[c] + 0.5 * cell.width, placement.y[c] + 0.5 * cell.height));
 }
 
 double LookAheadLegalizer::getDensity(const std::vector<double> &occ, const BinRect &r) const {
@@ -76,15 +81,15 @@ double LookAheadLegalizer::getDensity(const std::vector<double> &occ, const BinR
     return cells > 0.0 ? std::numeric_limits<double>::infinity() : 0.0;
 }
 
-void LookAheadLegalizer::legalize(std::vector<double> &x, std::vector<double> &y) const {
+void LookAheadLegalizer::legalize(Solution &placement) const {
     std::vector<std::vector<std::uint32_t>> members(grid.size());
-    std::vector<std::uint32_t> binOf(getNumMovable());
+    std::vector<std::uint32_t> binOf(graph.getNumCells());
     std::vector<double> occ(grid.size(), 0.0);
-    for (std::uint32_t i = 0; i < getNumMovable(); ++i) {
-        const std::size_t k = grid.getBinOf(Point(getCentre(x, i, true), getCentre(y, i, false)));
-        binOf[i] = static_cast<std::uint32_t>(k);
-        members[k].push_back(i);
-        occ[k] += area[i];
+    for (const std::size_t c : movable) {
+        const std::size_t k = getBin(placement, c);
+        binOf[c] = static_cast<std::uint32_t>(k);
+        members[k].push_back(static_cast<std::uint32_t>(c));
+        occ[k] += graph.getCell(c).getArea();
     }
 
     struct Turn {
@@ -102,7 +107,7 @@ void LookAheadLegalizer::legalize(std::vector<double> &x, std::vector<double> &y
         return a.x0 <= b.x1 && b.x0 <= a.x1 && a.y0 <= b.y1 && b.y0 <= a.y1;
     };
 
-    std::vector<std::uint32_t> taken(getNumMovable(), 0);
+    std::vector<std::uint32_t> taken(graph.getNumCells(), 0);
     const auto legalizeRegion = [&](const Turn &t) {
         Block top{.box = grid.getBox(t.bins),
                   .level = 1,
@@ -122,13 +127,12 @@ void LookAheadLegalizer::legalize(std::vector<double> &x, std::vector<double> &y
             }
         }
         const std::vector<std::uint32_t> cells = top.cells;
-        legalizeBlock(top, x, y);
+        legalizeBlock(top, placement);
         for (const std::uint32_t i : cells) {
-            const std::size_t k =
-                grid.getBinOf(Point(getCentre(x, i, true), getCentre(y, i, false)));
+            const std::size_t k = getBin(placement, i);
             if (k != binOf[i]) {
-                occ[binOf[i]] -= area[i];
-                occ[k] += area[i];
+                occ[binOf[i]] -= graph.getCell(i).getArea();
+                occ[k] += graph.getCell(i).getArea();
                 binOf[i] = static_cast<std::uint32_t>(k);
                 members[k].push_back(i);
             }
@@ -157,27 +161,26 @@ void LookAheadLegalizer::legalize(std::vector<double> &x, std::vector<double> &y
         batch.push_back({.bins = bins, .reach = reachOf(bins), .id = ++turn});
     }
     runBatch();
-    clampToDie(x, y);
+    clampToDie(placement);
 }
 
-void LookAheadLegalizer::legalizeBlock(Block &block, std::vector<double> &x,
-                                       std::vector<double> &y) const {
+void LookAheadLegalizer::legalizeBlock(Block &block, Solution &placement) const {
     constexpr std::size_t smallestParallelBlock = 512;
-    auto halves = split(block, x, y);
+    auto halves = split(block, placement);
     if (!halves) {
         return;
     }
     if (block.cells.size() < smallestParallelBlock) {
-        legalizeBlock(halves->first, x, y);
-        legalizeBlock(halves->second, x, y);
+        legalizeBlock(halves->first, placement);
+        legalizeBlock(halves->second, placement);
         return;
     }
     tbb::parallel_invoke(
         [&] {
-            legalizeBlock(halves->first, x, y);
+            legalizeBlock(halves->first, placement);
         },
         [&] {
-            legalizeBlock(halves->second, x, y);
+            legalizeBlock(halves->second, placement);
         });
 }
 
@@ -259,28 +262,27 @@ std::vector<KeyedCell> LookAheadLegalizer::getSorted(const std::vector<std::uint
     std::vector<KeyedCell> sorted;
     sorted.reserve(cells.size());
     for (const std::uint32_t i : cells) {
-        sorted.push_back({.centre = getCentre(pos, i, vertical), .id = i});
+        sorted.push_back({.centre = pos[i] + 0.5 * getSize(graph.getCell(i), vertical), .id = i});
     }
     tbb::parallel_sort(sorted.begin(), sorted.end(), std::ranges::less{});
     return sorted;
 }
 
 std::optional<std::pair<Block, Block>> LookAheadLegalizer::split(const Block &block,
-                                                                 std::vector<double> &x,
-                                                                 std::vector<double> &y) const {
+                                                                 Solution &placement) const {
     if (block.level >= opts.maxLevel || block.cells.size() <= opts.minCellsToSplit) {
         return std::nullopt;
     }
     const std::vector<KeyedCell> sorted =
-        getSorted(block.cells, block.vertical ? x : y, block.vertical);
+        getSorted(block.cells, block.vertical ? placement.x : placement.y, block.vertical);
     const auto getArea = [this](double sum, const KeyedCell &cell) {
-        return sum + area[cell.id];
+        return sum + graph.getCell(cell.id).getArea();
     };
     const double cellArea = std::accumulate(sorted.begin(), sorted.end(), 0.0, getArea);
     auto middle = sorted.begin();
     double lowArea = 0.0;
     while (middle + 1 != sorted.end() && (middle == sorted.begin() || lowArea < 0.5 * cellArea)) {
-        lowArea += area[(middle++)->id];
+        lowArea += graph.getCell((middle++)->id).getArea();
     }
 
     const Interval span = getSpan(block.box, block.vertical);
@@ -306,7 +308,7 @@ std::optional<std::pair<Block, Block>> LookAheadLegalizer::split(const Block &bl
         if (!isLow) {
             reverseKeepingTies(cells);
         }
-        scaleIntoStripes(cells, halfArea, half, !isLow, block.vertical ? x : y);
+        scaleIntoStripes(cells, halfArea, half, !isLow, block.vertical ? placement.x : placement.y);
         half.vertical = !block.vertical;
         return half;
     };
@@ -365,7 +367,7 @@ void LookAheadLegalizer::scaleIntoStripes(std::span<const KeyedCell> cells, doub
         const bool isLast = s + 1 == stripes.size();
         std::size_t count = isLast ? cells.size() : 0;
         for (double used = 0.0; count < cells.size() && used < stripe.capacity; ++count) {
-            used += area[cells[count].id];
+            used += graph.getCell(cells[count].id).getArea();
         }
         const std::span<const KeyedCell> members = cells.first(count);
         cells = cells.subspan(count);
@@ -375,7 +377,7 @@ void LookAheadLegalizer::scaleIntoStripes(std::span<const KeyedCell> cells, doub
         const auto [lo, hi] = std::minmax(members.front().centre, members.back().centre);
         for (const KeyedCell &cell : members) {
             const double t = hi > lo ? (cell.centre - lo) / (hi - lo) : 0.5;
-            const double size = block.vertical ? width[cell.id] : height[cell.id];
+            const double size = getSize(graph.getCell(cell.id), block.vertical);
             const double centre = stripe.span.start + t * stripe.span.getLength();
             pos[cell.id] = std::clamp(centre - 0.5 * size, stripe.span.start,
                                       std::max(stripe.span.start, stripe.span.end - size));
@@ -383,12 +385,15 @@ void LookAheadLegalizer::scaleIntoStripes(std::span<const KeyedCell> cells, doub
     }
 }
 
-void LookAheadLegalizer::clampToDie(std::vector<double> &x, std::vector<double> &y) const {
-    for (std::size_t i = 0; i < getNumMovable(); ++i) {
-        x[i] = std::clamp(x[i], die.lowerLeft.x,
-                          std::max(die.lowerLeft.x, die.upperRight.x - width[i]));
-        y[i] = std::clamp(y[i], die.lowerLeft.y,
-                          std::max(die.lowerLeft.y, die.upperRight.y - height[i]));
+void LookAheadLegalizer::clampToDie(Solution &placement) const {
+    for (const std::size_t c : movable) {
+        const Vertex &cell = graph.getCell(c);
+        double &x = placement.x[c];
+        double &y = placement.y[c];
+        x = std::clamp(x, die.lowerLeft.x,
+                       std::max(die.lowerLeft.x, die.upperRight.x - cell.width));
+        y = std::clamp(y, die.lowerLeft.y,
+                       std::max(die.lowerLeft.y, die.upperRight.y - cell.height));
     }
 }
 

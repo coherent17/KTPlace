@@ -199,12 +199,10 @@ BOOST_AUTO_TEST_CASE(frame_count_is_tetris_own_option) {
         addRows(db, 10, 100.0);
         (void)addCells(db, "c", 30, Point(30.0, 30.0));
         std::size_t frames = 0;
-        (void)tetris::runTetris(
-            db, loadOptions<TetrisOptions>(),
-            {.onFrame = [&frames](const std::vector<float> &, const std::vector<float> &,
-                                  const FrameInfo &) {
-                ++frames;
-            }});
+        (void)tetris::runTetris(db, loadOptions<TetrisOptions>(),
+                                {.onFrame = [&frames](const Solution &, const FrameInfo &) {
+                                    ++frames;
+                                }});
         return frames;
     };
     {

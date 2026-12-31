@@ -3,9 +3,9 @@
 #include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
 #include "datamodel/kt_graph.h"
-#include "datamodel/kt_routingDemand.h"
 #include "datamodel/kt_rows.h"
 
+#include <algorithm>
 #include <boost/test/unit_test.hpp>
 #include <cstdint>
 #include <ostream>
@@ -83,7 +83,39 @@ BOOST_AUTO_TEST_CASE(net_and_cell_pin_lists_are_consistent) {
     addNet(db, "n0");
     const std::size_t pin = addPin(db, "c0", "n0", 0.0, 0.0, true);
     BOOST_TEST(db.getGraph().getCellPins(db.getCellId("c0")).size() == 1);
-    BOOST_TEST(db.getGraph().getNetPins(db.getNetId("n0")).front() == pin);
+    BOOST_TEST(db.getGraph().getFirstPin(db.getNetId("n0")) == pin);
+}
+
+BOOST_AUTO_TEST_CASE(the_pins_of_a_net_stay_together_in_any_order_they_are_added) {
+    ktDM db;
+    addCell(db, "c0", 1.0, 1.0);
+    addCell(db, "c1", 1.0, 1.0);
+    addNet(db, "n0");
+    addNet(db, "n1");
+    addPin(db, "c1", "n1", 3.0, 0.0, true);
+    addPin(db, "c0", "n0", 1.0, 0.0, true);
+    addPin(db, "c0", "n1", 4.0, 0.0, true);
+    addPin(db, "c1", "n0", 2.0, 0.0, true);
+
+    const Graph &graph = db.getGraph();
+    for (std::size_t n = 0; n < 2; ++n) {
+        BOOST_TEST(graph.getNetPins(n).size() == 2u);
+        for (const Pin &pin : graph.getNetPins(n)) {
+            BOOST_TEST(pin.netId == n);
+        }
+    }
+    double x = 0.0;
+    for (const Pin &pin : graph.getPins()) {
+        BOOST_TEST(pin.offset.x == ++x);
+    }
+    for (std::size_t c = 0; c < 2; ++c) {
+        const std::vector<std::size_t> &pins = graph.getCellPins(c);
+        BOOST_TEST(pins.size() == 2u);
+        BOOST_TEST(std::ranges::is_sorted(pins));
+        for (const std::size_t pin : pins) {
+            BOOST_TEST(graph.getPin(pin).cellId == c);
+        }
+    }
 }
 
 BOOST_AUTO_TEST_CASE(rejects_pins_on_unknown_vertices) {

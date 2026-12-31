@@ -53,7 +53,7 @@ struct Placed {
     Solution solution;
 
     [[nodiscard]] Point at(std::size_t id) const {
-        return solution.positions[id];
+        return solution.getPosition(id);
     }
 };
 
@@ -222,11 +222,10 @@ BOOST_AUTO_TEST_CASE(frame_hook_sees_every_cut_and_does_not_change_the_placement
     std::size_t frames = 0;
     bool wholeDesign = true;
     bool depthInRange = true;
-    const FrameHook onFrame = [&](const std::vector<float> &xs, const std::vector<float> &ys,
-                                  const FrameInfo &info) {
+    const FrameHook onFrame = [&](const Solution &solution, const FrameInfo &info) {
         ++frames;
-        wholeDesign =
-            wholeDesign && xs.size() == db.getGraph().getNumCells() && ys.size() == xs.size();
+        wholeDesign = wholeDesign && solution.x.size() == db.getNumCells() &&
+                      solution.y.size() == db.getNumCells();
         depthInRange = depthInRange && info.step <= info.numSteps && !info.note.empty();
     };
     const Solution watched =
@@ -235,7 +234,7 @@ BOOST_AUTO_TEST_CASE(frame_hook_sees_every_cut_and_does_not_change_the_placement
     BOOST_TEST(frames > 0u);
     BOOST_TEST(wholeDesign);
     BOOST_TEST(depthInRange);
-    BOOST_TEST((watched.positions == plain.solution.positions));
+    BOOST_TEST((watched == plain.solution));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

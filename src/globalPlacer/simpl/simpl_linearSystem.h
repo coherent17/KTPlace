@@ -1,5 +1,7 @@
 #pragma once
 
+#include "datamodel/kt_graph.h"
+#include "datamodel/kt_solution.h"
 #include "geometry/kt_geometry.h"
 #include "solver/kt_sparseSystem.h"
 #include "util/kt_packedLists.h"
@@ -13,7 +15,7 @@ namespace ktplace::simpl {
 
 using solver::SparseSystem;
 
-inline constexpr std::uint32_t noVar = std::numeric_limits<std::uint32_t>::max();
+inline constexpr std::uint32_t noVariable = std::numeric_limits<std::uint32_t>::max();
 
 struct PinRef {
     std::uint32_t net = 0;
@@ -26,11 +28,10 @@ struct NetPin {
 };
 
 struct Netlist {
-    std::size_t numMovable = 0;
-    std::vector<std::uint32_t> movVertex;
-    std::vector<std::uint32_t> varOfVertex;
-    std::vector<double> fixedX;
-    std::vector<double> fixedY;
+    Netlist(const Graph &graph, std::vector<std::size_t> movableCells);
+
+    std::vector<std::size_t> movable;
+    std::vector<std::uint32_t> variableOf;
     PackedLists<NetPin> nets;
     std::vector<double> netWeight;
     std::vector<std::size_t> pinStart;
@@ -44,15 +45,15 @@ struct LinearSystems {
     double floorX;
     double floorY;
 
-    void buildB2B(const std::vector<double> &x, const std::vector<double> &y, double alpha,
-                  const std::vector<double> &anchorX, const std::vector<double> &anchorY) const;
-    std::size_t buildStar() const;
+    void buildB2B(const Solution &placement, double alpha, const Solution &anchors) const;
+    std::size_t buildStar(const Solution &placement) const;
 
 private:
     void buildB2BAxis(SparseSystem &sys, const std::vector<double> &pos, double lengthFloor,
                       double alpha, const std::vector<double> &anchor, bool horizontal) const;
-    void buildStarAxis(SparseSystem &sys, const std::vector<std::uint32_t> &starOf,
-                       std::size_t size, bool horizontal) const;
+    void buildStarAxis(SparseSystem &sys, const std::vector<double> &pos,
+                       const std::vector<std::uint32_t> &starOf, std::size_t size,
+                       bool horizontal) const;
 };
 
 }  // namespace ktplace::simpl

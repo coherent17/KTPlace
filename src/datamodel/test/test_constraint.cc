@@ -70,10 +70,9 @@ BOOST_AUTO_TEST_CASE(an_odd_trailing_corner_is_dropped_not_misread) {
 
 BOOST_AUTO_TEST_CASE(a_region_with_no_usable_rectangle_is_rejected) {
     ConstraintMgr mgr;
-    BOOST_TEST(mgr.addRegion("empty", {}) == ConstraintMgr::noRegion);
-    BOOST_TEST(mgr.addRegion("degenerate", getRect(5.0, 5.0, 5.0, 5.0)) == ConstraintMgr::noRegion);
-    BOOST_TEST(mgr.addRegion("flat", {Point(0.0, 0.0), Point(10.0, 0.0)}) ==
-               ConstraintMgr::noRegion);
+    BOOST_TEST(mgr.addRegion("empty", {}) == noRegion);
+    BOOST_TEST(mgr.addRegion("degenerate", getRect(5.0, 5.0, 5.0, 5.0)) == noRegion);
+    BOOST_TEST(mgr.addRegion("flat", {Point(0.0, 0.0), Point(10.0, 0.0)}) == noRegion);
     BOOST_TEST(mgr.getNumRegions() == 0u);
 }
 
@@ -89,7 +88,7 @@ BOOST_AUTO_TEST_CASE(containment_includes_the_boundary) {
 
 BOOST_AUTO_TEST_CASE(an_unconstrained_cell_is_always_legal) {
     const ConstraintMgr mgr = getSingleFence();
-    BOOST_TEST(mgr.contains(ConstraintMgr::noRegion, Point(1e9, 1e9)));
+    BOOST_TEST(mgr.contains(noRegion, Point(1e9, 1e9)));
     BOOST_TEST(!mgr.contains(7, Point(1e9, 1e9)));
 }
 
@@ -200,8 +199,8 @@ BOOST_AUTO_TEST_CASE(assign_by_prefix_stamps_matching_cells_only) {
     BOOST_TEST(graph.getCellId("eh0/a") != static_cast<std::size_t>(-1));
     BOOST_TEST(graph.getCell(graph.getCellId("eh0/a")).regionId == 0);
     BOOST_TEST(graph.getCell(graph.getCellId("eh0/b")).regionId == 0);
-    BOOST_TEST(graph.getCell(graph.getCellId("eh1/a")).regionId == ConstraintMgr::noRegion);
-    BOOST_TEST(graph.getCell(graph.getCellId("other")).regionId == ConstraintMgr::noRegion);
+    BOOST_TEST(graph.getCell(graph.getCellId("eh1/a")).regionId == noRegion);
+    BOOST_TEST(graph.getCell(graph.getCellId("other")).regionId == noRegion);
     BOOST_CHECK_THROW((void)graph.getCellId("eh0/net"), std::runtime_error);
     BOOST_TEST(graph.getNetId("eh0/net") != static_cast<std::size_t>(-1));
 
@@ -230,10 +229,10 @@ BOOST_AUTO_TEST_CASE(assign_rejects_an_unusable_region_or_prefix) {
     (void)graph.addCell("eh0/a");
 
     ConstraintMgr mgr = getSingleFence();
-    BOOST_TEST(mgr.assignByPrefix(ConstraintMgr::noRegion, "eh0/", graph) == 0u);
+    BOOST_TEST(mgr.assignByPrefix(noRegion, "eh0/", graph) == 0u);
     BOOST_TEST(mgr.assignByPrefix(9, "eh0/", graph) == 0u);
     BOOST_TEST(mgr.assignByPrefix(0, "", graph) == 0u);
-    BOOST_TEST(graph.getCell(graph.getCellId("eh0/a")).regionId == ConstraintMgr::noRegion);
+    BOOST_TEST(graph.getCell(graph.getCellId("eh0/a")).regionId == noRegion);
 }
 
 BOOST_AUTO_TEST_CASE(a_footprint_must_lie_wholly_inside_its_fence) {

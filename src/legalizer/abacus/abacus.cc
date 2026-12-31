@@ -2,13 +2,11 @@
 
 #include "datamodel/kt_dm.h"
 #include "datamodel/kt_graph.h"
-#include "datamodel/kt_hpwl.h"
 #include "datamodel/kt_rows.h"
 #include "datamodel/kt_solution.h"
 #include "geometry/kt_geometry.h"
 #include "legalizer/abacus/abacus_options.h"
 #include "util/kt_log.h"
-#include "util/kt_packedLists.h"
 #include "util/kt_reportTable.h"
 #include "util/kt_scopedTimer.h"
 
@@ -26,81 +24,6 @@
 namespace ktplace::abacus {
 
 namespace {
-
-constexpr std::size_t noSlot = std::numeric_limits<std::size_t>::max();
-
-struct Cells {
-    std::vector<std::size_t> id;
-    std::vector<double> x;
-    std::vector<double> y;
-    std::vector<double> width;
-    std::vector<double> height;
-    std::vector<int> region;
-
-    [[nodiscard]] std::size_t size() const noexcept {
-        return id.size();
-    }
-};
-
-struct NetPin {
-    std::size_t slot = noSlot;
-    Point offset;
-    Point fixedPosition;
-};
-
-struct Design {
-    Cells cells;
-    PackedLists<NetPin> nets;
-    std::vector<Point> positions;
-    std::vector<BBox> fixedBoxes;
-    std::vector<Row> rows;
-    FrameHook onFrame;
-
-    [[nodiscard]] std::vector<Point> getPositions() const {
-        std::vector<Point> placed = positions;
-        for (std::size_t i = 0; i < cells.size(); ++i) {
-            placed[cells.id[i]] = Point(cells.x[i], cells.y[i]);
-        }
-        return placed;
-    }
-};
-
-Design copyDesign(const ktDM &db) {
-    Design design;
-    const Graph &graph = db.getGraph();
-    std::vector<std::size_t> slotOf(graph.getNumCells(), noSlot);
-    for (std::size_t v = 0; v < graph.getNumCells(); ++v) {
-        const Vertex &cell = graph.getCell(v);
-        design.positions.push_back(cell.position);
-        if (cell.isFixed) {
-            design.fixedBoxes.push_back(
-                BBox::of(cell.position.x, cell.position.y, cell.width, cell.height));
-        } else if (!cell.isTerminal) {
-            slotOf[v] = design.cells.size();
-            design.cells.id.push_back(v);
-            design.cells.x.push_back(cell.position.x);
-            design.cells.y.push_back(cell.position.y);
-            design.cells.width.push_back(cell.width);
-            design.cells.height.push_back(cell.height);
-            design.cells.region.push_back(db.getRegionOf(v));
-        }
-    }
-    design.rows = db.getFencedRows();
-    std::vector<NetPin> pins;
-    for (std::size_t n = 0; n < graph.getNumNets(); ++n) {
-        pins.clear();
-        for (const std::size_t pinId : graph.getNetPins(n)) {
-            const Pin &pin = graph.getPin(pinId);
-            const Point &origin = graph.getCell(pin.cellId).position;
-            pins.push_back(
-                {.slot = slotOf[pin.cellId],
-                 .offset = pin.offset,
-                 .fixedPosition = Point(origin.x + pin.offset.x, origin.y + pin.offset.y)});
-        }
-        design.nets.add(pins);
-    }
-    return design;
-}
 
 struct Span {
     double n = 0.0;
@@ -155,8 +78,7 @@ struct Choice {
 };
 
 struct Pass {
-    std::vector<double> xs;
-    std::vector<double> ys;
+    Solution solution;
     std::size_t placed = 0;
     double movement = 0.0;
 };
@@ -216,29 +138,35 @@ void report(const Stats &r) {
 
 class AbacusLegalizer {
 public:
-    explicit AbacusLegalizer(Design &d) : design(d) {}
+    AbacusLegalizer(const ktDM &database, FrameHook frameHook)
+        : db(database), onFrame(std::move(frameHook)) {}
 
     Stats run(const AbacusOptions &params);
+
+    [[nodiscard]] const Solution &getSolution() const {
+        return placed;
+    }
 
 private:
     class RowPass;
 
     [[nodiscard]] std::vector<RowTrack> buildTracks(bool mirrored) const;
     [[nodiscard]] Pass getBetterPass() const;
-    [[nodiscard]] double getHpwlOf(const std::vector<double> &x,
-                                   const std::vector<double> &y) const;
-    void writeFrame(const std::vector<double> &xs, const std::vector<double> &ys,
-                    const std::string &note, std::size_t step) const;
+    void writeFrame(const Solution &solution, const std::string &note, std::size_t step) const;
 
     void measureDisplacement(Stats &res) const;
     void checkRows(const std::vector<RowTrack> &tracks, Stats &res) const;
     void checkOverlaps(Stats &res) const;
     void checkFixed(Stats &res) const;
 
-    Design &design;
+    const ktDM &db;
+    FrameHook onFrame;
     AbacusOptions opts;
-    const std::vector<double> targetX = design.cells.x;
-    const std::vector<double> targetY = design.cells.y;
+    const Graph &graph = db.getGraph();
+    const std::vector<std::size_t> cells = db.getMovableCells();
+    const std::vector<BBox> fixedBoxes = db.getFixedCellBoxes();
+    const Solution target = db.getSolution();
+    Solution placed = target;
 };
 
 class AbacusLegalizer::RowPass {
@@ -252,25 +180,25 @@ private:
     [[nodiscard]] Choice findChoice(std::size_t cell) const;
     void tryRow(std::size_t cell, std::size_t row, Choice &best) const;
     void commit(std::size_t cell, const Choice &choice);
-    void copyPositions(std::vector<double> &xs, std::vector<double> &ys) const;
+    [[nodiscard]] Solution getSolution() const;
 
     const AbacusLegalizer &legalizer;
-    const Cells &cells;
-    const std::vector<double> &targetY;
+    const Graph &graph = legalizer.graph;
+    const std::vector<double> &targetY = legalizer.target.y;
     bool mirrored;
     std::vector<RowTrack> rows;
-    std::vector<double> targetX;
+    std::vector<double> targetX = legalizer.target.x;
 };
 
 std::vector<RowTrack> AbacusLegalizer::buildTracks(bool mirrored) const {
     std::vector<RowTrack> tracks;
-    for (const Row &row : design.rows) {
+    for (const Row &row : db.getFencedRows()) {
         RowTrack track{.y = row.coordinate,
                        .height = row.height,
                        .siteWidth = row.getPitch() > 0.0 ? row.getPitch() : 1.0,
                        .subrows = {}};
         const double narrowest = track.siteWidth * static_cast<double>(opts.minSubrowSites);
-        for (const Subrow &open : getFreeSubrows(row, design.fixedBoxes, 1e-9)) {
+        for (const Subrow &open : getFreeSubrows(row, fixedBoxes, 1e-9)) {
             if (open.x.getLength() >= narrowest) {
                 track.subrows.push_back(
                     {.x = mirrored ? Interval(-open.x.end, -open.x.start) : open.x,
@@ -289,15 +217,10 @@ std::vector<RowTrack> AbacusLegalizer::buildTracks(bool mirrored) const {
 }
 
 AbacusLegalizer::RowPass::RowPass(const AbacusLegalizer &owner, bool isMirrored)
-    : legalizer(owner),
-      cells(owner.design.cells),
-      targetY(owner.targetY),
-      mirrored(isMirrored),
-      rows(owner.buildTracks(isMirrored)),
-      targetX(owner.targetX) {
+    : legalizer(owner), mirrored(isMirrored), rows(owner.buildTracks(isMirrored)) {
     if (mirrored) {
-        for (std::size_t i = 0; i < targetX.size(); ++i) {
-            targetX[i] = -(targetX[i] + cells.width[i]);
+        for (const std::size_t c : legalizer.cells) {
+            targetX[c] = -(targetX[c] + graph.getCell(c).width);
         }
     }
 }
@@ -318,7 +241,7 @@ Trial AbacusLegalizer::RowPass::getTrial(const Segment &segment, double grid,
     };
 
     const double target = targetX[cell];
-    Span span{.n = 1.0, .w = cells.width[cell], .a = -target};
+    Span span{.n = 1.0, .w = graph.getCell(cell).width, .a = -target};
     std::size_t first = segment.clusters.size();
     double x = getPosition(span);
     while (first > 0 &&
@@ -337,15 +260,16 @@ Trial AbacusLegalizer::RowPass::getTrial(const Segment &segment, double grid,
 
 void AbacusLegalizer::RowPass::tryRow(std::size_t cell, std::size_t row, Choice &best) const {
     const RowTrack &track = rows[row];
-    const double width = cells.width[cell];
+    const double width = graph.getCell(cell).width;
+    const int region = legalizer.db.getRegionOf(cell);
     const double target = targetX[cell];
-    if (cells.height[cell] > track.height + 1e-9) {
+    if (graph.getCell(cell).height > track.height + 1e-9) {
         return;
     }
     const double rowCost = getSquared(track.y - targetY[cell]);
     for (std::size_t s = 0; s < track.subrows.size(); ++s) {
         const Segment &segment = track.subrows[s];
-        if (segment.region != cells.region[cell] || width > segment.x.getLength() + 1e-9) {
+        if (segment.region != region || width > segment.x.getLength() + 1e-9) {
             continue;
         }
         const double reachable =
@@ -407,98 +331,71 @@ void AbacusLegalizer::RowPass::commit(std::size_t cell, const Choice &choice) {
     clusters.push_back(std::move(merged));
 }
 
-void AbacusLegalizer::RowPass::copyPositions(std::vector<double> &xs,
-                                             std::vector<double> &ys) const {
+Solution AbacusLegalizer::RowPass::getSolution() const {
+    Solution solution = legalizer.target;
     for (const RowTrack &track : rows) {
         for (const Segment &segment : track.subrows) {
             for (const Cluster &cluster : segment.clusters) {
                 double offset = 0.0;
-                for (const std::size_t m : cluster.members) {
+                for (const std::size_t c : cluster.members) {
                     const double x = cluster.x + offset;
-                    xs[m] = mirrored ? -(x + cells.width[m]) : x;
-                    ys[m] = track.y;
-                    offset += cells.width[m];
+                    const double width = graph.getCell(c).width;
+                    solution.x[c] = mirrored ? -(x + width) : x;
+                    solution.y[c] = track.y;
+                    offset += width;
                 }
             }
         }
     }
+    return solution;
 }
 
 Pass AbacusLegalizer::RowPass::run(std::size_t frameInterval) {
-    std::vector<std::size_t> order(cells.size());
-    std::iota(order.begin(), order.end(), std::size_t{0});
-    std::ranges::stable_sort(order, {}, [this](std::size_t i) {
-        return targetX[i];
+    std::vector<std::size_t> order = legalizer.cells;
+    std::ranges::stable_sort(order, {}, [this](std::size_t c) {
+        return targetX[c];
     });
 
-    Pass pass{.xs = legalizer.targetX, .ys = targetY};
-    for (const std::size_t i : order) {
-        const Choice best = findChoice(i);
+    Pass pass;
+    for (const std::size_t c : order) {
+        const Choice best = findChoice(c);
         if (!best.isFound()) {
             continue;
         }
-        commit(i, best);
+        commit(c, best);
         ++pass.placed;
         if (frameInterval > 0 && pass.placed % frameInterval == 0) {
-            std::vector<double> xs = legalizer.targetX;
-            std::vector<double> ys = targetY;
-            copyPositions(xs, ys);
-            legalizer.writeFrame(xs, ys, "Placing cells into rows", pass.placed);
+            legalizer.writeFrame(getSolution(), "Placing cells into rows", pass.placed);
         }
     }
 
-    copyPositions(pass.xs, pass.ys);
-    for (std::size_t i = 0; i < cells.size(); ++i) {
-        pass.movement += std::sqrt(getSquared(pass.xs[i] - legalizer.targetX[i]) +
-                                   getSquared(pass.ys[i] - targetY[i]));
+    pass.solution = getSolution();
+    for (const std::size_t c : legalizer.cells) {
+        pass.movement += std::sqrt(getSquared(pass.solution.x[c] - legalizer.target.x[c]) +
+                                   getSquared(pass.solution.y[c] - targetY[c]));
     }
     return pass;
 }
 
-double AbacusLegalizer::getHpwlOf(const std::vector<double> &x,
-                                  const std::vector<double> &y) const {
-    return getNetHpwl(
-        design.nets.size(),
-        [this](std::size_t n) {
-            return design.nets[n];
-        },
-        [&](const NetPin &pin) {
-            return pin.slot == noSlot
-                       ? pin.fixedPosition
-                       : Point(x[pin.slot] + pin.offset.x, y[pin.slot] + pin.offset.y);
-        });
-}
-
-void AbacusLegalizer::writeFrame(const std::vector<double> &xs, const std::vector<double> &ys,
-                                 const std::string &note, std::size_t step) const {
-    if (!design.onFrame) {
+void AbacusLegalizer::writeFrame(const Solution &solution, const std::string &note,
+                                 std::size_t step) const {
+    if (!onFrame) {
         return;
     }
     FrameInfo info;
     info.note = note;
     info.step = step;
-    info.numSteps = design.cells.size();
-    info.hpwl = getHpwlOf(xs, ys);
-    info.hpwlInitial = getHpwlOf(targetX, targetY);
+    info.numSteps = cells.size();
+    info.hpwl = db.getHpwl(solution);
+    info.hpwlInitial = db.getHpwl(target);
     info.mandatory = true;
-    std::vector<float> frameX;
-    std::vector<float> frameY;
-    for (const Point &position : design.positions) {
-        frameX.push_back(static_cast<float>(position.x));
-        frameY.push_back(static_cast<float>(position.y));
-    }
-    for (std::size_t i = 0; i < design.cells.size(); ++i) {
-        frameX[design.cells.id[i]] = static_cast<float>(xs[i]);
-        frameY[design.cells.id[i]] = static_cast<float>(ys[i]);
-    }
-    design.onFrame(frameX, frameY, info);
+    onFrame(solution, info);
 }
 
 void AbacusLegalizer::measureDisplacement(Stats &res) const {
-    const Cells &cells = design.cells;
-    for (std::size_t i = 0; i < cells.size(); ++i) {
+    for (const std::size_t c : cells) {
         const double squared =
-            getSquared(cells.x[i] - targetX[i]) + getSquared(cells.y[i] - targetY[i]);
+            getSquared(placed.x[c] - target.x[c]) + getSquared(placed.y[c] - target.y[c]);
         res.totalSquaredDisplacement += squared;
         res.maxDisplacement = std::max(res.maxDisplacement, std::sqrt(squared));
     }
@@ -506,12 +403,11 @@ void AbacusLegalizer::measureDisplacement(Stats &res) const {
 
 void AbacusLegalizer::checkRows(const std::vector<RowTrack> &tracks, Stats &res) const {
     constexpr double tolerance = 1e-6;
-    const Cells &cells = design.cells;
-    for (std::size_t i = 0; i < cells.size(); ++i) {
-        const Interval x(cells.x[i], cells.x[i] + cells.width[i]);
+    for (const std::size_t c : cells) {
+        const Interval x(placed.x[c], placed.x[c] + graph.getCell(c).width);
         const auto track =
-            std::ranges::lower_bound(tracks, cells.y[i] - tolerance, {}, &RowTrack::y);
-        if (track == tracks.end() || std::abs(track->y - cells.y[i]) > tolerance) {
+            std::ranges::lower_bound(tracks, placed.y[c] - tolerance, {}, &RowTrack::y);
+        if (track == tracks.end() || std::abs(track->y - placed.y[c]) > tolerance) {
             ++res.offRow;
             ++res.outOfRows;
             continue;
@@ -528,18 +424,16 @@ void AbacusLegalizer::checkRows(const std::vector<RowTrack> &tracks, Stats &res)
 
 void AbacusLegalizer::checkOverlaps(Stats &res) const {
     constexpr double tolerance = 1e-6;
-    const Cells &cells = design.cells;
-    std::vector<std::size_t> order(cells.size());
-    std::iota(order.begin(), order.end(), std::size_t{0});
-    std::ranges::stable_sort(order, {}, [&](std::size_t i) {
-        return std::pair(cells.y[i], cells.x[i]);
+    std::vector<std::size_t> order = cells;
+    std::ranges::stable_sort(order, {}, [&](std::size_t c) {
+        return std::pair(placed.y[c], placed.x[c]);
     });
     for (std::size_t k = 1; k < order.size(); ++k) {
         const std::size_t left = order[k - 1];
         const std::size_t right = order[k];
         res.overlappingPairs +=
-            cells.y[left] == cells.y[right] &&
-                    cells.x[left] + cells.width[left] > cells.x[right] + tolerance
+            placed.y[left] == placed.y[right] &&
+                    placed.x[left] + graph.getCell(left).width > placed.x[right] + tolerance
                 ? 1
                 : 0;
     }
@@ -547,24 +441,22 @@ void AbacusLegalizer::checkOverlaps(Stats &res) const {
 
 void AbacusLegalizer::checkFixed(Stats &res) const {
     constexpr double tolerance = 1e-6;
-    const Cells &cells = design.cells;
-    std::vector<std::size_t> byRow(cells.size());
-    std::iota(byRow.begin(), byRow.end(), std::size_t{0});
-    std::ranges::stable_sort(byRow, {}, [&](std::size_t i) {
-        return cells.y[i];
+    std::vector<std::size_t> byRow = cells;
+    std::ranges::stable_sort(byRow, {}, [&](std::size_t c) {
+        return placed.y[c];
     });
     std::vector<Interval> blocked;
     double blockedY = std::numeric_limits<double>::quiet_NaN();
     double blockedHeight = 0.0;
-    for (const std::size_t i : byRow) {
-        if (cells.y[i] != blockedY || cells.height[i] != blockedHeight) {
-            blockedY = cells.y[i];
-            blockedHeight = cells.height[i];
-            blocked = getBlockedX(Interval(blockedY, blockedY + blockedHeight), design.fixedBoxes,
-                                  tolerance);
+    for (const std::size_t c : byRow) {
+        if (placed.y[c] != blockedY || graph.getCell(c).height != blockedHeight) {
+            blockedY = placed.y[c];
+            blockedHeight = graph.getCell(c).height;
+            blocked =
+                getBlockedX(Interval(blockedY, blockedY + blockedHeight), fixedBoxes, tolerance);
         }
-        const double left = cells.x[i] + tolerance;
-        const double right = cells.x[i] + cells.width[i] - tolerance;
+        const double left = placed.x[c] + tolerance;
+        const double right = placed.x[c] + graph.getCell(c).width - tolerance;
         res.overFixed += std::ranges::any_of(blocked,
                                              [&](const Interval &x) {
                                                  return x.start < right && x.end > left;
@@ -589,8 +481,8 @@ Pass AbacusLegalizer::getBetterPass() const {
         (backward.placed == forward.placed && backward.movement < forward.movement);
     ktlog.trace("  abacus: movement {:.6e} increasing x, {:.6e} decreasing x; using {}",
                 forward.movement, backward.movement, useBackward ? "decreasing" : "increasing");
-    if (design.onFrame && opts.frames > 0) {
-        const std::size_t interval = (design.cells.size() + opts.frames - 1) / opts.frames;
+    if (onFrame && opts.frames > 0) {
+        const std::size_t interval = (cells.size() + opts.frames - 1) / opts.frames;
         (void)RowPass(*this, useBackward).run(interval);
     }
     return useBackward ? backward : forward;
@@ -599,12 +491,11 @@ Pass AbacusLegalizer::getBetterPass() const {
 Stats AbacusLegalizer::run(const AbacusOptions &params) {
     const ScopedTimer timer("abacus");
     opts = params;
-    Cells &cells = design.cells;
     Stats res;
-    if (cells.size() == 0) {
+    if (cells.empty()) {
         return res;
     }
-    res.hpwlBefore = getHpwlOf(targetX, targetY);
+    res.hpwlBefore = db.getHpwl(target);
     const std::vector<RowTrack> tracks = buildTracks(false);
     if (tracks.empty()) {
         res.unplaced = cells.size();
@@ -612,15 +503,14 @@ Stats AbacusLegalizer::run(const AbacusOptions &params) {
         return res;
     }
 
-    writeFrame(targetX, targetY, "Input - global placement", 0);
+    writeFrame(target, "Input - global placement", 0);
     Pass best = getBetterPass();
-    cells.x = std::move(best.xs);
-    cells.y = std::move(best.ys);
-    writeFrame(cells.x, cells.y, "Legal placement", best.placed);
+    placed = std::move(best.solution);
+    writeFrame(placed, "Legal placement", best.placed);
 
     res.cellsPlaced = best.placed;
     res.unplaced = cells.size() - best.placed;
-    res.hpwlAfter = getHpwlOf(cells.x, cells.y);
+    res.hpwlAfter = db.getHpwl(placed);
     measureDisplacement(res);
     checkRows(tracks, res);
     checkOverlaps(res);
@@ -630,11 +520,9 @@ Stats AbacusLegalizer::run(const AbacusOptions &params) {
 }
 
 Solution runAbacus(const ktDM &db, const AbacusOptions &options, const ProgressHooks &hooks) {
-    Design design = copyDesign(db);
-    design.onFrame = hooks.onFrame;
-    AbacusLegalizer legalizer(design);
+    AbacusLegalizer legalizer(db, hooks.onFrame);
     report(legalizer.run(options));
-    return {.positions = design.getPositions()};
+    return legalizer.getSolution();
 }
 
 }  // namespace ktplace::abacus
