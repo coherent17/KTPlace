@@ -3,11 +3,10 @@
 #define BOOST_TEST_MODULE ktplace_simpl
 #define BOOST_TEST_DYN_LINK
 
-#include "datamodel/kt_configMgr.h"
 #include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
-#include "globalPlacer/simpl/simpl_dm.h"
-#include "globalPlacer/simpl/simpl_placer.h"
+#include "globalPlacer/simpl/simpl.h"
+#include "util/kt_configMgr.h"
 
 #include <boost/test/unit_test.hpp>
 #include <span>
@@ -76,7 +75,7 @@ Built buildDesign(ktDM &db, bool withFence, bool pullOthersIn = false) {
     }
     addNet("m0", "o0");
     if (withFence) {
-        constraintMgr mgr;
+        ConstraintMgr mgr;
         const int id = mgr.addRegion("f0", {Point(fx0, fy0), Point(fx1, fy1)});
         (void)mgr.assignByPrefix(id, "m", db.getGraph());
         db.setConstraints(std::move(mgr));
@@ -85,19 +84,17 @@ Built buildDesign(ktDM &db, bool withFence, bool pullOthersIn = false) {
 }
 
 double place(ktDM &db, bool useFences) {
-    auto flow = simpl::buildSimplDM(db);
-    flow.getOptions() = SimplOptions{};
-    flow.getOptions().maxIters = 30;
-    flow.getOptions().fences = useFences;
+    SimplOptions options;
+    options.maxIters = 30;
+    options.fences = useFences;
     double warmUpHpwl = 0.0;
-    flow.setFrameHook([&warmUpHpwl](const std::vector<float> &, const std::vector<float> &,
-                                    const FrameInfo &info) {
+    const FrameHook onFrame = [&warmUpHpwl](const std::vector<float> &, const std::vector<float> &,
+                                            const FrameInfo &info) {
         if (info.series.starts_with("LSS_init")) {
             warmUpHpwl = info.hpwl;
         }
-    });
-    flow.run();
-    db.setSolution(flow.getSolution());
+    };
+    db.setSolution(simpl::runSimpl(db, options, {.onFrame = onFrame, .onBounds = {}}));
     return warmUpHpwl;
 }
 
@@ -126,17 +123,18 @@ struct Offered {
 Offered getOffered() {
     ktDM db;
     (void)buildDesign(db, false);
-    simpl::simplDM dm = simpl::buildSimplDM(db);
+    auto options = loadOptions<SimplOptions>();
+    options.maxIters = 30;
+    ProgressHooks hooks;
     Offered n;
-    dm.setFrameHook(
-        [&n](const std::vector<float> &, const std::vector<float> &, const FrameInfo &info) {
-            n.lss += info.series == "LSS" ? 1u : 0u;
-        });
-    dm.setBoundsHook([&n](std::span<const BoundsPoint> curve) {
+    hooks.onFrame = [&n](const std::vector<float> &, const std::vector<float> &,
+                         const FrameInfo &info) {
+        n.lss += info.series == "LSS" ? 1u : 0u;
+    };
+    hooks.onBounds = [&n](std::span<const BoundsPoint> curve) {
         n.bounds = curve.size();
-    });
-    dm.getOptions().maxIters = 30;
-    dm.run();
+    };
+    (void)simpl::runSimpl(db, options, hooks);
     return n;
 }
 

@@ -201,7 +201,7 @@ public:
              getBlended(getHexColour("#8fa3b8"), 0.34));
     }
 
-    void drawFences(const constraintMgr &fences) {
+    void drawFences(const ConstraintMgr &fences) {
         for (std::size_t i = 0; i < fences.getNumRegions(); ++i) {
             const Region &region = *fences.getRegion(static_cast<int>(i));
             const Rgb colour = getHexColour(fenceColours[i % fenceColours.size()]);
@@ -429,7 +429,7 @@ void writeDemandRaster(const std::string &path, const FrameScene &scene,
 }
 
 bool writeBoundsPng(const std::string &path, std::string_view title,
-                    std::span<const BoundsSample> curve) {
+                    std::span<const BoundsPoint> curve) {
     constexpr int chartW = 900;
     constexpr int chartH = 420;
     constexpr int left = 110;
@@ -442,7 +442,7 @@ bool writeBoundsPng(const std::string &path, std::string_view title,
     const unsigned char upperInk[] = {192, 57, 43};
 
     double highest = 1e-12;
-    for (const BoundsSample &sample : curve) {
+    for (const BoundsPoint &sample : curve) {
         highest = std::max({highest, sample.upper, sample.lower});
     }
     const auto px = [&](std::size_t i) {

@@ -131,7 +131,7 @@ std::size_t getCellsOutside(const Graph &graph, const BBox &die) {
     return outside;
 }
 
-FenceDefects getFenceDefects(const Graph &graph, const constraintMgr &fences) {
+FenceDefects getFenceDefects(const Graph &graph, const ConstraintMgr &fences) {
     FenceDefects defects;
     if (fences.getNumRegions() == 0) {
         return defects;
@@ -139,7 +139,7 @@ FenceDefects getFenceDefects(const Graph &graph, const constraintMgr &fences) {
     for (std::size_t v = 0; v < graph.getNumCells(); ++v) {
         const Vertex &cell = graph.getCell(v);
         const BBox box = getFootprint(cell);
-        if (cell.regionId != constraintMgr::noRegion) {
+        if (cell.regionId != ConstraintMgr::noRegion) {
             defects.outsideOwn += fences.containsBox(cell.regionId, box) ? 0 : 1;
         } else if (!cell.isFixed && !cell.isTerminal) {
             defects.insideForeign += fences.overlapsAnyRegion(box) ? 1 : 0;

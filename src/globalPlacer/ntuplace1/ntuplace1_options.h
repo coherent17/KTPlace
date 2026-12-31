@@ -1,6 +1,6 @@
 #pragma once
 
-#include "datamodel/kt_configMgr.h"
+#include "util/kt_configMgr.h"
 
 #include <cstddef>
 #include <tuple>

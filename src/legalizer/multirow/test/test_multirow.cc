@@ -5,7 +5,7 @@
 
 #include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
-#include "legalizer/multirow/multirow_dm.h"
+#include "legalizer/multirow/multirow.h"
 
 #include <boost/test/unit_test.hpp>
 #include <string>
@@ -32,16 +32,14 @@ std::size_t addCell(ktDM &db, const std::string &name, double width, int rowsTal
 }
 
 void fenceLeftHalf(ktDM &db) {
-    constraintMgr fences;
+    ConstraintMgr fences;
     const int id = fences.addRegion("f0", {Point(0.0, 0.0), Point(50.0, 100.0)});
     (void)fences.assignByPrefix(id, "m", db.getGraph());
     db.setConstraints(std::move(fences));
 }
 
 void legalize(ktDM &db) {
-    auto stage = multirow::buildMultiRowDM(db);
-    stage.run();
-    db.setSolution(stage.getSolution());
+    db.setSolution(multirow::runMultiRow(db, MultiRowOptions{}));
 }
 
 }  // namespace

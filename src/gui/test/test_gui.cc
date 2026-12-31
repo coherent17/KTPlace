@@ -1,6 +1,5 @@
 #define BOOST_TEST_MODULE ktplace_gui
 #define BOOST_TEST_DYN_LINK
-#include "adaptor/kt_inputReader.h"
 #include "datamodel/kt_dm.h"
 #include "gui/kt_detailsPanel.h"
 #include "gui/kt_displayStyle.h"
@@ -13,7 +12,8 @@
 #include "gui/kt_selectionSet.h"
 #include "gui/kt_tclConsole.h"
 #include "gui/kt_visibilityPanel.h"
-#include "util/kt_history.h"
+#include "io/kt_inputReader.h"
+#include "util/kt_commandHistory.h"
 #include "util/kt_log.h"
 
 #include <QAction>

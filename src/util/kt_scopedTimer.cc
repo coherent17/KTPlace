@@ -80,7 +80,7 @@ void TimerRegistry::report() const {
     std::ranges::stable_sort(ordered);
     const std::map<std::string, TimerStats> byName(all.begin(), all.end());
 
-    ktReportTable table("Timings, in run order; a nested phase is part of the one above it");
+    ReportTable table("Timings, in run order; a nested phase is part of the one above it");
     table.setHeaders({"phase", "wall", "cpu", "calls", "cpu/wall"});
     for (const auto &[order, name] : ordered) {
         const TimerStats &entry = byName.at(name);

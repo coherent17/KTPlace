@@ -1,7 +1,7 @@
 #define BOOST_TEST_MODULE ktplace_util
 #define BOOST_TEST_DYN_LINK
+#include "util/kt_commandHistory.h"
 #include "util/kt_glob.h"
-#include "util/kt_history.h"
 #include "util/kt_log.h"
 #include "util/kt_platform.h"
 #include "util/kt_scopedTimer.h"

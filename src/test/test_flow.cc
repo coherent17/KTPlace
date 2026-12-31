@@ -5,10 +5,10 @@
 #include "kt_option.h"
 #include "kt_shell.h"
 
-#include "datamodel/kt_configMgr.h"
 #include "datamodel/kt_dm.h"
 #include "tcl/kt_tcl.h"
-#include "util/kt_history.h"
+#include "util/kt_commandHistory.h"
+#include "util/kt_configMgr.h"
 
 #include <algorithm>
 #include <boost/test/unit_test.hpp>

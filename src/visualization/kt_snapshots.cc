@@ -165,7 +165,7 @@ void SnapshotWriter::beginStage(const StageVisual &stage) {
 }
 
 void SnapshotWriter::frame(const std::vector<float> &x, const std::vector<float> &y,
-                           const BBox &die, bool withFences, const VisualFrame &what) {
+                           const BBox &die, bool withFences, const FrameInfo &what) {
     out->put(Tag::Frame);
     out->put<std::uint8_t>(withFences ? 1 : 0);
     out->put(die);
@@ -183,8 +183,8 @@ void SnapshotWriter::frame(const std::vector<float> &x, const std::vector<float>
 }
 
 void SnapshotWriter::boundsCurve(std::string_view name, std::string_view title,
-                                 std::span<const BoundsSample> curve) {
-    static_assert(sizeof(BoundsSample) == 2 * sizeof(double));
+                                 std::span<const BoundsPoint> curve) {
+    static_assert(sizeof(BoundsPoint) == 2 * sizeof(double));
     out->put(Tag::Bounds);
     out->putString(name);
     out->putString(title);
@@ -197,7 +197,7 @@ void SnapshotWriter::holdBack(std::size_t n) {
 }
 
 std::size_t replaySnapshots(const std::string &path, Visualizer &viz, const Graph &graph,
-                            const constraintMgr *fences) {
+                            const ConstraintMgr *fences) {
     In in(path);
     std::size_t frames = 0;
     std::uint8_t t = 0;
@@ -213,7 +213,7 @@ std::size_t replaySnapshots(const std::string &path, Visualizer &viz, const Grap
             case Tag::Frame: {
                 const bool withFences = in.get<std::uint8_t>() != 0;
                 const auto die = in.get<BBox>();
-                VisualFrame what;
+                FrameInfo what;
                 what.series = in.getString();
                 what.step = in.getSize();
                 what.numSteps = in.getSize();
@@ -231,7 +231,7 @@ std::size_t replaySnapshots(const std::string &path, Visualizer &viz, const Grap
             case Tag::Bounds: {
                 const std::string name = in.getString();
                 const std::string title = in.getString();
-                viz.boundsCurve(name, title, in.getVec<BoundsSample>());
+                viz.boundsCurve(name, title, in.getVec<BoundsPoint>());
                 break;
             }
             case Tag::HoldBack:

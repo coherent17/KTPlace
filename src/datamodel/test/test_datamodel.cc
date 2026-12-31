@@ -4,7 +4,7 @@
 #include "datamodel/kt_dm.h"
 #include "datamodel/kt_graph.h"
 #include "datamodel/kt_routingDemand.h"
-#include "datamodel/kt_rowFence.h"
+#include "datamodel/kt_rows.h"
 
 #include <boost/test/unit_test.hpp>
 #include <cstdint>
@@ -179,34 +179,34 @@ BOOST_AUTO_TEST_CASE(ktDM_clear_resets_everything) {
 BOOST_AUTO_TEST_SUITE(row_fences)
 
 BOOST_AUTO_TEST_CASE(a_fence_covering_the_row_becomes_member_space) {
-    const std::vector<RowPiece> p = splitRowByFences(
+    const std::vector<Subrow> p = splitRowByFences(
         Interval(0.0, 100.0), Interval(0.0, 10.0), 1.0,
         {FenceRect{.box = BBox(Point(20.0, 0.0), Point(50.0, 10.0)), .region = 0}});
     BOOST_TEST_REQUIRE(p.size() == 3u);
     BOOST_TEST(p[0].x.start == 0.0);
     BOOST_TEST(p[0].x.end == 20.0);
-    BOOST_TEST(p[0].region == openSpace);
+    BOOST_TEST(p[0].region == noRegion);
     BOOST_TEST(p[1].x.start == 20.0);
     BOOST_TEST(p[1].x.end == 50.0);
     BOOST_TEST(p[1].region == 0);
     BOOST_TEST(p[2].x.start == 50.0);
     BOOST_TEST(p[2].x.end == 100.0);
-    BOOST_TEST(p[2].region == openSpace);
+    BOOST_TEST(p[2].region == noRegion);
 }
 
 BOOST_AUTO_TEST_CASE(a_fence_reaching_partly_into_the_row_blocks_it_for_everyone) {
-    const std::vector<RowPiece> p = splitRowByFences(
+    const std::vector<Subrow> p = splitRowByFences(
         Interval(0.0, 100.0), Interval(0.0, 10.0), 1.0,
         {FenceRect{.box = BBox(Point(60.0, 5.0), Point(70.0, 20.0)), .region = 0}});
     BOOST_TEST_REQUIRE(p.size() == 2u);
     BOOST_TEST(p[0].x.end == 60.0);
     BOOST_TEST(p[1].x.start == 70.0);
-    BOOST_TEST(p[0].region == openSpace);
-    BOOST_TEST(p[1].region == openSpace);
+    BOOST_TEST(p[0].region == noRegion);
+    BOOST_TEST(p[1].region == noRegion);
 }
 
 BOOST_AUTO_TEST_CASE(fence_edges_off_the_site_grid_are_snapped_inward) {
-    const std::vector<RowPiece> p = splitRowByFences(
+    const std::vector<Subrow> p = splitRowByFences(
         Interval(0.0, 100.0), Interval(0.0, 10.0), 1.0,
         {FenceRect{.box = BBox(Point(20.5, 0.0), Point(49.5, 10.0)), .region = 3}});
     BOOST_TEST_REQUIRE(p.size() == 3u);
@@ -218,7 +218,7 @@ BOOST_AUTO_TEST_CASE(fence_edges_off_the_site_grid_are_snapped_inward) {
 }
 
 BOOST_AUTO_TEST_CASE(adjacent_rectangles_of_one_region_merge_and_rows_without_fences_pass_through) {
-    const std::vector<RowPiece> p = splitRowByFences(
+    const std::vector<Subrow> p = splitRowByFences(
         Interval(0.0, 100.0), Interval(0.0, 10.0), 1.0,
         {FenceRect{.box = BBox(Point(10.0, 0.0), Point(30.0, 10.0)), .region = 1},
          FenceRect{.box = BBox(Point(30.0, 0.0), Point(40.0, 50.0)), .region = 1}});
@@ -226,34 +226,34 @@ BOOST_AUTO_TEST_CASE(adjacent_rectangles_of_one_region_merge_and_rows_without_fe
     BOOST_TEST(p[1].x.start == 10.0);
     BOOST_TEST(p[1].x.end == 40.0);
     BOOST_TEST(p[1].region == 1);
-    const std::vector<RowPiece> q = splitRowByFences(
+    const std::vector<Subrow> q = splitRowByFences(
         Interval(0.0, 100.0), Interval(200.0, 210.0), 1.0,
         {FenceRect{.box = BBox(Point(10.0, 0.0), Point(30.0, 10.0)), .region = 1}});
     BOOST_TEST_REQUIRE(q.size() == 1u);
     BOOST_TEST(q[0].x.start == 0.0);
     BOOST_TEST(q[0].x.end == 100.0);
-    BOOST_TEST(q[0].region == openSpace);
+    BOOST_TEST(q[0].region == noRegion);
 }
 
-BOOST_AUTO_TEST_CASE(fenced_subrows_label_each_piece_with_its_region) {
+BOOST_AUTO_TEST_CASE(fenced_rows_label_each_piece_with_its_region) {
     ktDM db;
     const std::size_t row = db.addRow(0.0, 10.0, 1.0, 1.0);
     (void)db.addSubrow(row, 0.0, 100.0);
     const std::size_t cell = db.addCell("m0", 1.0, 10.0);
     (void)cell;
-    constraintMgr mgr;
+    ConstraintMgr mgr;
     const int id = mgr.addRegion("f0", {Point(20.0, 0.0), Point(50.0, 10.0)});
     (void)mgr.assignByPrefix(id, "m", db.getGraph());
     db.setConstraints(std::move(mgr));
 
-    const std::vector<std::vector<RowPiece>> rows = db.getFencedSubrows();
+    const std::vector<Row> rows = db.getFencedRows();
     BOOST_TEST_REQUIRE(rows.size() == 1u);
-    BOOST_TEST_REQUIRE(rows[0].size() == 3u);
-    BOOST_TEST(rows[0][0].region == openSpace);
-    BOOST_TEST(rows[0][1].x.start == 20.0);
-    BOOST_TEST(rows[0][1].x.end == 50.0);
-    BOOST_TEST(rows[0][1].region == id);
-    BOOST_TEST(rows[0][2].region == openSpace);
+    BOOST_TEST_REQUIRE(rows[0].subrows.size() == 3u);
+    BOOST_TEST(rows[0].subrows[0].region == noRegion);
+    BOOST_TEST(rows[0].subrows[1].x.start == 20.0);
+    BOOST_TEST(rows[0].subrows[1].x.end == 50.0);
+    BOOST_TEST(rows[0].subrows[1].region == id);
+    BOOST_TEST(rows[0].subrows[2].region == noRegion);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

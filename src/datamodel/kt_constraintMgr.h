@@ -25,11 +25,11 @@ struct Region {
     }
 };
 
-class constraintMgr {
+class ConstraintMgr {
 public:
     static constexpr int noRegion = -1;
 
-    constraintMgr() = default;
+    ConstraintMgr() = default;
 
     int addRegion(std::string name, const std::vector<Point> &points);
 

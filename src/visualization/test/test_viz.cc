@@ -90,7 +90,7 @@ struct Sample {
             y.push_back(static_cast<float>(graph.getCell(v).position.y));
         }
     }
-    [[nodiscard]] FrameScene getScene(const constraintMgr *fences = nullptr) const {
+    [[nodiscard]] FrameScene getScene(const ConstraintMgr *fences = nullptr) const {
         return {graph, x, y, die, fences};
     }
 };
@@ -170,17 +170,18 @@ void writeStills(const ScratchDir &dir, int count, double zoom = 1.0) {
     }
 }
 
-PlotOptions getAnimOptions(const ScratchDir &dir, std::size_t maxFrames, int blend = 1) {
-    PlotOptions options;
-    options.dir = dir.getFile("").string();
-    options.frameBudget = maxFrames;
-    options.blendFrames = blend;
-    options.frameZoom = 1.0;
+VisualizerOptions getAnimOptions(const ScratchDir &dir, std::size_t maxFrames, int blend = 1) {
+    VisualizerOptions options;
+    options.directory = dir.getFile("").string();
+    options.animMaxFrames = maxFrames;
+    options.animBlend = blend;
+    options.animZoom = 1.0;
+    options.congestion = false;
     return options;
 }
 
 struct Animator {
-    explicit Animator(const PlotOptions &options) {
+    explicit Animator(const VisualizerOptions &options) {
         viz.configure(options);
         viz.beginStage({.stage = "legalize", .subdir = ""});
     }
@@ -273,7 +274,7 @@ BOOST_AUTO_TEST_CASE(an_svg_frame_draws_every_cell_the_rows_and_the_fences) {
         addCell(graph, "c" + std::to_string(i), BBox::of(i % 50 * 8.0, i / 50 * 4.0, 8.0, 4.0));
     }
     const Sample sample(std::move(graph));
-    constraintMgr fences;
+    ConstraintMgr fences;
     (void)fences.addRegion("f0", {Point(0.0, 0.0), Point(50.0, 50.0)});
     writeFrameSvg(dir.getFile("a.svg").string(), sample.getScene(&fences),
                   {.heading = "", .note = "a note", .hpwl = 5.0, .overflow = 0.5}, 3, 10);
@@ -394,24 +395,28 @@ BOOST_AUTO_TEST_CASE(an_animation_needs_two_frames) {
 }
 
 BOOST_AUTO_TEST_CASE(replayed_snapshots_draw_what_drawing_directly_does) {
-    const VisualFrame first{.series = "LSS",
-                            .step = 0,
-                            .numSteps = 2,
-                            .note = "first",
-                            .hpwl = 3.0,
-                            .hpwlInitial = 3.0,
-                            .overflow = 0.5,
-                            .mandatory = true};
-    const VisualFrame second{.series = "", .step = 1, .numSteps = 2, .note = "second"};
-    const std::vector<BoundsSample> curve{{.upper = 3.0, .lower = 1.0},
-                                          {.upper = 2.0, .lower = 1.5}};
+    const FrameInfo first{.note = "first",
+                          .series = "LSS",
+                          .step = 0,
+                          .numSteps = 2,
+                          .hpwl = 3.0,
+                          .hpwlInitial = 3.0,
+                          .overflow = 0.5,
+                          .mandatory = true};
+    FrameInfo second;
+    second.note = "second";
+    second.step = 1;
+    second.numSteps = 2;
+    const std::vector<BoundsPoint> curve{{.upper = 3.0, .lower = 1.0},
+                                         {.upper = 2.0, .lower = 1.5}};
     const Sample sample = getSample();
     std::vector<float> moved = sample.x;
     moved[4] += 30.0F;
 
     const auto getPictures = [&](const ScratchDir &dir, bool isReplayed) {
-        PlotOptions options = getAnimOptions(dir, 10);
+        VisualizerOptions options = getAnimOptions(dir, 10);
         options.svgFrames = true;
+        options.congestion = true;
         options.congestionBins = 16;
         Animator animator(options);
         const std::filesystem::path file = dir.getFile("run.ktsnap");
@@ -426,13 +431,13 @@ BOOST_AUTO_TEST_CASE(replayed_snapshots_draw_what_drawing_directly_does) {
             frame(moved, second);
         };
         if (isReplayed) {
-            record(snapshots, [&](const std::vector<float> &x, const VisualFrame &what) {
+            record(snapshots, [&](const std::vector<float> &x, const FrameInfo &what) {
                 snapshots.frame(x, sample.y, sample.die, false, what);
             });
             snapshots.close();
             BOOST_TEST(replaySnapshots(file.string(), animator.viz, sample.graph, nullptr) == 2U);
         } else {
-            record(animator.viz, [&](const std::vector<float> &x, const VisualFrame &what) {
+            record(animator.viz, [&](const std::vector<float> &x, const FrameInfo &what) {
                 animator.viz.frame(sample.graph, x, sample.y, sample.die, nullptr, what);
             });
         }

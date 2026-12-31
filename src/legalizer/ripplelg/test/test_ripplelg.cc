@@ -3,9 +3,9 @@
 #define BOOST_TEST_MODULE ktplace_ripplelg
 #define BOOST_TEST_DYN_LINK
 
-#include "datamodel/kt_configMgr.h"
 #include "datamodel/kt_dm.h"
-#include "legalizer/ripplelg/ripplelg_dm.h"
+#include "legalizer/ripplelg/ripplelg.h"
+#include "util/kt_configMgr.h"
 
 #include <boost/test/unit_test.hpp>
 #include <cmath>
@@ -46,9 +46,7 @@ void makeMixedClump(ktDM &db) {
 }
 
 void legalize(ktDM &db) {
-    auto flow = ripplelg::buildRipplelgDM(db);
-    flow.run();
-    db.setSolution(flow.getSolution());
+    db.setSolution(ripplelg::runRipplelg(db, RipplelgOptions{}));
 }
 
 std::size_t getOverlaps(const ktDM &db) {
@@ -104,14 +102,15 @@ BOOST_AUTO_TEST_CASE(legalization_is_deterministic) {
 BOOST_AUTO_TEST_CASE(every_stage_offers_a_frame) {
     ktDM db;
     makeMixedClump(db);
-    ripplelg::ripplelgDM dm = ripplelg::buildRipplelgDM(db);
-    dm.getOptions().frames = 0;
+    RipplelgOptions options;
+    options.frames = 0;
     std::size_t frames = 0;
-    dm.setFrameHook(
-        [&frames](const std::vector<float> &, const std::vector<float> &, const FrameInfo &) {
+    (void)ripplelg::runRipplelg(
+        db, options,
+        {.onFrame = [&frames](const std::vector<float> &, const std::vector<float> &,
+                              const FrameInfo &) {
             ++frames;
-        });
-    dm.run();
+        }});
     BOOST_TEST(frames == 4u);
 }
 

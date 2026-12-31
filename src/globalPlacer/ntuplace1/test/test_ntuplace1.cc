@@ -5,7 +5,7 @@
 
 #include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
-#include "globalPlacer/ntuplace1/ntuplace1_dm.h"
+#include "globalPlacer/ntuplace1/ntuplace1.h"
 
 #include <boost/test/unit_test.hpp>
 #include <string>
@@ -58,11 +58,8 @@ struct Placed {
 };
 
 Placed place(const ktDM &db, const Ntuplace1Options &params) {
-    auto flow = ntuplace1::buildNtuplace1DM(db);
-    flow.getOptions() = params;
     Placed out;
-    flow.run();
-    out.solution = flow.getSolution();
+    out.solution = ntuplace1::runNtuplace1(db, params);
     return out;
 }
 
@@ -194,7 +191,7 @@ BOOST_AUTO_TEST_CASE(fenced_cells_are_placed_in_their_region_and_others_kept_out
         addNet(db, "no" + std::to_string(i), {"o" + std::to_string(i), "padIn"});
     }
     {
-        constraintMgr mgr;
+        ConstraintMgr mgr;
         const int id = mgr.addRegion("f0", {Point(fx0, fy0), Point(fx1, fy1)});
         (void)mgr.assignByPrefix(id, "m", db.getGraph());
         db.setConstraints(std::move(mgr));
@@ -222,24 +219,23 @@ BOOST_AUTO_TEST_CASE(frame_hook_sees_every_cut_and_does_not_change_the_placement
     }
     const Placed plain = place(db, getSmallLeaves());
 
-    auto flow = ntuplace1::buildNtuplace1DM(db);
     std::size_t frames = 0;
     bool wholeDesign = true;
     bool depthInRange = true;
-    flow.setFrameHook(
-        [&](const std::vector<float> &xs, const std::vector<float> &ys, const FrameInfo &info) {
-            ++frames;
-            wholeDesign =
-                wholeDesign && xs.size() == db.getGraph().getNumCells() && ys.size() == xs.size();
-            depthInRange = depthInRange && info.step <= info.numSteps && !info.note.empty();
-        });
-    flow.getOptions() = getSmallLeaves();
-    flow.run();
+    const FrameHook onFrame = [&](const std::vector<float> &xs, const std::vector<float> &ys,
+                                  const FrameInfo &info) {
+        ++frames;
+        wholeDesign =
+            wholeDesign && xs.size() == db.getGraph().getNumCells() && ys.size() == xs.size();
+        depthInRange = depthInRange && info.step <= info.numSteps && !info.note.empty();
+    };
+    const Solution watched =
+        ntuplace1::runNtuplace1(db, getSmallLeaves(), {.onFrame = onFrame, .onBounds = {}});
 
     BOOST_TEST(frames > 0u);
     BOOST_TEST(wholeDesign);
     BOOST_TEST(depthInRange);
-    BOOST_TEST((flow.getSolution().positions == plain.solution.positions));
+    BOOST_TEST((watched.positions == plain.solution.positions));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

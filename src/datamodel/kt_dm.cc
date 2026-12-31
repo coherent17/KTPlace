@@ -143,7 +143,7 @@ void ktDM::setDieArea(const BBox &box) {
     dieInfo.setDieArea(box);
 }
 
-const constraintMgr &ktDM::getConstraints() const {
+const ConstraintMgr &ktDM::getConstraints() const {
     return fences;
 }
 
@@ -151,7 +151,7 @@ BBox ktDM::getPlacementDieBox() const {
     return ktplace::getPlacementDieBox(dieInfo, graph);
 }
 
-void ktDM::setConstraints(constraintMgr regions) {
+void ktDM::setConstraints(ConstraintMgr regions) {
     fences = std::move(regions);
 }
 
@@ -199,7 +199,7 @@ void ktDM::reportUtilisation() const {
     const Utilisation u = measureUtilisation();
     const double util = u.rowArea > 0.0 ? 100.0 * u.cellArea / u.rowArea : 0.0;
     const double withFixed = u.rowArea > 0.0 ? 100.0 * (u.cellArea + u.fixedArea) / u.rowArea : 0.0;
-    ktReportTable t("Design utilisation (before placement)");
+    ReportTable t("Design utilisation (before placement)");
     t.setHeaders({"measure", "value"});
     t.addRow({"movable cell area", std::format("{:.6e}", u.cellArea)});
     t.addRow({"fixed cell area", std::format("{:.6e}", u.fixedArea)});
@@ -284,29 +284,48 @@ double ktDM::getMacroHeight() const {
     return minHeight == std::numeric_limits<double>::max() ? minHeight : 1.5 * minHeight;
 }
 
-std::vector<std::vector<RowPiece>> ktDM::getFencedSubrows() const {
+std::vector<Row> ktDM::getFencedRows() const {
     std::vector<FenceRect> rects;
-    const constraintMgr &mgr = getConstraints();
+    const ConstraintMgr &mgr = getConstraints();
     for (int id = 0; id < static_cast<int>(mgr.getNumRegions()); ++id) {
         for (const BBox &rc : mgr.getRegion(id)->rects) {
             rects.push_back(FenceRect{.box = rc, .region = id});
         }
     }
-    std::vector<std::vector<RowPiece>> out;
+    std::vector<Row> out;
     out.reserve(getRows().size());
-    for (const RowInfo &row : getRows()) {
-        const double grid = row.getPitch() > 0.0 ? row.getPitch() : 1.0;
-        std::vector<RowPiece> &pieces = out.emplace_back();
-        for (const SubrowInfo &s : row.subrows) {
-            const Interval x(s.getXlo(), s.getXhi(row.getPitch()));
-            if (!(x.end > x.start)) {
-                continue;
+    for (const RowInfo &source : getRows()) {
+        const double grid = source.getPitch() > 0.0 ? source.getPitch() : 1.0;
+        const Interval band(source.coordinate, source.coordinate + source.height);
+        Row &row = out.emplace_back(Row{.coordinate = source.coordinate,
+                                        .height = source.height,
+                                        .sitePitch = source.getPitch(),
+                                        .subrows = {}});
+        for (const SubrowInfo &s : source.subrows) {
+            const Interval x(s.getXlo(), s.getXhi(source.getPitch()));
+            if (x.end > x.start) {
+                std::ranges::copy(splitRowByFences(x, band, grid, rects),
+                                  std::back_inserter(row.subrows));
             }
-            const Interval band(row.coordinate, row.coordinate + row.height);
-            std::ranges::copy(splitRowByFences(x, band, grid, rects), std::back_inserter(pieces));
         }
     }
+    std::ranges::stable_sort(out, {}, &Row::coordinate);
     return out;
+}
+
+int ktDM::getRegionOf(std::size_t cellId) const {
+    const int region = graph.getCell(cellId).regionId;
+    return region >= 0 && static_cast<std::size_t>(region) < fences.getNumRegions() ? region
+                                                                                    : noRegion;
+}
+
+std::size_t ktDM::getNumMovableCells() const {
+    const Graph &g = getGraph();
+    std::size_t n = 0;
+    for (std::size_t v = 0; v < g.getNumCells(); ++v) {
+        n += !g.getCell(v).isFixed && !g.getCell(v).isTerminal ? 1 : 0;
+    }
+    return n;
 }
 
 std::size_t ktDM::getMultiRowCells() const {
@@ -325,7 +344,7 @@ std::size_t ktDM::getMultiRowCells() const {
 void ktDM::checkPlacement() const {
     const ScopedTimer checkTimer("place-check");
     const std::vector<Defect> defects = getDefects();
-    ktReportTable check("Placement check (independent)");
+    ReportTable check("Placement check (independent)");
     check.setHeaders({"check", "result"});
     if (defects.empty()) {
         check.addRow({"overlapping cell pairs", "0"});
@@ -417,7 +436,7 @@ void ktDM::reportStatistics() const {
     const BBox box = getPlacementDieBox();
     const double nets = static_cast<double>(std::max<std::size_t>(g.getNumNets(), 1));
 
-    ktReportTable t("Design statistics");
+    ReportTable t("Design statistics");
     t.setHeaders({"measure", "value"});
     t.addRow({"placement area", std::format("({:.0f}, {:.0f}) - ({:.0f}, {:.0f})", box.lowerLeft.x,
                                             box.lowerLeft.y, box.upperRight.x, box.upperRight.y)});

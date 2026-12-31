@@ -1,8 +1,9 @@
 #pragma once
 
-#include "datamodel/kt_configMgr.h"
+#include "util/kt_configMgr.h"
 
 #include <cstddef>
+#include <string>
 #include <tuple>
 
 namespace ktplace {
@@ -20,6 +21,18 @@ struct VisualizerOptions {
     bool svgFrames = false;
     bool congestion = true;
     std::size_t congestionBins = 128;
+
+    std::string directory;
+    std::size_t gifByteCap = 96u << 20;
+    int frameDelayCs = 12;
+    std::size_t finalHold = 8;
+
+    [[nodiscard]] bool isEnabled() const {
+        return !directory.empty();
+    }
+    [[nodiscard]] std::string getSubdirectory(const std::string &name) const {
+        return directory + "/" + name;
+    }
 
     static constexpr auto getConfigurableOptions() {
         return std::tuple{

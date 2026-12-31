@@ -3,9 +3,9 @@
 #define BOOST_TEST_MODULE ktplace_kraftwerk2
 #define BOOST_TEST_DYN_LINK
 
-#include "datamodel/kt_configMgr.h"
 #include "datamodel/kt_dm.h"
-#include "globalPlacer/kraftwerk2/kraftwerk2_dm.h"
+#include "globalPlacer/kraftwerk2/kraftwerk2.h"
+#include "util/kt_configMgr.h"
 
 #include <boost/test/unit_test.hpp>
 #include <string>
@@ -68,9 +68,7 @@ void makeMesh(ktDM &db) {
 }
 
 std::vector<Point> place(const ktDM &db) {
-    auto flow = kraftwerk2::buildKraftwerk2DM(db);
-    flow.run();
-    return flow.getSolution().positions;
+    return kraftwerk2::runKraftwerk2(db, Kraftwerk2Options{}).positions;
 }
 
 double getOverlapShare(const std::vector<Point> &positions, std::size_t firstCell) {
@@ -94,10 +92,9 @@ BOOST_AUTO_TEST_SUITE(ktplace_kraftwerk2)
 BOOST_AUTO_TEST_CASE(a_clump_is_spread_until_little_overlap_is_left) {
     ktDM db;
     makeMesh(db);
-    auto initial = kraftwerk2::buildKraftwerk2DM(db);
-    initial.getOptions().maxIters = 0;
-    initial.run();
-    BOOST_TEST(getOverlapShare(initial.getSolution().positions, 4) > 1.0);
+    Kraftwerk2Options noIterations;
+    noIterations.maxIters = 0;
+    BOOST_TEST(getOverlapShare(kraftwerk2::runKraftwerk2(db, noIterations).positions, 4) > 1.0);
     const std::vector<Point> positions = place(db);
     BOOST_TEST(getOverlapShare(positions, 4) < 0.5);
     for (std::size_t i = 4; i < positions.size(); ++i) {
@@ -120,14 +117,15 @@ BOOST_AUTO_TEST_CASE(frames_follow_trace_every) {
     ktDM db;
     makeMesh(db);
     const auto framesOffered = [&db] {
-        kraftwerk2::kraftwerk2DM dm = kraftwerk2::buildKraftwerk2DM(db);
-        dm.getOptions().traceEvery = 0;
+        Kraftwerk2Options options;
+        options.traceEvery = 0;
         std::size_t frames = 0;
-        dm.setFrameHook(
-            [&frames](const std::vector<float> &, const std::vector<float> &, const FrameInfo &) {
+        (void)kraftwerk2::runKraftwerk2(
+            db, options,
+            {.onFrame = [&frames](const std::vector<float> &, const std::vector<float> &,
+                                  const FrameInfo &) {
                 ++frames;
-            });
-        dm.run();
+            }});
         return frames;
     };
     BOOST_TEST(framesOffered() == 2u);

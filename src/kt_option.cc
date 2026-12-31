@@ -109,7 +109,7 @@ void kt_option::report() const {
                getLocalDateTime());
     PlatformInfo::detect().report();
 
-    ktReportTable config("Configuration");
+    ReportTable config("Configuration");
     if (!command.empty()) {
         config.add("command", command);
     }

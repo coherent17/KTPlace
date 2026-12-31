@@ -3,10 +3,10 @@
 #define BOOST_TEST_MODULE ktplace_tetris
 #define BOOST_TEST_DYN_LINK
 
-#include "datamodel/kt_configMgr.h"
 #include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
-#include "legalizer/tetris/tetris_dm.h"
+#include "legalizer/tetris/tetris.h"
+#include "util/kt_configMgr.h"
 
 #include <boost/test/unit_test.hpp>
 #include <cmath>
@@ -41,10 +41,7 @@ std::vector<std::size_t> addCells(ktDM &db, const std::string &prefix, int n, Po
 }
 
 void legalize(ktDM &db, const TetrisOptions &options = {}) {
-    auto flow = tetris::buildTetrisDM(db);
-    flow.getOptions() = options;
-    flow.run();
-    db.setSolution(flow.getSolution());
+    db.setSolution(tetris::runTetris(db, options));
 }
 
 double getWidth(const ktDM &db, std::size_t id) {
@@ -177,7 +174,7 @@ BOOST_AUTO_TEST_CASE(members_are_placed_inside_their_fence) {
     addRows(db, 10, 100.0);
     const auto members = addCells(db, "m", 20, Point(90.0, 85.0));
     const auto others = addCells(db, "o", 20, Point(30.0, 30.0));
-    constraintMgr mgr;
+    ConstraintMgr mgr;
     const int region = mgr.addRegion("f0", {Point(20.0, 20.0), Point(50.0, 60.0)});
     (void)mgr.assignByPrefix(region, "m", db.getGraph());
     db.setConstraints(std::move(mgr));
@@ -201,13 +198,13 @@ BOOST_AUTO_TEST_CASE(frame_count_is_tetris_own_option) {
         ktDM db;
         addRows(db, 10, 100.0);
         (void)addCells(db, "c", 30, Point(30.0, 30.0));
-        tetris::tetrisDM dm = tetris::buildTetrisDM(db);
         std::size_t frames = 0;
-        dm.setFrameHook(
-            [&frames](const std::vector<float> &, const std::vector<float> &, const FrameInfo &) {
+        (void)tetris::runTetris(
+            db, loadOptions<TetrisOptions>(),
+            {.onFrame = [&frames](const std::vector<float> &, const std::vector<float> &,
+                                  const FrameInfo &) {
                 ++frames;
-            });
-        dm.run();
+            }});
         return frames;
     };
     {

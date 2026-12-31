@@ -3,7 +3,7 @@
 #include "kt_option.h"
 
 #include "gui/kt_detailsPanel.h"
-#include "gui/kt_dialogPlacement.h"
+#include "gui/kt_dialogPosition.h"
 #include "gui/kt_layoutCommands.h"
 #include "gui/kt_layoutView.h"
 #include "gui/kt_locateDialog.h"

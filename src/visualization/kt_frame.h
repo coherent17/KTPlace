@@ -17,7 +17,7 @@ struct FrameScene {
     const std::vector<float> &x;
     const std::vector<float> &y;
     BBox die;
-    const constraintMgr *fences = nullptr;
+    const ConstraintMgr *fences = nullptr;
 };
 
 struct FrameCaption {

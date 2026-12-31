@@ -3,7 +3,7 @@
 #include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_die.h"
 #include "datamodel/kt_graph.h"
-#include "datamodel/kt_rowFence.h"
+#include "datamodel/kt_rows.h"
 #include "datamodel/kt_solution.h"
 #include "geometry/kt_geometry.h"
 
@@ -22,7 +22,7 @@ public:
     ktDM(const ktDM &) = delete;
     ktDM &operator=(const ktDM &) = delete;
 
-    [[nodiscard]] const constraintMgr &getConstraints() const;
+    [[nodiscard]] const ConstraintMgr &getConstraints() const;
     [[nodiscard]] bool hasFences() const;
 
     struct Defect {
@@ -36,7 +36,7 @@ public:
 
     [[nodiscard]] double getHpwl() const;
 
-    void setConstraints(constraintMgr fences);
+    void setConstraints(ConstraintMgr fences);
 
     void setSolution(const Solution &solution);
 
@@ -47,6 +47,7 @@ public:
     [[nodiscard]] std::size_t getCellId(const std::string &name) const;
     [[nodiscard]] std::size_t getNumCells() const;
     [[nodiscard]] std::size_t getNumTerminals() const;
+    [[nodiscard]] std::size_t getNumMovableCells() const;
 
     [[nodiscard]] std::size_t addNet(const std::string &name, double weight = 1.0);
     [[nodiscard]] bool hasNet(const std::string &name) const;
@@ -81,7 +82,8 @@ public:
 
     [[nodiscard]] std::size_t getMultiRowCells() const;
     [[nodiscard]] double getMacroHeight() const;
-    [[nodiscard]] std::vector<std::vector<RowPiece>> getFencedSubrows() const;
+    [[nodiscard]] std::vector<Row> getFencedRows() const;
+    [[nodiscard]] int getRegionOf(std::size_t cellId) const;
 
     [[nodiscard]] Graph &getGraph() {
         return graph;
@@ -113,7 +115,7 @@ private:
 
     Graph graph;
     DieInfo dieInfo;
-    constraintMgr fences;
+    ConstraintMgr fences;
 };
 
 }  // namespace ktplace
