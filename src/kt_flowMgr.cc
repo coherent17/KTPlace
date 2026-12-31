@@ -5,8 +5,8 @@
 
 #include "adaptor/kt_inputReader.h"
 #include "adaptor/kt_placementWriter.h"
+#include "datamodel/kt_configMgr.h"
 #include "datamodel/kt_dm.h"
-#include "datamodel/kt_optionDb.h"
 #include "datamodel/kt_placementAlgorithm.h"
 #include "detailPlacer/fastdp/fastdp_dm.h"
 #include "globalPlacer/kraftwerk2/kraftwerk2_dm.h"
@@ -93,12 +93,8 @@ std::string getNameList(std::span<const AlgorithmEntry> entries) {
     return list;
 }
 
-const AlgorithmEntry &getChosen(std::span<const AlgorithmEntry> entries, std::string_view key,
+const AlgorithmEntry &getChosen(std::span<const AlgorithmEntry> entries, std::string_view name,
                                 std::string_view kind) {
-    const std::string name = OptionDb::getInstance()
-                                 .getComponentOption(Component::Flow)
-                                 .get<std::string>(key)
-                                 .value_or(std::string(entries.front().name));
     const auto found = std::ranges::find(entries, name, &AlgorithmEntry::name);
     if (found == entries.end()) {
         ktlog.fatal("unknown {} '{}'; expected {}", kind, name, getNameList(entries));
@@ -414,8 +410,9 @@ void FlowMgr::Impl::runScript() {
 }
 
 void FlowMgr::Impl::chooseAlgorithms() {
-    globalPlacer = &getChosen(globalPlacers, "algorithm", "placer");
-    legalizer = &getChosen(legalizers, "legalizer", "legalizer");
+    const auto chosen = loadOptions<FlowOptions>();
+    globalPlacer = &getChosen(globalPlacers, chosen.algorithm, "placer");
+    legalizer = &getChosen(legalizers, chosen.legalizer, "legalizer");
 }
 
 void FlowMgr::Impl::run(PlacementAlgorithm &algorithm, const AlgorithmEntry &entry) {

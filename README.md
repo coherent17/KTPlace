@@ -207,7 +207,7 @@ Design, console commands, clicks), grabs a frame after each step, and ffmpeg enc
 ## Configuration
 
 A Tcl script passed with `-tcl` sets options with `add_option <component> <key> <value>`; anything
-not set keeps its default:
+not set keeps its default, and a misspelled key stops the run with the list of valid ones:
 
 ```tcl
 add_option flow algorithm ntuplace1   # simpl is the default

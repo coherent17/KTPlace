@@ -3,8 +3,8 @@
 #define BOOST_TEST_MODULE ktplace_ripplelg
 #define BOOST_TEST_DYN_LINK
 
+#include "datamodel/kt_configMgr.h"
 #include "datamodel/kt_dm.h"
-#include "datamodel/kt_optionDb.h"
 #include "legalizer/ripplelg/ripplelg_dm.h"
 
 #include <boost/test/unit_test.hpp>

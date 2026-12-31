@@ -1,4 +1,4 @@
-#include "datamodel/kt_optionDb.h"
+#include "datamodel/kt_configMgr.h"
 
 #include "util/kt_log.h"
 #include "util/kt_reportTable.h"
@@ -42,39 +42,39 @@ void ComponentOptions::warnWrongType(std::string_view key, const OptionValue &va
                   expected, toText(value));
 }
 
-void reportOptionTable(Component component,
-                       const std::vector<std::pair<std::string_view, OptionValue>> &rows) {
+void reportOptionTable(Component component, const std::vector<OptionRow> &rows) {
     if (rows.empty()) {
         return;
     }
     ktReportTable table(std::string(toString(component)) + " options");
-    table.setHeaders({"option", "value"});
-    for (const auto &[key, value] : rows) {
-        table.addRow({std::string(key), toText(value)});
+    table.setHeaders({"option", "value", "default"});
+    for (const OptionRow &row : rows) {
+        table.addRow({std::string(row.name), toText(row.value),
+                      row.value == row.defaultValue ? "" : toText(row.defaultValue)});
     }
     table.emit();
 }
 
-OptionDb &OptionDb::getInstance() {
-    static OptionDb db;
+ConfigMgr &ConfigMgr::getInstance() {
+    static ConfigMgr db;
     return db;
 }
 
-void OptionDb::set(Component component, std::string key, OptionValue value) {
+void ConfigMgr::set(Component component, std::string key, OptionValue value) {
     byComponent[std::to_underlying(component)].insert_or_assign(std::move(key), std::move(value));
 }
 
-void OptionDb::clear() noexcept {
+void ConfigMgr::clear() noexcept {
     for (OptionMap &options : byComponent) {
         options.clear();
     }
 }
 
-ComponentOptions OptionDb::getComponentOption(Component component) const {
+ComponentOptions ConfigMgr::getComponentOption(Component component) const {
     return ComponentOptions(component, byComponent[std::to_underlying(component)]);
 }
 
-std::size_t OptionDb::size() const noexcept {
+std::size_t ConfigMgr::size() const noexcept {
     std::size_t total = 0;
     for (const OptionMap &options : byComponent) {
         total += options.size();
@@ -82,7 +82,7 @@ std::size_t OptionDb::size() const noexcept {
     return total;
 }
 
-void OptionDb::report() const {
+void ConfigMgr::report() const {
     if (size() == 0) {
         return;
     }

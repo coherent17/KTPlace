@@ -3,9 +3,9 @@
 #define BOOST_TEST_MODULE ktplace_simpl
 #define BOOST_TEST_DYN_LINK
 
+#include "datamodel/kt_configMgr.h"
 #include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
-#include "datamodel/kt_optionDb.h"
 #include "globalPlacer/simpl/simpl_dm.h"
 #include "globalPlacer/simpl/simpl_placer.h"
 
@@ -109,10 +109,10 @@ bool isInFence(double x, double y) {
 
 struct ScopedOption {
     ScopedOption(Component component, std::string key, OptionValue value) {
-        OptionDb::getInstance().set(component, std::move(key), std::move(value));
+        ConfigMgr::getInstance().set(component, std::move(key), std::move(value));
     }
     ~ScopedOption() {
-        OptionDb::getInstance().clear();
+        ConfigMgr::getInstance().clear();
     }
     ScopedOption(const ScopedOption &) = delete;
     ScopedOption &operator=(const ScopedOption &) = delete;

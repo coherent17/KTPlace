@@ -130,9 +130,9 @@ private:
     OptionMap values;
 };
 
-class OptionDb {
+class ConfigMgr {
 public:
-    static OptionDb &getInstance();
+    static ConfigMgr &getInstance();
 
     void set(Component component, std::string key, OptionValue value);
     void clear() noexcept;
@@ -165,7 +165,7 @@ concept ComponentOptionSet = requires {
 template <ComponentOptionSet Options>
 [[nodiscard]] Options loadOptions() {
     const ComponentOptions configured =
-        OptionDb::getInstance().getComponentOption(Options::component);
+        ConfigMgr::getInstance().getComponentOption(Options::component);
     Options out;
     std::apply(
         [&](const auto &...key) {
@@ -178,18 +178,50 @@ template <ComponentOptionSet Options>
     return out;
 }
 
-void reportOptionTable(Component component,
-                       const std::vector<std::pair<std::string_view, OptionValue>> &rows);
+template <ComponentOptionSet Options>
+[[nodiscard]] std::vector<std::string_view> getOptionNames() {
+    return std::apply(
+        [](const auto &...key) {
+            return std::vector<std::string_view>{key.name...};
+        },
+        Options::getConfigurableOptions());
+}
+
+struct OptionRow {
+    std::string_view name;
+    OptionValue value;
+    OptionValue defaultValue;
+};
+
+void reportOptionTable(Component component, const std::vector<OptionRow> &rows);
 
 template <ComponentOptionSet Options>
 void reportOptions(const Options &options) {
-    std::vector<std::pair<std::string_view, OptionValue>> rows;
+    const Options defaults;
+    std::vector<OptionRow> rows;
     std::apply(
         [&](const auto &...key) {
-            (rows.emplace_back(key.name, toOptionValue(options.*key.member)), ...);
+            (rows.push_back({.name = key.name,
+                             .value = toOptionValue(options.*key.member),
+                             .defaultValue = toOptionValue(defaults.*key.member)}),
+             ...);
         },
         Options::getConfigurableOptions());
     reportOptionTable(Options::component, rows);
 }
+
+struct FlowOptions {
+    static constexpr Component component = Component::Flow;
+
+    std::string algorithm = "simpl";
+    std::string legalizer = "abacus";
+
+    static constexpr auto getConfigurableOptions() {
+        return std::tuple{
+            option("algorithm", &FlowOptions::algorithm),
+            option("legalizer", &FlowOptions::legalizer),
+        };
+    }
+};
 
 }  // namespace ktplace

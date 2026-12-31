@@ -3,9 +3,9 @@
 #define BOOST_TEST_MODULE ktplace_abacus
 #define BOOST_TEST_DYN_LINK
 
+#include "datamodel/kt_configMgr.h"
 #include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
-#include "datamodel/kt_optionDb.h"
 #include "legalizer/abacus/abacus_dm.h"
 
 #include <boost/test/unit_test.hpp>
@@ -90,10 +90,10 @@ bool overlapsBox(const ktDM &db, std::size_t id, double x0, double y0, double x1
 
 struct ScopedOption {
     ScopedOption(Component component, std::string key, OptionValue value) {
-        OptionDb::getInstance().set(component, std::move(key), std::move(value));
+        ConfigMgr::getInstance().set(component, std::move(key), std::move(value));
     }
     ~ScopedOption() {
-        OptionDb::getInstance().clear();
+        ConfigMgr::getInstance().clear();
     }
     ScopedOption(const ScopedOption &) = delete;
     ScopedOption &operator=(const ScopedOption &) = delete;
