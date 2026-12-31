@@ -5,8 +5,7 @@
 
 #include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
-#include "detailPlacer/fastdp/fastdp_dm.h"
-#include "detailPlacer/fastdp/fastdp_placer.h"
+#include "detailPlacer/fastdp/fastdp.h"
 
 #include <boost/test/unit_test.hpp>
 #include <oneapi/tbb/global_control.h>
@@ -562,11 +561,8 @@ BOOST_AUTO_TEST_CASE(a_vertical_swap_does_not_carry_cells_across_a_fence) {
         db.setConstraints(std::move(mgr));
     }
 
-    fastdp::Design design = fastdp::buildDesign(db);
-    fastdp::FastDetailedPlacer dp(design);
-    (void)dp.place(only(1));
-    (void)dp.place(only(1));
-    db.setSolution({.positions = design.getPositions()});
+    db.setSolution(fastdp::runFastdp(db, only(1)));
+    db.setSolution(fastdp::runFastdp(db, only(1)));
 
     const auto [mx, my] = db.getCellPosition("m0");
     BOOST_TEST((my == 10.0 && mx >= 0.0 && mx + 1.0 <= 30.0 + 1e-9),

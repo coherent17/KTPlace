@@ -5,7 +5,7 @@
 
 #include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
-#include "globalPlacer/ntuplace1/ntuplace1_dm.h"
+#include "globalPlacer/ntuplace1/ntuplace1.h"
 
 #include <boost/test/unit_test.hpp>
 #include <string>

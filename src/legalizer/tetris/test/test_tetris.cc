@@ -6,7 +6,7 @@
 #include "datamodel/kt_configMgr.h"
 #include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
-#include "legalizer/tetris/tetris_dm.h"
+#include "legalizer/tetris/tetris.h"
 
 #include <boost/test/unit_test.hpp>
 #include <cmath>

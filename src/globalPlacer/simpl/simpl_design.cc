@@ -1,7 +1,6 @@
-#include "globalPlacer/simpl/simpl_dm.h"
+#include "globalPlacer/simpl/simpl_design.h"
 
 #include "datamodel/kt_dm.h"
-#include "globalPlacer/simpl/simpl_placer.h"
 #include "util/kt_log.h"
 
 #include <algorithm>
@@ -11,6 +10,7 @@
 #include <numeric>
 
 namespace ktplace::simpl {
+
 namespace {
 
 void collectCells(const Graph &graph, Design &design) {
@@ -78,14 +78,14 @@ void collectNets(const Graph &graph, Netlist &netlist) {
     }
 }
 
-std::vector<workingcopy::Row> copyRows(const std::vector<RowInfo> &rows) {
-    std::vector<workingcopy::Row> out;
+std::vector<Row> copyRows(const std::vector<RowInfo> &rows) {
+    std::vector<Row> out;
     out.reserve(rows.size());
     for (const RowInfo &source : rows) {
-        workingcopy::Row &row = out.emplace_back(workingcopy::Row{.coordinate = source.coordinate,
-                                                                  .height = source.height,
-                                                                  .sitePitch = source.getPitch(),
-                                                                  .subrows = {}});
+        Row &row = out.emplace_back(Row{.coordinate = source.coordinate,
+                                        .height = source.height,
+                                        .sitePitch = source.getPitch(),
+                                        .subrows = {}});
         for (const SubrowInfo &subrow : source.subrows) {
             row.subrows.push_back(
                 {.x = Interval(subrow.getXlo(), subrow.getXhi(source.getPitch()))});
@@ -228,22 +228,14 @@ std::vector<Point> Design::getPositions() const {
     return positions;
 }
 
-Solution runSimpl(const ktDM &db, const SimplOptions &options, const ProgressHooks &hooks) {
+Design copyDesign(const ktDM &db) {
     Design design;
     collectCells(db.getGraph(), design);
     collectNets(db.getGraph(), design.netlist);
     design.rows = copyRows(db.getRows());
     design.fences = copyFences(db.getConstraints());
     design.die = db.getPlacementDieBox();
-    workingcopy::reportStart(db, design.netlist.numMovable, options);
-    if (!options.fences) {
-        ktlog.echo("SimPL: fence enforcement disabled by 'add_option simpl fences 0'");
-    }
-    design.onBounds = hooks.onBounds;
-    design.onFrame = hooks.onFrame;
-    simplPlacer placer(design);
-    placer.place(options);
-    return {.positions = design.getPositions()};
+    return design;
 }
 
 }  // namespace ktplace::simpl

@@ -1,9 +1,14 @@
-#include "legalizer/multirow/multirow_legalizer.h"
+#include "legalizer/multirow/multirow.h"
 
+#include "datamodel/kt_dm.h"
+#include "datamodel/kt_graph.h"
 #include "datamodel/kt_hpwl.h"
-#include "datamodel/kt_workingCopy.h"
-#include "legalizer/kt_rowSpace.h"
+#include "datamodel/kt_rows.h"
+#include "datamodel/kt_solution.h"
+#include "geometry/kt_geometry.h"
+#include "legalizer/multirow/multirow_options.h"
 #include "util/kt_log.h"
+#include "util/kt_packedLists.h"
 #include "util/kt_reportTable.h"
 #include "util/kt_scopedTimer.h"
 
@@ -24,6 +29,64 @@
 namespace ktplace::multirow {
 
 namespace {
+
+struct Cell {
+    Point position;
+    double width = 0.0;
+    double height = 0.0;
+    int region = noRegion;
+    bool isMovable = false;
+};
+
+struct NetPin {
+    std::size_t cellId = 0;
+    Point offset;
+};
+
+struct Design {
+    std::vector<Cell> cells;
+    PackedLists<NetPin> nets;
+    std::vector<BBox> blockages;
+    std::vector<Row> rows;
+    FrameHook onFrame;
+
+    [[nodiscard]] std::vector<Point> getPositions() const {
+        std::vector<Point> positions;
+        for (const Cell &cell : cells) {
+            positions.push_back(cell.position);
+        }
+        return positions;
+    }
+};
+
+Design copyDesign(const ktDM &db) {
+    Design design;
+    const Graph &graph = db.getGraph();
+    for (std::size_t v = 0; v < graph.getNumCells(); ++v) {
+        const Vertex &cell = graph.getCell(v);
+        const bool isMovable = !cell.isFixed && !cell.isTerminal;
+        design.cells.push_back({.position = cell.position,
+                                .width = cell.width,
+                                .height = cell.height,
+                                .region = db.getRegionOf(v),
+                                .isMovable = isMovable});
+        if (!isMovable && cell.width > 0.0 && cell.height > 0.0) {
+            design.blockages.push_back(
+                BBox::of(cell.position.x, cell.position.y, cell.width, cell.height));
+        }
+    }
+    std::vector<NetPin> pins;
+    for (std::size_t n = 0; n < graph.getNumNets(); ++n) {
+        pins.clear();
+        for (const std::size_t pinId : graph.getNetPins(n)) {
+            const Pin &pin = graph.getPin(pinId);
+            pins.push_back({.cellId = pin.cellId, .offset = pin.offset});
+        }
+        design.nets.add(pins);
+    }
+    design.rows = db.getFencedRows();
+    return design;
+}
 
 constexpr double eps = 1e-9;
 constexpr std::uint32_t none = std::numeric_limits<std::uint32_t>::max();
@@ -159,9 +222,9 @@ void report(const Stats &res) {
 
 }  // namespace
 
-class MultiRowLegalizer::Impl {
+class MultiRowLegalizer {
 public:
-    explicit Impl(Design &d) : design(d) {}
+    explicit MultiRowLegalizer(Design &d) : design(d) {}
 
     Stats run(const MultiRowOptions &params);
 
@@ -171,8 +234,7 @@ private:
     [[nodiscard]] std::vector<std::uint32_t> getLargestFirst(
         std::vector<std::uint32_t> group) const;
     template <typename IsWorthTrying, typename Visit>
-    void visitRowsNear(double y, rowspace::TieBreak tieBreak, IsWorthTrying isWorthTrying,
-                       Visit visit) const;
+    void visitRowsNear(double y, TieBreak tieBreak, IsWorthTrying isWorthTrying, Visit visit) const;
 
     void legalizeMacros();
     [[nodiscard]] Site findMacroSite(const Cell &cell) const;
@@ -235,11 +297,11 @@ private:
     std::vector<char> laneTouched;
 };
 
-bool MultiRowLegalizer::Impl::isTall(std::uint32_t cell) const {
+bool MultiRowLegalizer::isTall(std::uint32_t cell) const {
     return design.cells[cell].height > 1.5 * rowHeight;
 }
 
-std::vector<std::uint32_t> MultiRowLegalizer::Impl::getLargestFirst(
+std::vector<std::uint32_t> MultiRowLegalizer::getLargestFirst(
     std::vector<std::uint32_t> group) const {
     std::ranges::stable_sort(group, std::ranges::greater{}, [this](std::uint32_t v) {
         return design.cells[v].width * design.cells[v].height;
@@ -248,10 +310,10 @@ std::vector<std::uint32_t> MultiRowLegalizer::Impl::getLargestFirst(
 }
 
 template <typename IsWorthTrying, typename Visit>
-void MultiRowLegalizer::Impl::visitRowsNear(double y, rowspace::TieBreak tieBreak,
-                                            IsWorthTrying isWorthTrying, Visit visit) const {
+void MultiRowLegalizer::visitRowsNear(double y, TieBreak tieBreak, IsWorthTrying isWorthTrying,
+                                      Visit visit) const {
     const auto above = std::ranges::lower_bound(rows, y, {}, &Row::coordinate);
-    rowspace::visitNearestRows(
+    visitNearestRows(
         rows.size(), static_cast<std::size_t>(above - rows.begin()), tieBreak,
         [&](std::size_t r) {
             return std::abs(rows[r].coordinate - y);
@@ -259,8 +321,7 @@ void MultiRowLegalizer::Impl::visitRowsNear(double y, rowspace::TieBreak tieBrea
         isWorthTrying, visit);
 }
 
-void MultiRowLegalizer::Impl::occupy(std::uint32_t v,
-                                     std::vector<std::vector<Interval>> &used) const {
+void MultiRowLegalizer::occupy(std::uint32_t v, std::vector<std::vector<Interval>> &used) const {
     const Interval taken(xs[v], xs[v] + design.cells[v].width);
     const std::size_t top = std::min(rows.size(), bottomRow[v] + getSpanOf(design.cells[v].height));
     for (std::size_t row = bottomRow[v]; row < top; ++row) {
@@ -274,12 +335,12 @@ void MultiRowLegalizer::Impl::occupy(std::uint32_t v,
     }
 }
 
-Site MultiRowLegalizer::Impl::findGap(const Cell &cell,
-                                      const std::vector<std::vector<Interval>> &used) const {
+Site MultiRowLegalizer::findGap(const Cell &cell,
+                                const std::vector<std::vector<Interval>> &used) const {
     Site best;
     const std::size_t span = getSpanOf(cell.height);
     visitRowsNear(
-        cell.position.y, rowspace::TieBreak::Below,
+        cell.position.y, TieBreak::Below,
         [&](double dy) {
             return getSquared(dy) < best.cost;
         },
@@ -301,7 +362,7 @@ Site MultiRowLegalizer::Impl::findGap(const Cell &cell,
     return best;
 }
 
-void MultiRowLegalizer::Impl::fillGaps() {
+void MultiRowLegalizer::fillGaps() {
     if (pending.empty()) {
         return;
     }
@@ -322,19 +383,17 @@ void MultiRowLegalizer::Impl::fillGaps() {
     }
 }
 
-std::size_t MultiRowLegalizer::Impl::getSpanOf(double height) const {
+std::size_t MultiRowLegalizer::getSpanOf(double height) const {
     return static_cast<std::size_t>(std::max(1.0, std::ceil(height / rowHeight - 1e-6)));
 }
 
-std::vector<Interval> MultiRowLegalizer::Impl::getFreeBlockX(std::size_t bottom,
-                                                             const Cell &cell) const {
+std::vector<Interval> MultiRowLegalizer::getFreeBlockX(std::size_t bottom, const Cell &cell) const {
     const std::size_t span = getSpanOf(cell.height);
-    if (!rowspace::isStacked(rows, bottom, span)) {
+    if (!isStacked(rows, bottom, span)) {
         return {};
     }
     const double y = rows[bottom].coordinate;
-    const std::vector<Interval> covers =
-        rowspace::getBlockedX(Interval(y, y + cell.height), blocked, eps);
+    const std::vector<Interval> covers = getBlockedX(Interval(y, y + cell.height), blocked, eps);
     std::vector<Interval> free{
         Interval(-std::numeric_limits<double>::max(), std::numeric_limits<double>::max())};
     for (std::size_t k = bottom; k < bottom + span; ++k) {
@@ -350,10 +409,10 @@ std::vector<Interval> MultiRowLegalizer::Impl::getFreeBlockX(std::size_t bottom,
     return free;
 }
 
-Site MultiRowLegalizer::Impl::findMacroSite(const Cell &cell) const {
+Site MultiRowLegalizer::findMacroSite(const Cell &cell) const {
     Site best;
     visitRowsNear(
-        cell.position.y, rowspace::TieBreak::Below,
+        cell.position.y, TieBreak::Below,
         [&](double dy) {
             return getSquared(dy) < best.cost;
         },
@@ -370,7 +429,7 @@ Site MultiRowLegalizer::Impl::findMacroSite(const Cell &cell) const {
     return best;
 }
 
-void MultiRowLegalizer::Impl::legalizeMacros() {
+void MultiRowLegalizer::legalizeMacros() {
     for (const std::uint32_t v : getLargestFirst(macros)) {
         const Cell &cell = design.cells[v];
         const Site site = findMacroSite(cell);
@@ -384,11 +443,11 @@ void MultiRowLegalizer::Impl::legalizeMacros() {
     }
 }
 
-void MultiRowLegalizer::Impl::buildLanes() {
+void MultiRowLegalizer::buildLanes() {
     lanesOfRow.assign(rows.size(), {});
     for (std::size_t r = 0; r < rows.size(); ++r) {
         const Row &row = rows[r];
-        for (const Subrow &open : rowspace::getFreeSubrows(row, blocked, eps)) {
+        for (const Subrow &open : getFreeSubrows(row, blocked, eps)) {
             if (open.x.getLength() < row.getPitch()) {
                 continue;
             }
@@ -399,10 +458,10 @@ void MultiRowLegalizer::Impl::buildLanes() {
     }
 }
 
-std::vector<Slot> MultiRowLegalizer::Impl::getSlots(std::size_t bottom, std::size_t span,
-                                                    int region, double width) const {
+std::vector<Slot> MultiRowLegalizer::getSlots(std::size_t bottom, std::size_t span, int region,
+                                              double width) const {
     std::vector<Slot> out;
-    if (!rowspace::isStacked(rows, bottom, span)) {
+    if (!isStacked(rows, bottom, span)) {
         return out;
     }
     for (const std::uint32_t l : lanesOfRow[bottom]) {
@@ -434,7 +493,7 @@ std::vector<Slot> MultiRowLegalizer::Impl::getSlots(std::size_t bottom, std::siz
     return out;
 }
 
-double MultiRowLegalizer::Impl::getOffset(std::uint32_t cell) const {
+double MultiRowLegalizer::getOffset(std::uint32_t cell) const {
     double sum = 0.0;
     for (std::uint32_t c = cell; c != none; c = parent[c]) {
         sum += delta[c];
@@ -442,7 +501,7 @@ double MultiRowLegalizer::Impl::getOffset(std::uint32_t cell) const {
     return sum;
 }
 
-double MultiRowLegalizer::Impl::place(const Cluster &c, bool &feasible) const {
+double MultiRowLegalizer::place(const Cluster &c, bool &feasible) const {
     double lo = -std::numeric_limits<double>::max();
     double hi = std::numeric_limits<double>::max();
     double pitch = 0.0;
@@ -467,7 +526,7 @@ double MultiRowLegalizer::Impl::place(const Cluster &c, bool &feasible) const {
     return x;
 }
 
-std::size_t MultiRowLegalizer::Impl::getIndexIn(std::uint32_t lane, std::uint32_t cluster) const {
+std::size_t MultiRowLegalizer::getIndexIn(std::uint32_t lane, std::uint32_t cluster) const {
     const std::vector<std::uint32_t> &list = lanes[lane].clusters;
     for (std::size_t k = list.size(); k-- > 0;) {
         if (list[k] == cluster) {
@@ -477,28 +536,27 @@ std::size_t MultiRowLegalizer::Impl::getIndexIn(std::uint32_t lane, std::uint32_
     return list.size();
 }
 
-void MultiRowLegalizer::Impl::touchCluster(std::uint32_t id) {
+void MultiRowLegalizer::touchCluster(std::uint32_t id) {
     if (id < savedClusterCount && !clusterTouched[id]) {
         clusterTouched[id] = 1;
         savedClusters.emplace_back(id, clusters[id]);
     }
 }
 
-void MultiRowLegalizer::Impl::touchLane(std::uint32_t id) {
+void MultiRowLegalizer::touchLane(std::uint32_t id) {
     if (!laneTouched[id]) {
         laneTouched[id] = 1;
         savedLanes.emplace_back(id, lanes[id].clusters);
     }
 }
 
-void MultiRowLegalizer::Impl::setParent(std::uint32_t cell, std::uint32_t newParent,
-                                        double newDelta) {
+void MultiRowLegalizer::setParent(std::uint32_t cell, std::uint32_t newParent, double newDelta) {
     savedParents.emplace_back(cell, parent[cell], delta[cell]);
     parent[cell] = newParent;
     delta[cell] = newDelta;
 }
 
-void MultiRowLegalizer::Impl::rollback() {
+void MultiRowLegalizer::rollback() {
     for (auto &savedParent : std::ranges::reverse_view(savedParents)) {
         parent[std::get<0>(savedParent)] = std::get<1>(savedParent);
         delta[std::get<0>(savedParent)] = std::get<2>(savedParent);
@@ -513,7 +571,7 @@ void MultiRowLegalizer::Impl::rollback() {
     forget();
 }
 
-void MultiRowLegalizer::Impl::forget() {
+void MultiRowLegalizer::forget() {
     for (const auto &[id, saved] : savedClusters) {
         clusterTouched[id] = 0;
     }
@@ -527,7 +585,7 @@ void MultiRowLegalizer::Impl::forget() {
     clusterTouched.resize(savedClusterCount, 0);
 }
 
-void MultiRowLegalizer::Impl::merge(std::uint32_t left, std::uint32_t right) {
+void MultiRowLegalizer::merge(std::uint32_t left, std::uint32_t right) {
     touchCluster(left);
     touchCluster(right);
     Cluster &l = clusters[left];
@@ -567,8 +625,8 @@ void MultiRowLegalizer::Impl::merge(std::uint32_t left, std::uint32_t right) {
     r.n = 0.0;
 }
 
-std::uint32_t MultiRowLegalizer::Impl::insert(std::uint32_t cell, const Slot &slot, double target,
-                                              bool &feasible) {
+std::uint32_t MultiRowLegalizer::insert(std::uint32_t cell, const Slot &slot, double target,
+                                        bool &feasible) {
     const Cell &c = design.cells[cell];
     Cluster fresh;
     fresh.n = 1.0;
@@ -630,7 +688,7 @@ std::uint32_t MultiRowLegalizer::Impl::insert(std::uint32_t cell, const Slot &sl
     }
 }
 
-void MultiRowLegalizer::Impl::readCells(const MultiRowOptions &params) {
+void MultiRowLegalizer::readCells(const MultiRowOptions &params) {
     rowHeight = std::numeric_limits<double>::max();
     for (const Row &row : rows) {
         if (row.height > 0.0 && !row.subrows.empty()) {
@@ -654,7 +712,7 @@ void MultiRowLegalizer::Impl::readCells(const MultiRowOptions &params) {
     });
 }
 
-void MultiRowLegalizer::Impl::tryRow(std::uint32_t v, std::size_t row, Choice &best) {
+void MultiRowLegalizer::tryRow(std::uint32_t v, std::size_t row, Choice &best) {
     const Cell &cell = design.cells[v];
     const double x = cell.position.x;
     const double dy = rows[row].coordinate - cell.position.y;
@@ -677,10 +735,10 @@ void MultiRowLegalizer::Impl::tryRow(std::uint32_t v, std::size_t row, Choice &b
     }
 }
 
-Choice MultiRowLegalizer::Impl::findChoice(std::uint32_t v) {
+Choice MultiRowLegalizer::findChoice(std::uint32_t v) {
     Choice best;
     visitRowsNear(
-        design.cells[v].position.y, rowspace::TieBreak::Above,
+        design.cells[v].position.y, TieBreak::Above,
         [&](double dy) {
             return getSquared(dy) < best.cost;
         },
@@ -690,7 +748,7 @@ Choice MultiRowLegalizer::Impl::findChoice(std::uint32_t v) {
     return best;
 }
 
-void MultiRowLegalizer::Impl::legalizeCells(std::size_t frameCount) {
+void MultiRowLegalizer::legalizeCells(std::size_t frameCount) {
     parent.assign(design.cells.size(), none);
     delta.assign(design.cells.size(), 0.0);
     bottomRow.assign(design.cells.size(), 0);
@@ -720,7 +778,7 @@ void MultiRowLegalizer::Impl::legalizeCells(std::size_t frameCount) {
     resolvePlaced(xs, ys);
 }
 
-void MultiRowLegalizer::Impl::measureResult() {
+void MultiRowLegalizer::measureResult() {
     stats.placed = placed.size() + stats.macrosPlaced;
     stats.unplaced = stats.movable - stats.placed;
     stats.multiRowPlaced = stats.macrosPlaced + static_cast<std::size_t>(std::ranges::count_if(
@@ -739,7 +797,7 @@ void MultiRowLegalizer::Impl::measureResult() {
     stats.hpwlAfter = getHpwlOf(xs, ys);
 }
 
-Stats MultiRowLegalizer::Impl::run(const MultiRowOptions &params) {
+Stats MultiRowLegalizer::run(const MultiRowOptions &params) {
     const ScopedTimer timer("multirow");
     readCells(params);
     stats.hpwlBefore = getHpwlOf(xs, ys);
@@ -767,8 +825,7 @@ Stats MultiRowLegalizer::Impl::run(const MultiRowOptions &params) {
     return stats;
 }
 
-void MultiRowLegalizer::Impl::resolvePlaced(std::vector<double> &px,
-                                            std::vector<double> &py) const {
+void MultiRowLegalizer::resolvePlaced(std::vector<double> &px, std::vector<double> &py) const {
     std::vector<double> clusterX(px.size(), 0.0);
     for (const Cluster &c : clusters) {
         if (c.n > 0.0) {
@@ -785,9 +842,8 @@ void MultiRowLegalizer::Impl::resolvePlaced(std::vector<double> &px,
     }
 }
 
-void MultiRowLegalizer::Impl::writeFrame(const std::vector<double> &px,
-                                         const std::vector<double> &py, const std::string &note,
-                                         std::size_t step) const {
+void MultiRowLegalizer::writeFrame(const std::vector<double> &px, const std::vector<double> &py,
+                                   const std::string &note, std::size_t step) const {
     if (!design.onFrame) {
         return;
     }
@@ -798,11 +854,11 @@ void MultiRowLegalizer::Impl::writeFrame(const std::vector<double> &px,
     info.hpwl = getHpwlOf(px, py);
     info.hpwlInitial = stats.hpwlBefore;
     info.mandatory = true;
-    design.offerFrame(px, py, info);
+    design.onFrame({px.begin(), px.end()}, {py.begin(), py.end()}, info);
 }
 
-double MultiRowLegalizer::Impl::getHpwlOf(const std::vector<double> &px,
-                                          const std::vector<double> &py) const {
+double MultiRowLegalizer::getHpwlOf(const std::vector<double> &px,
+                                    const std::vector<double> &py) const {
     return getNetHpwl(
         design.nets.size(),
         [this](std::size_t n) {
@@ -813,16 +869,13 @@ double MultiRowLegalizer::Impl::getHpwlOf(const std::vector<double> &px,
         });
 }
 
-MultiRowLegalizer::MultiRowLegalizer(Design &design) : pImpl(std::make_unique<Impl>(design)) {}
-
-MultiRowLegalizer::~MultiRowLegalizer() = default;
-
-MultiRowLegalizer::MultiRowLegalizer(MultiRowLegalizer &&) noexcept = default;
-
-MultiRowLegalizer &MultiRowLegalizer::operator=(MultiRowLegalizer &&) noexcept = default;
-
-void MultiRowLegalizer::legalize(const MultiRowOptions &options) {
-    report(pImpl->run(options));
+Solution runMultiRow(const ktDM &db, const MultiRowOptions &options, const ProgressHooks &hooks) {
+    Design design = copyDesign(db);
+    ktlog.echo("multi-row legalization ({} cell(s) taller than a row)", db.getMultiRowCells());
+    design.onFrame = hooks.onFrame;
+    MultiRowLegalizer legalizer(design);
+    report(legalizer.run(options));
+    return {.positions = design.getPositions()};
 }
 
 }  // namespace ktplace::multirow

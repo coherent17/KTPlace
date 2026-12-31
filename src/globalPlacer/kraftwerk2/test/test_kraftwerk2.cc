@@ -5,7 +5,7 @@
 
 #include "datamodel/kt_configMgr.h"
 #include "datamodel/kt_dm.h"
-#include "globalPlacer/kraftwerk2/kraftwerk2_dm.h"
+#include "globalPlacer/kraftwerk2/kraftwerk2.h"
 
 #include <boost/test/unit_test.hpp>
 #include <string>

@@ -1,4 +1,4 @@
-#include "globalPlacer/simpl/simpl_lal.h"
+#include "globalPlacer/simpl/simpl_lookAheadLegalizer.h"
 
 #include <algorithm>
 #include <array>

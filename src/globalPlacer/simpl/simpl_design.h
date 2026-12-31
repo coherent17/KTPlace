@@ -1,11 +1,10 @@
 #pragma once
 
+#include "datamodel/kt_rows.h"
 #include "datamodel/kt_solution.h"
-#include "datamodel/kt_workingCopy.h"
 #include "geometry/kt_geometry.h"
 #include "globalPlacer/simpl/simpl_grid.h"
-#include "globalPlacer/simpl/simpl_lss.h"
-#include "globalPlacer/simpl/simpl_options.h"
+#include "globalPlacer/simpl/simpl_linearSystem.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -67,7 +66,7 @@ struct Design {
     std::size_t numFixed = 0;
     std::vector<double> x;
     std::vector<double> y;
-    std::vector<workingcopy::Row> rows;
+    std::vector<Row> rows;
     BBox die;
     Fences fences;
     FrameHook onFrame;
@@ -76,7 +75,6 @@ struct Design {
     [[nodiscard]] std::vector<Point> getPositions() const;
 };
 
-[[nodiscard]] Solution runSimpl(const ktDM &db, const SimplOptions &options,
-                                const ProgressHooks &hooks = {});
+[[nodiscard]] Design copyDesign(const ktDM &db);
 
 }  // namespace ktplace::simpl

@@ -1,11 +1,20 @@
-#include "globalPlacer/ntuplace1/ntuplace1_placer.h"
+#include "globalPlacer/ntuplace1/ntuplace1.h"
 
+#include "datamodel/kt_constraintMgr.h"
+#include "datamodel/kt_die.h"
+#include "datamodel/kt_dm.h"
+#include "datamodel/kt_graph.h"
+#include "datamodel/kt_rows.h"
+#include "datamodel/kt_solution.h"
+#include "geometry/kt_geometry.h"
+#include "globalPlacer/ntuplace1/ntuplace1_options.h"
 #include "util/kt_log.h"
 #include "util/kt_reportTable.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <limits>
@@ -15,6 +24,148 @@
 #include <vector>
 
 namespace ktplace::ntuplace1 {
+
+struct Cells {
+    std::vector<std::size_t> id;
+    std::vector<double> width;
+    std::vector<double> height;
+    std::vector<double> area;
+    std::vector<int> region;
+    std::vector<double> x;
+    std::vector<double> y;
+
+    [[nodiscard]] std::size_t size() const noexcept {
+        return id.size();
+    }
+};
+
+struct HyperNet {
+    std::vector<std::uint32_t> cells;
+    BBox fixedPinBox = BBox::getEmpty();
+    std::size_t fixedPins = 0;
+};
+
+struct Design {
+    Cells cells;
+    std::vector<HyperNet> hyperNets;
+    std::vector<std::vector<std::uint32_t>> cellNets;
+    std::vector<BBox> fixedRects;
+    std::vector<BBox> rowRects;
+    BBox rowBox;
+    double maxRowH = 0.0;
+    std::vector<double> vertexX;
+    std::vector<double> vertexY;
+    BBox die;
+    constraintMgr fences;
+    FrameHook onFrame;
+
+    [[nodiscard]] std::vector<Point> getPositions() const;
+};
+
+namespace {
+
+constexpr std::uint32_t noIndex = 0xFFFFFFFFu;
+
+void collectCells(const Graph &graph, Design &design) {
+    for (std::size_t v = 0; v < graph.getNumCells(); ++v) {
+        const Vertex &vert = graph.getCell(v);
+        design.vertexX.push_back(vert.position.x);
+        design.vertexY.push_back(vert.position.y);
+        if (vert.isFixed || vert.isTerminal) {
+            if (vert.width > 0.0 && vert.height > 0.0) {
+                design.fixedRects.push_back(
+                    BBox::of(vert.position.x, vert.position.y, vert.width, vert.height));
+            }
+            continue;
+        }
+        Cells &cells = design.cells;
+        cells.id.push_back(v);
+        cells.width.push_back(vert.width);
+        cells.height.push_back(vert.height);
+        cells.area.push_back(vert.width * vert.height);
+        cells.region.push_back(vert.regionId);
+        cells.x.push_back(vert.position.x);
+        cells.y.push_back(vert.position.y);
+    }
+}
+
+void collectHyperNets(const Graph &graph, Design &design) {
+    const Cells &cells = design.cells;
+    std::vector<std::uint32_t> indexOf(graph.getNumCells(), noIndex);
+    for (std::size_t i = 0; i < cells.size(); ++i) {
+        indexOf[cells.id[i]] = static_cast<std::uint32_t>(i);
+    }
+    design.cellNets.assign(cells.size(), {});
+    std::vector<std::size_t> lastNet(cells.size(), std::numeric_limits<std::size_t>::max());
+    for (std::size_t v = 0; v < graph.getNumNets(); ++v) {
+        HyperNet n;
+        for (const std::size_t pinId : graph.getNetPins(v)) {
+            const Pin &e = graph.getPin(pinId);
+            if (indexOf[e.cellId] != noIndex) {
+                const std::uint32_t c = indexOf[e.cellId];
+                if (lastNet[c] != v) {
+                    lastNet[c] = v;
+                    n.cells.push_back(c);
+                }
+                continue;
+            }
+            const Vertex &pin = graph.getCell(e.cellId);
+            const double px = pin.position.x + e.offset.x;
+            const double py = pin.position.y + e.offset.y;
+            n.fixedPinBox.extend(px, py);
+            ++n.fixedPins;
+        }
+        if (n.cells.empty() || n.cells.size() + n.fixedPins < 2) {
+            continue;
+        }
+        const auto id = static_cast<std::uint32_t>(design.hyperNets.size());
+        for (const std::uint32_t c : n.cells) {
+            design.cellNets[c].push_back(id);
+        }
+        design.hyperNets.push_back(std::move(n));
+    }
+}
+
+void collectRows(const std::vector<RowInfo> &rows, Design &design) {
+    design.rowBox = BBox::getEmpty();
+    for (const RowInfo &r : rows) {
+        for (const SubrowInfo &s : r.subrows) {
+            const BBox rr(Point(s.getXlo(), r.coordinate),
+                          Point(s.getXhi(r.getPitch()), r.coordinate + r.height));
+            if (rr.upperRight.x <= rr.lowerLeft.x) {
+                continue;
+            }
+            design.rowRects.push_back(rr);
+            design.rowBox.extend(rr);
+        }
+    }
+    if (design.rowRects.empty()) {
+        design.rowBox = design.die;
+    }
+    std::stable_sort(design.rowRects.begin(), design.rowRects.end(),
+                     [](const BBox &a, const BBox &b) {
+                         return a.lowerLeft.y < b.lowerLeft.y;
+                     });
+    design.maxRowH = 0.0;
+    for (const BBox &r : design.rowRects) {
+        design.maxRowH = std::max(design.maxRowH, r.getHeight());
+    }
+}
+
+}  // namespace
+
+std::vector<Point> Design::getPositions() const {
+    std::vector<Point> positions;
+    positions.reserve(vertexX.size());
+    for (std::size_t v = 0; v < vertexX.size(); ++v) {
+        positions.emplace_back(vertexX[v], vertexY[v]);
+    }
+    for (std::size_t i = 0; i < cells.size(); ++i) {
+        positions[cells.id[i]] = Point(cells.x[i], cells.y[i]);
+    }
+    return positions;
+}
+
 namespace {
 
 struct RatioRegion {
@@ -68,9 +219,9 @@ void report(const Stats &r) {
 
 }  // namespace
 
-class RatioPlacer::Impl {
+class RatioPlacer {
 public:
-    explicit Impl(Design &target) : design(target) {}
+    explicit RatioPlacer(Design &target) : design(target) {}
 
     Stats place(const Ntuplace1Options &params);
 
@@ -111,7 +262,7 @@ private:
     std::vector<std::uint32_t> regionNets;
 };
 
-void RatioPlacer::Impl::build() {
+void RatioPlacer::build() {
     result.numMovable = mov.size();
     result.numFixed = fixedRects.size();
     result.nets = hyperNets.size();
@@ -127,7 +278,7 @@ void RatioPlacer::Impl::build() {
     posY.assign(mov.size(), rowBox.getCenter().y);
 }
 
-double RatioPlacer::Impl::getFreeAreaIn(const BBox &area) const {
+double RatioPlacer::getFreeAreaIn(const BBox &area) const {
     if (rowRects.empty()) {
         return std::max(0.0, area.getArea());
     }
@@ -149,7 +300,7 @@ double RatioPlacer::Impl::getFreeAreaIn(const BBox &area) const {
     return std::max(0.0, rows - fixed);
 }
 
-double RatioPlacer::Impl::getMovableArea(const std::vector<std::uint32_t> &cells) const {
+double RatioPlacer::getMovableArea(const std::vector<std::uint32_t> &cells) const {
     double a = 0.0;
     for (const std::uint32_t c : cells) {
         a += cellArea[c];
@@ -157,10 +308,10 @@ double RatioPlacer::Impl::getMovableArea(const std::vector<std::uint32_t> &cells
     return a;
 }
 
-std::size_t RatioPlacer::Impl::getBipartition(const std::vector<std::uint32_t> &cells,
-                                              bool vertical, double cut, double target, double tol,
-                                              const std::vector<std::int8_t> &forced,
-                                              std::vector<std::uint8_t> &side) {
+std::size_t RatioPlacer::getBipartition(const std::vector<std::uint32_t> &cells, bool vertical,
+                                        double cut, double target, double tol,
+                                        const std::vector<std::int8_t> &forced,
+                                        std::vector<std::uint8_t> &side) {
     const std::size_t n = cells.size();
     side.assign(n, 0);
     ++gen;
@@ -363,7 +514,7 @@ std::size_t RatioPlacer::Impl::getBipartition(const std::vector<std::uint32_t> &
     return cutNets;
 }
 
-void RatioPlacer::Impl::setRegionCentre(const RatioRegion &r) {
+void RatioPlacer::setRegionCentre(const RatioRegion &r) {
     const auto [cx, cy] = r.box.getCenter();
     for (const std::uint32_t c : r.cells) {
         posX[c] = cx;
@@ -371,7 +522,7 @@ void RatioPlacer::Impl::setRegionCentre(const RatioRegion &r) {
     }
 }
 
-void RatioPlacer::Impl::placeLeaf(const RatioRegion &r) {
+void RatioPlacer::placeLeaf(const RatioRegion &r) {
     const std::size_t k = r.cells.size();
     if (k == 0) {
         return;
@@ -389,7 +540,7 @@ void RatioPlacer::Impl::placeLeaf(const RatioRegion &r) {
     }
 }
 
-void RatioPlacer::Impl::writeFrame(std::size_t depth, const char *note) const {
+void RatioPlacer::writeFrame(std::size_t depth, const char *note) const {
     if (!design.onFrame) {
         return;
     }
@@ -410,8 +561,7 @@ void RatioPlacer::Impl::writeFrame(std::size_t depth, const char *note) const {
     design.onFrame(xs, ys, info);
 }
 
-int RatioPlacer::Impl::getForcedSide(int region, const RatioRegion &r0,
-                                     const RatioRegion &r1) const {
+int RatioPlacer::getForcedSide(int region, const RatioRegion &r0, const RatioRegion &r1) const {
     const Region *reg = fences->getRegion(region);
     if (reg == nullptr) {
         return -1;
@@ -433,7 +583,7 @@ int RatioPlacer::Impl::getForcedSide(int region, const RatioRegion &r0,
     return -1;
 }
 
-std::size_t RatioPlacer::Impl::applyFences() {
+std::size_t RatioPlacer::applyFences() {
     if (fences == nullptr || fences->getNumRegions() == 0) {
         return 0;
     }
@@ -452,7 +602,7 @@ std::size_t RatioPlacer::Impl::applyFences() {
     return outside;
 }
 
-void RatioPlacer::Impl::divide(RatioRegion r) {
+void RatioPlacer::divide(RatioRegion r) {
     result.maxDepth = std::max(result.maxDepth, r.depth);
     if (r.cells.size() <= opts.targetLeafCells || r.depth >= opts.maxLevels) {
         if (!r.cells.empty()) {
@@ -542,7 +692,7 @@ void RatioPlacer::Impl::divide(RatioRegion r) {
     divide(std::move(r1));
 }
 
-Stats RatioPlacer::Impl::place(const Ntuplace1Options &params) {
+Stats RatioPlacer::place(const Ntuplace1Options &params) {
     opts = params;
     fences = &design.fences;
     build();
@@ -587,13 +737,18 @@ Stats RatioPlacer::Impl::place(const Ntuplace1Options &params) {
     return result;
 }
 
-RatioPlacer::RatioPlacer(Design &design) : pImpl(new Impl(design)) {}
-RatioPlacer::~RatioPlacer() = default;
-RatioPlacer::RatioPlacer(RatioPlacer &&) noexcept = default;
-RatioPlacer &RatioPlacer::operator=(RatioPlacer &&) noexcept = default;
-
-void RatioPlacer::place(const Ntuplace1Options &options) {
-    report(pImpl->place(options));
+Solution runNtuplace1(const ktDM &db, const Ntuplace1Options &options, const ProgressHooks &hooks) {
+    Design design;
+    const Graph &graph = db.getGraph();
+    collectCells(graph, design);
+    collectHyperNets(graph, design);
+    design.die = db.getPlacementDieBox();
+    collectRows(db.getRows(), design);
+    design.fences = db.getConstraints();
+    design.onFrame = hooks.onFrame;
+    RatioPlacer placer(design);
+    report(placer.place(options));
+    return {.positions = design.getPositions()};
 }
 
 }  // namespace ktplace::ntuplace1

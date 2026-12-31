@@ -5,7 +5,7 @@
 
 #include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
-#include "legalizer/multirow/multirow_dm.h"
+#include "legalizer/multirow/multirow.h"
 
 #include <boost/test/unit_test.hpp>
 #include <string>

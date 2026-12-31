@@ -1,16 +1,39 @@
 #pragma once
 
-#include "datamodel/kt_workingCopy.h"
 #include "geometry/kt_geometry.h"
 
 #include <cstddef>
 #include <span>
 #include <vector>
 
-namespace ktplace::rowspace {
+namespace ktplace {
 
-using workingcopy::Row;
-using workingcopy::Subrow;
+inline constexpr int noRegion = -1;
+
+struct Subrow {
+    Interval x;
+    int region = noRegion;
+};
+
+struct Row {
+    double coordinate = 0.0;
+    double height = 0.0;
+    double sitePitch = 0.0;
+    std::vector<Subrow> subrows;
+
+    [[nodiscard]] double getPitch() const noexcept {
+        return sitePitch;
+    }
+};
+
+struct FenceRect {
+    BBox box;
+    int region = noRegion;
+};
+
+[[nodiscard]] std::vector<Subrow> splitRowByFences(const Interval &row, const Interval &band,
+                                                   double grid,
+                                                   const std::vector<FenceRect> &rects);
 
 [[nodiscard]] bool isStacked(std::span<const Row> rows, std::size_t bottom, std::size_t count);
 [[nodiscard]] std::vector<Interval> getBlockedX(const Interval &band, std::span<const BBox> boxes,
@@ -40,4 +63,4 @@ void visitNearestRows(std::size_t numRows, std::size_t firstAbove, TieBreak tieB
     }
 }
 
-}  // namespace ktplace::rowspace
+}  // namespace ktplace

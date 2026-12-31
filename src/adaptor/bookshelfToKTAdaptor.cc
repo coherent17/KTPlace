@@ -479,11 +479,11 @@ bool BookshelfInputAdapter::parseSclRow(const std::vector<std::string> &tokens) 
     double height = 0.0;
     double sitewidth = 1.0;
     double sitespacing = 1.0;
-    struct Subrow {
+    struct SubrowSpec {
         double originX;
         double numSites;
     };
-    std::vector<Subrow> subrows;
+    std::vector<SubrowSpec> subrows;
     double pendingOrigin = 0.0;
     double pendingNumSites = 0.0;
     bool haveOrigin = false;
@@ -519,7 +519,7 @@ bool BookshelfInputAdapter::parseSclRow(const std::vector<std::string> &tokens) 
             } else if (key == "subroworigin") {
                 if (haveOrigin && pendingNumSites > 0.0) {
                     subrows.push_back(
-                        Subrow{.originX = pendingOrigin, .numSites = pendingNumSites});
+                        SubrowSpec{.originX = pendingOrigin, .numSites = pendingNumSites});
                 }
                 pendingOrigin = std::stod(parts[valIdx]);
                 haveOrigin = true;
@@ -542,13 +542,13 @@ bool BookshelfInputAdapter::parseSclRow(const std::vector<std::string> &tokens) 
     }
 
     if (haveOrigin && pendingNumSites > 0.0) {
-        subrows.push_back(Subrow{.originX = pendingOrigin, .numSites = pendingNumSites});
+        subrows.push_back(SubrowSpec{.originX = pendingOrigin, .numSites = pendingNumSites});
     }
     if (subrows.empty()) {
         return true;
     }
     const std::size_t rowId = db->addRow(coordinate, height, sitewidth, sitespacing);
-    for (const Subrow &sr : subrows) {
+    for (const SubrowSpec &sr : subrows) {
         (void)db->addSubrow(rowId, sr.originX, sr.numSites);
     }
 

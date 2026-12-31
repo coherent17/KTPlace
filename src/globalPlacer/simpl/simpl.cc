@@ -1,8 +1,9 @@
-#include "globalPlacer/simpl/simpl_placer.h"
+#include "globalPlacer/simpl/simpl.h"
 
+#include "globalPlacer/simpl/simpl_design.h"
 #include "globalPlacer/simpl/simpl_grid.h"
-#include "globalPlacer/simpl/simpl_lal.h"
-#include "globalPlacer/simpl/simpl_lss.h"
+#include "globalPlacer/simpl/simpl_linearSystem.h"
+#include "globalPlacer/simpl/simpl_lookAheadLegalizer.h"
 #include "solver/kt_conjugateGradient.h"
 #include "util/kt_log.h"
 #include "util/kt_parallel.h"
@@ -104,9 +105,9 @@ void report(const Stats &res) {
 
 }  // namespace
 
-class simplPlacer::Impl {
+class SimplPlacer {
 public:
-    explicit Impl(Design &d) : design(d) {}
+    explicit SimplPlacer(Design &d) : design(d) {}
 
     Stats run(const SimplOptions &params);
 
@@ -167,7 +168,7 @@ private:
     double densityLimit = 1.0;
 };
 
-void simplPlacer::Impl::collect() {
+void SimplPlacer::collect() {
     result.numFixed = design.numFixed;
     result.numMovable = netlist.numMovable;
     result.nets = netlist.nets.size();
@@ -179,7 +180,7 @@ void simplPlacer::Impl::collect() {
     }
 }
 
-std::size_t simplPlacer::Impl::getDefaultBinsPerAxis() const {
+std::size_t SimplPlacer::getDefaultBinsPerAxis() const {
     return opts.binsPerAxis > 0
                ? opts.binsPerAxis
                : static_cast<std::size_t>(std::clamp(
@@ -188,7 +189,7 @@ std::size_t simplPlacer::Impl::getDefaultBinsPerAxis() const {
                      16.0, 256.0));
 }
 
-void simplPlacer::Impl::buildGrid(std::size_t perAxis) {
+void SimplPlacer::buildGrid(std::size_t perAxis) {
     die = design.die;
     grid.origin = die.lowerLeft;
     grid.nx = perAxis;
@@ -199,13 +200,13 @@ void simplPlacer::Impl::buildGrid(std::size_t perAxis) {
 
     std::vector<FreeSpace::Row> rows;
     double smallestSite = std::numeric_limits<double>::max();
-    for (const workingcopy::Row &row : design.rows) {
+    for (const Row &row : design.rows) {
         if (!(row.height > 0.0) || !(row.getPitch() > 0.0)) {
             continue;
         }
         smallestSite = std::min(smallestSite, row.getPitch() * row.height);
         FreeSpace::Row r{.y = Interval(row.coordinate, row.coordinate + row.height), .spans = {}};
-        for (const workingcopy::Subrow &sub : row.subrows) {
+        for (const Subrow &sub : row.subrows) {
             r.spans.push_back(sub.x);
         }
         rows.push_back(std::move(r));
@@ -224,7 +225,7 @@ void simplPlacer::Impl::buildGrid(std::size_t perAxis) {
     grid.totalAvail = std::accumulate(grid.avail.begin(), grid.avail.end(), 0.0);
 }
 
-void simplPlacer::Impl::seedUniform(std::vector<double> &x, std::vector<double> &y) const {
+void SimplPlacer::seedUniform(std::vector<double> &x, std::vector<double> &y) const {
     std::mt19937_64 rng(opts.seed);
     const auto unit = [&rng] {
         return static_cast<double>(rng() >> 11) * 0x1.0p-53;
@@ -237,9 +238,8 @@ void simplPlacer::Impl::seedUniform(std::vector<double> &x, std::vector<double> 
     }
 }
 
-void simplPlacer::Impl::solve(std::vector<double> &x, std::vector<double> &y,
-                              const std::string &tag, const std::string &label,
-                              std::size_t frameEvery) {
+void SimplPlacer::solve(std::vector<double> &x, std::vector<double> &y, const std::string &tag,
+                        const std::string &label, std::size_t frameEvery) {
     const auto observe = [&](std::size_t iterate, const solver::Residuals &residuals, bool last) {
         if (frameEvery > 0 && (iterate % frameEvery == 0 || last)) {
             writeFrame("cg_" + tag, x, y,
@@ -253,8 +253,7 @@ void simplPlacer::Impl::solve(std::vector<double> &x, std::vector<double> &y,
     ktlog.trace("  cg {}: residual x {:.3e} y {:.3e}", tag, residuals.x, residuals.y);
 }
 
-double simplPlacer::Impl::getHpwl(const std::vector<double> &x,
-                                  const std::vector<double> &y) const {
+double SimplPlacer::getHpwl(const std::vector<double> &x, const std::vector<double> &y) const {
     std::vector<double> px = netlist.fixedX;
     std::vector<double> py = netlist.fixedY;
     for (std::size_t i = 0; i < netlist.numMovable; ++i) {
@@ -274,13 +273,13 @@ double simplPlacer::Impl::getHpwl(const std::vector<double> &x,
     });
 }
 
-double simplPlacer::Impl::getCentre(const std::vector<double> &pos, std::uint32_t i,
-                                    bool vertical) const {
+double SimplPlacer::getCentre(const std::vector<double> &pos, std::uint32_t i,
+                              bool vertical) const {
     return pos[i] + 0.5 * (vertical ? width[i] : height[i]);
 }
 
-std::vector<double> simplPlacer::Impl::getOccupancy(const std::vector<double> &x,
-                                                    const std::vector<double> &y) const {
+std::vector<double> SimplPlacer::getOccupancy(const std::vector<double> &x,
+                                              const std::vector<double> &y) const {
     std::vector<double> occ(grid.size(), 0.0);
     for (std::uint32_t i = 0; i < netlist.numMovable; ++i) {
         occ[grid.getBinOf(Point(getCentre(x, i, true), getCentre(y, i, false)))] += area[i];
@@ -288,7 +287,7 @@ std::vector<double> simplPlacer::Impl::getOccupancy(const std::vector<double> &x
     return occ;
 }
 
-double simplPlacer::Impl::getOverflow(const std::vector<double> &occ) const {
+double SimplPlacer::getOverflow(const std::vector<double> &occ) const {
     double excess = 0.0;
     for (std::size_t k = 0; k < occ.size(); ++k) {
         excess += std::max(occ[k] - densityLimit * grid.avail[k], 0.0);
@@ -296,7 +295,7 @@ double simplPlacer::Impl::getOverflow(const std::vector<double> &occ) const {
     return grid.totalAvail > 0.0 ? excess / grid.totalAvail : 0.0;
 }
 
-void simplPlacer::Impl::lookAheadLegalize(std::vector<double> &x, std::vector<double> &y) const {
+void SimplPlacer::lookAheadLegalize(std::vector<double> &x, std::vector<double> &y) const {
     const LookAheadLegalizer legalizer{.grid = grid,
                                        .freeSpace = freeSpace,
                                        .obstacles = obstacles,
@@ -309,7 +308,7 @@ void simplPlacer::Impl::lookAheadLegalize(std::vector<double> &x, std::vector<do
     legalizer.legalize(x, y);
 }
 
-void simplPlacer::Impl::enforceFences(std::vector<double> &x, std::vector<double> &y) {
+void SimplPlacer::enforceFences(std::vector<double> &x, std::vector<double> &y) {
     if (fences == nullptr || fences->getNumRegions() == 0) {
         return;
     }
@@ -325,9 +324,9 @@ void simplPlacer::Impl::enforceFences(std::vector<double> &x, std::vector<double
     }
 }
 
-void simplPlacer::Impl::writeFrame(const std::string &series, const std::vector<double> &x,
-                                   const std::vector<double> &y, const std::string &note,
-                                   std::size_t step, std::size_t total) {
+void SimplPlacer::writeFrame(const std::string &series, const std::vector<double> &x,
+                             const std::vector<double> &y, const std::string &note,
+                             std::size_t step, std::size_t total) {
     if (!design.onFrame) {
         return;
     }
@@ -349,13 +348,13 @@ void simplPlacer::Impl::writeFrame(const std::string &series, const std::vector<
     design.onFrame(fx, fy, info);
 }
 
-void simplPlacer::Impl::writeBounds(std::span<const BoundsPoint> bounds) const {
+void SimplPlacer::writeBounds(std::span<const BoundsPoint> bounds) const {
     if (design.onBounds) {
         design.onBounds(bounds);
     }
 }
 
-Stats simplPlacer::Impl::run(const SimplOptions &params) {
+Stats SimplPlacer::run(const SimplOptions &params) {
     opts = params;
     densityLimit = std::clamp(opts.densityLimit, 0.05, 1.0);
     fences = params.fences ? &design.fences : nullptr;
@@ -379,7 +378,7 @@ Stats simplPlacer::Impl::run(const SimplOptions &params) {
     return result;
 }
 
-Positions simplPlacer::Impl::getInitialPlacement() {
+Positions SimplPlacer::getInitialPlacement() {
     Positions lower;
     seedUniform(lower.x, lower.y);
     result.hpwlSeed = getHpwl(lower.x, lower.y);
@@ -403,7 +402,7 @@ Positions simplPlacer::Impl::getInitialPlacement() {
     return lower;
 }
 
-void simplPlacer::Impl::initialRounds(Positions &lower, NetModel model, InitialRounds &rounds) {
+void SimplPlacer::initialRounds(Positions &lower, NetModel model, InitialRounds &rounds) {
     const bool star = model == NetModel::Star;
     const std::vector<double> noAnchors;
     Positions extended;
@@ -460,7 +459,7 @@ bool Convergence::update(std::size_t iteration, double gap, double upperHpwl,
             (gap <= opts.gapRelaxedFrac * gapReference && upperStalled));
 }
 
-Positions simplPlacer::Impl::getGlobalPlacement(Positions &lower) {
+Positions SimplPlacer::getGlobalPlacement(Positions &lower) {
     Positions upper;
     std::vector<BoundsPoint> bounds;
     Convergence convergence;
@@ -538,7 +537,7 @@ Positions simplPlacer::Impl::getGlobalPlacement(Positions &lower) {
     return upper;
 }
 
-void simplPlacer::Impl::refine(Positions &lower, Positions &upper) {
+void SimplPlacer::refine(Positions &lower, Positions &upper) {
     const std::size_t done = result.globalIters;
     buildGrid(grid.nx * opts.refineGridFactor);
     for (std::size_t r = 0; r < opts.refineIters; ++r) {
@@ -555,7 +554,7 @@ void simplPlacer::Impl::refine(Positions &lower, Positions &upper) {
     }
 }
 
-void simplPlacer::Impl::finish(const Positions &lower, const Positions &upper) {
+void SimplPlacer::finish(const Positions &lower, const Positions &upper) {
     result.hpwlFinal = getHpwl(upper.x, upper.y);
     result.hpwlLower = getHpwl(lower.x, lower.y);
     result.gap = result.hpwlFinal - result.hpwlLower;
@@ -579,13 +578,16 @@ void simplPlacer::Impl::finish(const Positions &lower, const Positions &upper) {
                result.globalIters, std::max<std::size_t>(result.globalIters, 1));
 }
 
-simplPlacer::simplPlacer(Design &design) : pImpl(std::make_unique<Impl>(design)) {}
-simplPlacer::~simplPlacer() = default;
-simplPlacer::simplPlacer(simplPlacer &&) noexcept = default;
-simplPlacer &simplPlacer::operator=(simplPlacer &&) noexcept = default;
-
-void simplPlacer::place(const SimplOptions &options) {
-    report(pImpl->run(options));
+Solution runSimpl(const ktDM &db, const SimplOptions &options, const ProgressHooks &hooks) {
+    Design design = copyDesign(db);
+    if (!options.fences) {
+        ktlog.echo("SimPL: fence enforcement disabled by 'add_option simpl fences 0'");
+    }
+    design.onBounds = hooks.onBounds;
+    design.onFrame = hooks.onFrame;
+    SimplPlacer placer(design);
+    report(placer.run(options));
+    return {.positions = design.getPositions()};
 }
 
 }  // namespace ktplace::simpl

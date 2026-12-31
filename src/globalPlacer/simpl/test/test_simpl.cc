@@ -6,8 +6,7 @@
 #include "datamodel/kt_configMgr.h"
 #include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
-#include "globalPlacer/simpl/simpl_dm.h"
-#include "globalPlacer/simpl/simpl_placer.h"
+#include "globalPlacer/simpl/simpl.h"
 
 #include <boost/test/unit_test.hpp>
 #include <span>

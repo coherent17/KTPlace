@@ -1,7 +1,12 @@
-#include "legalizer/ripplelg/ripplelg_legalizer.h"
+#include "legalizer/ripplelg/ripplelg.h"
 
+#include "datamodel/kt_dm.h"
+#include "datamodel/kt_graph.h"
 #include "datamodel/kt_hpwl.h"
-#include "legalizer/kt_rowSpace.h"
+#include "datamodel/kt_rows.h"
+#include "datamodel/kt_solution.h"
+#include "geometry/kt_geometry.h"
+#include "legalizer/ripplelg/ripplelg_options.h"
 #include "solver/kt_assignment.h"
 #include "solver/kt_networkSimplex.h"
 #include "util/kt_log.h"
@@ -19,7 +24,6 @@
 #include <iterator>
 #include <limits>
 #include <map>
-#include <memory>
 #include <numeric>
 #include <string>
 #include <tuple>
@@ -29,6 +33,66 @@
 namespace ktplace::ripplelg {
 
 namespace {
+
+struct Cell {
+    Point position;
+    double width = 0.0;
+    double height = 0.0;
+    int region = noRegion;
+    bool isMovable = false;
+};
+
+struct NetPin {
+    std::size_t cellId = 0;
+    Point offset;
+};
+
+struct Design {
+    std::vector<Cell> cells;
+    PackedLists<NetPin> nets;
+    std::vector<BBox> blockages;
+    std::vector<Row> rows;
+    BBox die;
+    FrameHook onFrame;
+
+    [[nodiscard]] std::vector<Point> getPositions() const {
+        std::vector<Point> positions;
+        for (const Cell &cell : cells) {
+            positions.push_back(cell.position);
+        }
+        return positions;
+    }
+};
+
+Design copyDesign(const ktDM &db) {
+    Design design;
+    const Graph &graph = db.getGraph();
+    for (std::size_t v = 0; v < graph.getNumCells(); ++v) {
+        const Vertex &cell = graph.getCell(v);
+        const bool isMovable = !cell.isFixed && !cell.isTerminal;
+        design.cells.push_back({.position = cell.position,
+                                .width = cell.width,
+                                .height = cell.height,
+                                .region = db.getRegionOf(v),
+                                .isMovable = isMovable});
+        if (!isMovable && cell.width > 0.0 && cell.height > 0.0) {
+            design.blockages.push_back(
+                BBox::of(cell.position.x, cell.position.y, cell.width, cell.height));
+        }
+    }
+    std::vector<NetPin> pins;
+    for (std::size_t n = 0; n < graph.getNumNets(); ++n) {
+        pins.clear();
+        for (const std::size_t pinId : graph.getNetPins(n)) {
+            const Pin &pin = graph.getPin(pinId);
+            pins.push_back({.cellId = pin.cellId, .offset = pin.offset});
+        }
+        design.nets.add(pins);
+    }
+    design.rows = db.getFencedRows();
+    design.die = db.getPlacementDieBox();
+    return design;
+}
 
 constexpr double eps = 1e-6;
 constexpr double inf = std::numeric_limits<double>::infinity();
@@ -89,9 +153,9 @@ void report(const Stats &s) {
 
 }  // namespace
 
-class RippleLegalizer::Impl {
+class RippleLegalizer {
 public:
-    explicit Impl(Design &d) : design(d) {}
+    explicit RippleLegalizer(Design &d) : design(d) {}
 
     Stats run(const RipplelgOptions &options);
 
@@ -140,11 +204,11 @@ private:
     double widest = 0.0;
 };
 
-std::size_t RippleLegalizer::Impl::getSpan(double height) const {
+std::size_t RippleLegalizer::getSpan(double height) const {
     return static_cast<std::size_t>(std::max(1.0, std::ceil(height / rowHeight - 1e-6)));
 }
 
-std::size_t RippleLegalizer::Impl::getNearestRow(double y) const {
+std::size_t RippleLegalizer::getNearestRow(double y) const {
     const std::vector<Row> &rows = design.rows;
     const auto above = std::ranges::lower_bound(rows, y, {}, &Row::coordinate);
     const auto k = static_cast<std::size_t>(above - rows.begin());
@@ -157,29 +221,27 @@ std::size_t RippleLegalizer::Impl::getNearestRow(double y) const {
     return k;
 }
 
-double RippleLegalizer::Impl::snapUp(double x, std::size_t row) const {
+double RippleLegalizer::snapUp(double x, std::size_t row) const {
     const double pitch = rowPitch[row];
     return rowOrigin[row] + std::ceil((x - rowOrigin[row]) / pitch - eps) * pitch;
 }
 
-double RippleLegalizer::Impl::snapDown(double x, std::size_t row) const {
+double RippleLegalizer::snapDown(double x, std::size_t row) const {
     const double pitch = rowPitch[row];
     return rowOrigin[row] + std::floor((x - rowOrigin[row]) / pitch + eps) * pitch;
 }
 
-void RippleLegalizer::Impl::buildPieces() {
+void RippleLegalizer::buildPieces() {
     pieces.clear();
     for (const Row &row : design.rows) {
-        pieces.push_back(rowspace::getFreeSubrows(row, blocked, eps));
+        pieces.push_back(getFreeSubrows(row, blocked, eps));
     }
 }
 
-std::vector<Interval> RippleLegalizer::Impl::getFreeBlockX(std::size_t bottomRow,
-                                                           std::uint32_t v) const {
+std::vector<Interval> RippleLegalizer::getFreeBlockX(std::size_t bottomRow, std::uint32_t v) const {
     const Cell &cell = design.cells[v];
     const double y = design.rows[bottomRow].coordinate;
-    const std::vector<Interval> covers =
-        rowspace::getBlockedX(Interval(y, y + cell.height), blocked, eps);
+    const std::vector<Interval> covers = getBlockedX(Interval(y, y + cell.height), blocked, eps);
     std::vector<Interval> free{Interval(-inf, inf)};
     for (std::size_t k = bottomRow; k < bottomRow + spanOf[v]; ++k) {
         std::vector<Interval> open;
@@ -194,7 +256,7 @@ std::vector<Interval> RippleLegalizer::Impl::getFreeBlockX(std::size_t bottomRow
     return free;
 }
 
-void RippleLegalizer::Impl::placeTallCells(std::vector<std::uint32_t> tall) {
+void RippleLegalizer::placeTallCells(std::vector<std::uint32_t> tall) {
     const std::vector<Row> &rows = design.rows;
     std::ranges::stable_sort(tall, [&](std::uint32_t a, std::uint32_t b) {
         const Cell &ca = design.cells[a];
@@ -207,7 +269,7 @@ void RippleLegalizer::Impl::placeTallCells(std::vector<std::uint32_t> tall) {
         BBox best = BBox(Point(0.0, 0.0), Point(0.0, 0.0));
         for (std::size_t r = 0; r < rows.size(); ++r) {
             const double dy = rows[r].coordinate - gy[v];
-            if (std::abs(dy) >= bestCost || !rowspace::isStacked(rows, r, spanOf[v])) {
+            if (std::abs(dy) >= bestCost || !isStacked(rows, r, spanOf[v])) {
                 continue;
             }
             for (const Interval &a : getFreeBlockX(r, v)) {
@@ -234,9 +296,10 @@ void RippleLegalizer::Impl::placeTallCells(std::vector<std::uint32_t> tall) {
     }
 }
 
-class RippleLegalizer::Impl::Window {
+class RippleLegalizer::Window {
 public:
-    Window(const Impl &owner, std::uint32_t targetCell, double halfWidth, std::size_t halfRows);
+    Window(const RippleLegalizer &owner, std::uint32_t targetCell, double halfWidth,
+           std::size_t halfRows);
 
     [[nodiscard]] Insertion getBestInsertion();
 
@@ -301,7 +364,7 @@ private:
     }
     [[nodiscard]] RowPiece *getPieceAt(std::size_t row, double at);
 
-    const Impl &legalizer;
+    const RippleLegalizer &legalizer;
     std::uint32_t target;
     double width;
     double wantedX;
@@ -324,8 +387,8 @@ private:
     std::vector<std::size_t> reached;
 };
 
-RippleLegalizer::Impl::Window::Window(const Impl &owner, std::uint32_t targetCell, double halfWidth,
-                                      std::size_t halfRows)
+RippleLegalizer::Window::Window(const RippleLegalizer &owner, std::uint32_t targetCell,
+                                double halfWidth, std::size_t halfRows)
     : legalizer(owner),
       target(targetCell),
       width(owner.design.cells[targetCell].width),
@@ -353,7 +416,7 @@ RippleLegalizer::Impl::Window::Window(const Impl &owner, std::uint32_t targetCel
     isUsable = true;
 }
 
-std::vector<std::vector<Interval>> RippleLegalizer::Impl::Window::collectCells() {
+std::vector<std::vector<Interval>> RippleLegalizer::Window::collectCells() {
     const std::vector<double> &xs = legalizer.xs;
     std::vector<std::vector<Interval>> walls(lastRow - firstRow + 1);
     for (std::size_t k = firstRow; k <= lastRow; ++k) {
@@ -394,7 +457,7 @@ std::vector<std::vector<Interval>> RippleLegalizer::Impl::Window::collectCells()
     return walls;
 }
 
-void RippleLegalizer::Impl::Window::cutPieces(std::vector<std::vector<Interval>> walls) {
+void RippleLegalizer::Window::cutPieces(std::vector<std::vector<Interval>> walls) {
     piecesOfRow.resize(walls.size());
     for (std::size_t k = firstRow; k <= lastRow; ++k) {
         std::vector<Interval> &cuts = walls[k - firstRow];
@@ -411,8 +474,7 @@ void RippleLegalizer::Impl::Window::cutPieces(std::vector<std::vector<Interval>>
     }
 }
 
-RippleLegalizer::Impl::Window::RowPiece *RippleLegalizer::Impl::Window::getPieceAt(std::size_t row,
-                                                                                   double at) {
+RippleLegalizer::Window::RowPiece *RippleLegalizer::Window::getPieceAt(std::size_t row, double at) {
     std::vector<RowPiece> &list = getPieces(row);
     const auto found = std::ranges::find_if(list, [at](const RowPiece &piece) {
         return piece.x.contains(at, eps);
@@ -420,7 +482,7 @@ RippleLegalizer::Impl::Window::RowPiece *RippleLegalizer::Impl::Window::getPiece
     return found == list.end() ? nullptr : &*found;
 }
 
-bool RippleLegalizer::Impl::Window::assignMembers() {
+bool RippleLegalizer::Window::assignMembers() {
     for (std::size_t i = 0; i < cells.size(); ++i) {
         LocalCell &cell = cells[i];
         const std::size_t bottom = legalizer.bottomOf[cell.id];
@@ -437,7 +499,7 @@ bool RippleLegalizer::Impl::Window::assignMembers() {
     return true;
 }
 
-void RippleLegalizer::Impl::Window::linkNeighbours() {
+void RippleLegalizer::Window::linkNeighbours() {
     std::vector<Link> links;
     for (const std::vector<RowPiece> &row : piecesOfRow) {
         for (const RowPiece &piece : row) {
@@ -464,7 +526,7 @@ void RippleLegalizer::Impl::Window::linkNeighbours() {
     leftOf = getPacked(&Link::right, &Link::left);
 }
 
-void RippleLegalizer::Impl::Window::limitPositions() {
+void RippleLegalizer::Window::limitPositions() {
     for (std::size_t i = 0; i < cells.size(); ++i) {
         for (const std::size_t q : leftOf[i]) {
             cells[i].earliest = std::max(cells[i].earliest, cells[q].earliest + cells[q].width);
@@ -477,16 +539,16 @@ void RippleLegalizer::Impl::Window::limitPositions() {
     }
 }
 
-bool RippleLegalizer::Impl::Window::isAllowed(std::size_t bottom) const {
+bool RippleLegalizer::Window::isAllowed(std::size_t bottom) const {
     const bool offRail = legalizer.opts.powerRailAlignment && span % 2 == 0 && bottom % 2 != 0;
-    return !offRail && rowspace::isStacked(legalizer.design.rows, bottom, span);
+    return !offRail && isStacked(legalizer.design.rows, bottom, span);
 }
 
-double RippleLegalizer::Impl::Window::getRowDistance(std::size_t bottom) const {
+double RippleLegalizer::Window::getRowDistance(std::size_t bottom) const {
     return std::abs(legalizer.design.rows[bottom].coordinate - legalizer.gy[target]);
 }
 
-std::vector<double> RippleLegalizer::Impl::Window::getMarks(std::size_t bottom) const {
+std::vector<double> RippleLegalizer::Window::getMarks(std::size_t bottom) const {
     std::vector<double> marks{range.start, range.end};
     for (std::size_t k = bottom; k < bottom + span; ++k) {
         for (const RowPiece &piece : piecesOfRow[k - firstRow]) {
@@ -500,7 +562,7 @@ std::vector<double> RippleLegalizer::Impl::Window::getMarks(std::size_t bottom) 
     return marks;
 }
 
-bool RippleLegalizer::Impl::Window::cutAt(std::size_t bottom, double at) {
+bool RippleLegalizer::Window::cutAt(std::size_t bottom, double at) {
     split.lo = -inf;
     split.hi = inf;
     split.lefts.clear();
@@ -530,7 +592,7 @@ bool RippleLegalizer::Impl::Window::cutAt(std::size_t bottom, double at) {
     return split.lo <= split.hi + eps;
 }
 
-void RippleLegalizer::Impl::Window::reach(std::size_t i, double LocalCell::*push, double offset) {
+void RippleLegalizer::Window::reach(std::size_t i, double LocalCell::*push, double offset) {
     LocalCell &cell = cells[i];
     const bool isTouched =
         push == &LocalCell::towardRight ? split.hi + offset > cell.x : split.lo - offset < cell.x;
@@ -543,7 +605,7 @@ void RippleLegalizer::Impl::Window::reach(std::size_t i, double LocalCell::*push
     cell.*push = std::max(cell.*push, offset);
 }
 
-void RippleLegalizer::Impl::Window::measureReach() {
+void RippleLegalizer::Window::measureReach() {
     for (const std::size_t i : reached) {
         cells[i].towardRight = -inf;
         cells[i].towardLeft = -inf;
@@ -578,7 +640,7 @@ void RippleLegalizer::Impl::Window::measureReach() {
     reached.erase(repeated.begin(), repeated.end());
 }
 
-double RippleLegalizer::Impl::Window::getCostAt(double x) const {
+double RippleLegalizer::Window::getCostAt(double x) const {
     double cost = std::abs(x - wantedX);
     for (const std::size_t i : reached) {
         const LocalCell &cell = cells[i];
@@ -587,7 +649,7 @@ double RippleLegalizer::Impl::Window::getCostAt(double x) const {
     return cost;
 }
 
-double RippleLegalizer::Impl::Window::getCheapestX() const {
+double RippleLegalizer::Window::getCheapestX() const {
     struct Break {
         double at;
         double slopeChange;
@@ -633,8 +695,7 @@ double RippleLegalizer::Impl::Window::getCheapestX() const {
     return value < bestValue - eps ? split.hi : bestX;
 }
 
-std::vector<std::pair<std::uint32_t, double>> RippleLegalizer::Impl::Window::getMoves(
-    double x) const {
+std::vector<std::pair<std::uint32_t, double>> RippleLegalizer::Window::getMoves(double x) const {
     std::vector<std::pair<std::uint32_t, double>> moves;
     for (const std::size_t i : reached) {
         if (const double to = cells[i].getPushed(x); std::abs(to - cells[i].x) > eps) {
@@ -644,7 +705,7 @@ std::vector<std::pair<std::uint32_t, double>> RippleLegalizer::Impl::Window::get
     return moves;
 }
 
-void RippleLegalizer::Impl::Window::trySplit(std::size_t bottom, double limit, Insertion &best) {
+void RippleLegalizer::Window::trySplit(std::size_t bottom, double limit, Insertion &best) {
     const auto getClamped = [&](double x) {
         return std::max(split.lo, std::min(split.hi, x));
     };
@@ -669,7 +730,7 @@ void RippleLegalizer::Impl::Window::trySplit(std::size_t bottom, double limit, I
     }
 }
 
-void RippleLegalizer::Impl::Window::tryRow(std::size_t bottom, double limit, Insertion &best) {
+void RippleLegalizer::Window::tryRow(std::size_t bottom, double limit, Insertion &best) {
     if (getRowDistance(bottom) - largestGain > limit) {
         return;
     }
@@ -681,7 +742,7 @@ void RippleLegalizer::Impl::Window::tryRow(std::size_t bottom, double limit, Ins
     }
 }
 
-RippleLegalizer::Impl::Insertion RippleLegalizer::Impl::Window::getBestInsertion() {
+RippleLegalizer::Insertion RippleLegalizer::Window::getBestInsertion() {
     Insertion best;
     if (!isUsable) {
         return best;
@@ -707,7 +768,7 @@ RippleLegalizer::Impl::Insertion RippleLegalizer::Impl::Window::getBestInsertion
     return best;
 }
 
-void RippleLegalizer::Impl::commit(std::uint32_t t, const Insertion &best) {
+void RippleLegalizer::commit(std::uint32_t t, const Insertion &best) {
     for (const auto &[c, x] : best.moved) {
         xs[c] = x;
     }
@@ -724,7 +785,7 @@ void RippleLegalizer::Impl::commit(std::uint32_t t, const Insertion &best) {
     }
 }
 
-void RippleLegalizer::Impl::legalizeCells(std::vector<std::uint32_t> cells, Stats &stats) {
+void RippleLegalizer::legalizeCells(std::vector<std::uint32_t> cells, Stats &stats) {
     std::ranges::stable_sort(cells, [&](std::uint32_t a, std::uint32_t b) {
         return gx[a] < gx[b];
     });
@@ -753,7 +814,7 @@ void RippleLegalizer::Impl::legalizeCells(std::vector<std::uint32_t> cells, Stat
     }
 }
 
-std::size_t RippleLegalizer::Impl::getSlot(std::size_t row, std::uint32_t cell) const {
+std::size_t RippleLegalizer::getSlot(std::size_t row, std::uint32_t cell) const {
     const std::vector<std::uint32_t> &list = rowCells[row];
     auto it = std::ranges::lower_bound(list, xs[cell] - eps, {}, [&](std::uint32_t c) {
         return xs[c];
@@ -764,7 +825,7 @@ std::size_t RippleLegalizer::Impl::getSlot(std::size_t row, std::uint32_t cell) 
     return static_cast<std::size_t>(it - list.begin());
 }
 
-std::size_t RippleLegalizer::Impl::matchDisplacement() {
+std::size_t RippleLegalizer::matchDisplacement() {
     std::map<std::tuple<double, double, int>, std::vector<std::uint32_t>> types;
     for (std::uint32_t c = 0; c < design.cells.size(); ++c) {
         if (small[c] != 0 && placed[c] != 0) {
@@ -895,7 +956,7 @@ std::size_t RippleLegalizer::Impl::matchDisplacement() {
     return moved;
 }
 
-bool RippleLegalizer::Impl::refineFixedOrder() {
+bool RippleLegalizer::refineFixedOrder() {
     std::vector<std::size_t> nodeOf(design.cells.size(), 0);
     std::vector<std::uint32_t> cellOf{none};
     for (std::uint32_t c = 0; c < design.cells.size(); ++c) {
@@ -980,7 +1041,7 @@ bool RippleLegalizer::Impl::refineFixedOrder() {
     return true;
 }
 
-double RippleLegalizer::Impl::getHpwl() const {
+double RippleLegalizer::getHpwl() const {
     return getNetHpwl(
         design.nets.size(),
         [this](std::size_t n) {
@@ -991,8 +1052,7 @@ double RippleLegalizer::Impl::getHpwl() const {
         });
 }
 
-void RippleLegalizer::Impl::recordStage(const std::string &name, double seconds,
-                                        Stats &stats) const {
+void RippleLegalizer::recordStage(const std::string &name, double seconds, Stats &stats) const {
     StageResult result{.name = name,
                        .displacement = 0.0,
                        .maxDisplacement = 0.0,
@@ -1008,7 +1068,7 @@ void RippleLegalizer::Impl::recordStage(const std::string &name, double seconds,
     stats.stages.push_back(result);
 }
 
-void RippleLegalizer::Impl::writeFrame(const std::string &note, std::size_t step) const {
+void RippleLegalizer::writeFrame(const std::string &note, std::size_t step) const {
     if (!design.onFrame) {
         return;
     }
@@ -1018,10 +1078,10 @@ void RippleLegalizer::Impl::writeFrame(const std::string &note, std::size_t step
     info.numSteps = xs.size();
     info.hpwl = getHpwl();
     info.mandatory = true;
-    design.offerFrame(xs, ys, info);
+    design.onFrame({xs.begin(), xs.end()}, {ys.begin(), ys.end()}, info);
 }
 
-Stats RippleLegalizer::Impl::run(const RipplelgOptions &options) {
+Stats RippleLegalizer::run(const RipplelgOptions &options) {
     ScopedTimer timer("ripplelg");
     opts = options;
     Stats stats;
@@ -1109,16 +1169,12 @@ Stats RippleLegalizer::Impl::run(const RipplelgOptions &options) {
     return stats;
 }
 
-RippleLegalizer::RippleLegalizer(Design &design) : pImpl(std::make_unique<Impl>(design)) {}
-
-RippleLegalizer::~RippleLegalizer() = default;
-
-RippleLegalizer::RippleLegalizer(RippleLegalizer &&) noexcept = default;
-
-RippleLegalizer &RippleLegalizer::operator=(RippleLegalizer &&) noexcept = default;
-
-void RippleLegalizer::legalize(const RipplelgOptions &options) {
-    report(pImpl->run(options));
+Solution runRipplelg(const ktDM &db, const RipplelgOptions &options, const ProgressHooks &hooks) {
+    Design design = copyDesign(db);
+    design.onFrame = hooks.onFrame;
+    RippleLegalizer legalizer(design);
+    report(legalizer.run(options));
+    return {.positions = design.getPositions()};
 }
 
 }  // namespace ktplace::ripplelg

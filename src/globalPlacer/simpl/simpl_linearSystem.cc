@@ -1,4 +1,4 @@
-#include "globalPlacer/simpl/simpl_lss.h"
+#include "globalPlacer/simpl/simpl_linearSystem.h"
 
 #include "util/kt_parallel.h"
 

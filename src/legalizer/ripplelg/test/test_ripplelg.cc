@@ -5,7 +5,7 @@
 
 #include "datamodel/kt_configMgr.h"
 #include "datamodel/kt_dm.h"
-#include "legalizer/ripplelg/ripplelg_dm.h"
+#include "legalizer/ripplelg/ripplelg.h"
 
 #include <boost/test/unit_test.hpp>
 #include <cmath>

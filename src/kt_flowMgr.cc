@@ -8,14 +8,14 @@
 #include "datamodel/kt_configMgr.h"
 #include "datamodel/kt_dm.h"
 #include "datamodel/kt_solution.h"
-#include "detailPlacer/fastdp/fastdp_dm.h"
-#include "globalPlacer/kraftwerk2/kraftwerk2_dm.h"
-#include "globalPlacer/ntuplace1/ntuplace1_dm.h"
-#include "globalPlacer/simpl/simpl_dm.h"
-#include "legalizer/abacus/abacus_dm.h"
-#include "legalizer/multirow/multirow_dm.h"
-#include "legalizer/ripplelg/ripplelg_dm.h"
-#include "legalizer/tetris/tetris_dm.h"
+#include "detailPlacer/fastdp/fastdp.h"
+#include "globalPlacer/kraftwerk2/kraftwerk2.h"
+#include "globalPlacer/ntuplace1/ntuplace1.h"
+#include "globalPlacer/simpl/simpl.h"
+#include "legalizer/abacus/abacus.h"
+#include "legalizer/multirow/multirow.h"
+#include "legalizer/ripplelg/ripplelg.h"
+#include "legalizer/tetris/tetris.h"
 #include "tcl/kt_tclMgr.h"
 #include "util/kt_log.h"
 #include "util/kt_reportTable.h"
@@ -42,7 +42,16 @@ namespace {
 
 template <auto place, typename Options>
 Solution run(const ktDM &db, const ProgressHooks &hooks) {
-    return place(db, loadOptions<Options>(), hooks);
+    const auto options = loadOptions<Options>();
+    const std::size_t movable = db.getNumMovableCells();
+    ktlog.beginStep(std::string(toString(Options::component)));
+    ktlog.echo(
+        "database built from ktDM {:08x}: {} cells ({} movable, {} fixed), {} nets, {} pins, {} "
+        "rows",
+        db.getChecksum(), db.getNumCells(), movable, db.getNumCells() - movable, db.getNumNets(),
+        db.getNumPins(), db.getNumRows());
+    reportOptions(options);
+    return place(db, options, hooks);
 }
 
 struct AlgorithmEntry {

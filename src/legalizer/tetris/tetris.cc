@@ -1,8 +1,14 @@
-#include "legalizer/tetris/tetris_legalizer.h"
+#include "legalizer/tetris/tetris.h"
 
+#include "datamodel/kt_dm.h"
+#include "datamodel/kt_graph.h"
 #include "datamodel/kt_hpwl.h"
-#include "legalizer/kt_rowSpace.h"
+#include "datamodel/kt_rows.h"
+#include "datamodel/kt_solution.h"
+#include "geometry/kt_geometry.h"
+#include "legalizer/tetris/tetris_options.h"
 #include "util/kt_log.h"
+#include "util/kt_packedLists.h"
 #include "util/kt_reportTable.h"
 #include "util/kt_scopedTimer.h"
 
@@ -11,7 +17,6 @@
 #include <cstddef>
 #include <format>
 #include <limits>
-#include <memory>
 #include <numeric>
 #include <string>
 #include <vector>
@@ -19,6 +24,81 @@
 namespace ktplace::tetris {
 
 namespace {
+
+constexpr std::size_t noSlot = std::numeric_limits<std::size_t>::max();
+
+struct Cells {
+    std::vector<std::size_t> id;
+    std::vector<double> x;
+    std::vector<double> y;
+    std::vector<double> width;
+    std::vector<double> height;
+    std::vector<int> region;
+
+    [[nodiscard]] std::size_t size() const noexcept {
+        return id.size();
+    }
+};
+
+struct NetPin {
+    std::size_t slot = noSlot;
+    Point offset;
+    Point fixedPosition;
+};
+
+struct Design {
+    Cells cells;
+    PackedLists<NetPin> nets;
+    std::vector<Point> positions;
+    std::vector<BBox> fixedBoxes;
+    std::vector<Row> rows;
+    FrameHook onFrame;
+
+    [[nodiscard]] std::vector<Point> getPositions() const {
+        std::vector<Point> placed = positions;
+        for (std::size_t i = 0; i < cells.size(); ++i) {
+            placed[cells.id[i]] = Point(cells.x[i], cells.y[i]);
+        }
+        return placed;
+    }
+};
+
+Design copyDesign(const ktDM &db) {
+    Design design;
+    const Graph &graph = db.getGraph();
+    std::vector<std::size_t> slotOf(graph.getNumCells(), noSlot);
+    for (std::size_t v = 0; v < graph.getNumCells(); ++v) {
+        const Vertex &cell = graph.getCell(v);
+        design.positions.push_back(cell.position);
+        if (cell.isFixed) {
+            design.fixedBoxes.push_back(
+                BBox::of(cell.position.x, cell.position.y, cell.width, cell.height));
+        } else if (!cell.isTerminal) {
+            slotOf[v] = design.cells.size();
+            design.cells.id.push_back(v);
+            design.cells.x.push_back(cell.position.x);
+            design.cells.y.push_back(cell.position.y);
+            design.cells.width.push_back(cell.width);
+            design.cells.height.push_back(cell.height);
+            design.cells.region.push_back(db.getRegionOf(v));
+        }
+    }
+    design.rows = db.getFencedRows();
+    std::vector<NetPin> pins;
+    for (std::size_t n = 0; n < graph.getNumNets(); ++n) {
+        pins.clear();
+        for (const std::size_t pinId : graph.getNetPins(n)) {
+            const Pin &pin = graph.getPin(pinId);
+            const Point &origin = graph.getCell(pin.cellId).position;
+            pins.push_back(
+                {.slot = slotOf[pin.cellId],
+                 .offset = pin.offset,
+                 .fixedPosition = Point(origin.x + pin.offset.x, origin.y + pin.offset.y)});
+        }
+        design.nets.add(pins);
+    }
+    return design;
+}
 
 constexpr double eps = 1e-9;
 constexpr std::size_t noRow = std::numeric_limits<std::size_t>::max();
@@ -85,9 +165,9 @@ void report(const Stats &s) {
 
 }  // namespace
 
-class TetrisLegalizer::Impl {
+class TetrisLegalizer {
 public:
-    explicit Impl(Design &d) : design(d) {}
+    explicit TetrisLegalizer(Design &d) : design(d) {}
 
     Stats run(const TetrisOptions &options);
 
@@ -110,14 +190,14 @@ private:
     std::vector<RowTrack> rows;
 };
 
-std::vector<RowTrack> TetrisLegalizer::Impl::buildRows() const {
+std::vector<RowTrack> TetrisLegalizer::buildRows() const {
     std::vector<RowTrack> out;
     for (const Row &info : design.rows) {
         RowTrack track;
         track.y = info.coordinate;
         track.height = info.height;
         track.sitePitch = info.sitePitch > 0.0 ? info.sitePitch : 1.0;
-        for (const Subrow &open : rowspace::getFreeSubrows(info, design.fixedBoxes, eps)) {
+        for (const Subrow &open : getFreeSubrows(info, design.fixedBoxes, eps)) {
             track.segments.push_back({.x = open.x, .region = open.region, .gaps = {open.x}});
         }
         if (!track.segments.empty()) {
@@ -128,7 +208,7 @@ std::vector<RowTrack> TetrisLegalizer::Impl::buildRows() const {
     return out;
 }
 
-std::vector<std::size_t> TetrisLegalizer::Impl::getOrder(double widthFactor) const {
+std::vector<std::size_t> TetrisLegalizer::getOrder(double widthFactor) const {
     const Cells &cells = design.cells;
     std::vector<double> key(cells.size());
     for (std::size_t i = 0; i < cells.size(); ++i) {
@@ -142,7 +222,7 @@ std::vector<std::size_t> TetrisLegalizer::Impl::getOrder(double widthFactor) con
     return order;
 }
 
-std::size_t TetrisLegalizer::Impl::getHomeRow(double y) const {
+std::size_t TetrisLegalizer::getHomeRow(double y) const {
     const auto above = std::ranges::lower_bound(rows, y, {}, &RowTrack::y);
     const auto k = static_cast<std::size_t>(above - rows.begin());
     if (k == rows.size()) {
@@ -154,8 +234,8 @@ std::size_t TetrisLegalizer::Impl::getHomeRow(double y) const {
     return k;
 }
 
-void TetrisLegalizer::Impl::tryRow(std::size_t row, std::size_t cell, double boundary,
-                                   double yWeight, bool nearest, Candidate &best) const {
+void TetrisLegalizer::tryRow(std::size_t row, std::size_t cell, double boundary, double yWeight,
+                             bool nearest, Candidate &best) const {
     const RowTrack &track = rows[row];
     const Cells &cells = design.cells;
     if (cells.height[cell] > track.height + eps) {
@@ -195,8 +275,8 @@ void TetrisLegalizer::Impl::tryRow(std::size_t row, std::size_t cell, double bou
     }
 }
 
-void TetrisLegalizer::Impl::tryNearest(std::size_t row, std::size_t cell, double rowCost,
-                                       Candidate &best) const {
+void TetrisLegalizer::tryNearest(std::size_t row, std::size_t cell, double rowCost,
+                                 Candidate &best) const {
     const RowTrack &track = rows[row];
     const Cells &cells = design.cells;
     const double pitch = track.sitePitch;
@@ -222,8 +302,8 @@ void TetrisLegalizer::Impl::tryNearest(std::size_t row, std::size_t cell, double
     }
 }
 
-Candidate TetrisLegalizer::Impl::findSite(std::size_t cell, double boundary, double yWeight,
-                                          bool nearest) const {
+Candidate TetrisLegalizer::findSite(std::size_t cell, double boundary, double yWeight,
+                                    bool nearest) const {
     Candidate best;
     const double y = design.cells.y[cell];
     const std::size_t home = getHomeRow(y);
@@ -250,7 +330,7 @@ Candidate TetrisLegalizer::Impl::findSite(std::size_t cell, double boundary, dou
     return best;
 }
 
-void TetrisLegalizer::Impl::occupy(const Candidate &site, double width) {
+void TetrisLegalizer::occupy(const Candidate &site, double width) {
     std::vector<Interval> &gaps = rows[site.row].segments[site.segment].gaps;
     const Interval gap = gaps[site.gap];
     std::vector<Interval> rest;
@@ -264,8 +344,8 @@ void TetrisLegalizer::Impl::occupy(const Candidate &site, double width) {
     gaps.insert(at, rest.begin(), rest.end());
 }
 
-double TetrisLegalizer::Impl::getHpwlOf(const std::vector<double> &xs,
-                                        const std::vector<double> &ys) const {
+double TetrisLegalizer::getHpwlOf(const std::vector<double> &xs,
+                                  const std::vector<double> &ys) const {
     return getNetHpwl(
         design.nets.size(),
         [this](std::size_t n) {
@@ -278,8 +358,8 @@ double TetrisLegalizer::Impl::getHpwlOf(const std::vector<double> &xs,
         });
 }
 
-void TetrisLegalizer::Impl::writeFrame(const std::vector<double> &xs, const std::vector<double> &ys,
-                                       const std::string &note, std::size_t step) const {
+void TetrisLegalizer::writeFrame(const std::vector<double> &xs, const std::vector<double> &ys,
+                                 const std::string &note, std::size_t step) const {
     const Cells &cells = design.cells;
     FrameInfo info;
     info.note = note;
@@ -288,10 +368,20 @@ void TetrisLegalizer::Impl::writeFrame(const std::vector<double> &xs, const std:
     info.hpwl = getHpwlOf(xs, ys);
     info.hpwlInitial = getHpwlOf(cells.x, cells.y);
     info.mandatory = true;
-    design.offerFrame(xs, ys, info);
+    std::vector<float> frameX;
+    std::vector<float> frameY;
+    for (const Point &position : design.positions) {
+        frameX.push_back(static_cast<float>(position.x));
+        frameY.push_back(static_cast<float>(position.y));
+    }
+    for (std::size_t i = 0; i < design.cells.size(); ++i) {
+        frameX[design.cells.id[i]] = static_cast<float>(xs[i]);
+        frameY[design.cells.id[i]] = static_cast<float>(ys[i]);
+    }
+    design.onFrame(frameX, frameY, info);
 }
 
-Stats TetrisLegalizer::Impl::run(const TetrisOptions &options) {
+Stats TetrisLegalizer::run(const TetrisOptions &options) {
     ScopedTimer timer("tetris");
     Cells &cells = design.cells;
     Stats stats;
@@ -347,12 +437,12 @@ Stats TetrisLegalizer::Impl::run(const TetrisOptions &options) {
     return stats;
 }
 
-TetrisLegalizer::TetrisLegalizer(Design &design) : pImpl(std::make_unique<Impl>(design)) {}
-
-TetrisLegalizer::~TetrisLegalizer() = default;
-
-void TetrisLegalizer::legalize(const TetrisOptions &options) {
-    report(pImpl->run(options));
+Solution runTetris(const ktDM &db, const TetrisOptions &options, const ProgressHooks &hooks) {
+    Design design = copyDesign(db);
+    design.onFrame = hooks.onFrame;
+    TetrisLegalizer legalizer(design);
+    report(legalizer.run(options));
+    return {.positions = design.getPositions()};
 }
 
 }  // namespace ktplace::tetris

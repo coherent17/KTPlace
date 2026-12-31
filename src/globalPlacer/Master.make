@@ -1,3 +1,2 @@
-SRCS := simpl/simpl_placer.cc simpl/simpl_dm.cc simpl/simpl_lal.cc simpl/simpl_lss.cc \
-        ntuplace1/ntuplace1_placer.cc ntuplace1/ntuplace1_dm.cc \
-        kraftwerk2/kraftwerk2_placer.cc kraftwerk2/kraftwerk2_dm.cc
+SRCS := simpl/simpl.cc simpl/simpl_design.cc simpl/simpl_lookAheadLegalizer.cc \
+        simpl/simpl_linearSystem.cc ntuplace1/ntuplace1.cc kraftwerk2/kraftwerk2.cc
