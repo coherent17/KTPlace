@@ -1,7 +1,10 @@
 #include "globalPlacer/kraftwerk2/kraftwerk2_placer.h"
 
 #include "datamodel/kt_hpwl.h"
-#include "globalPlacer/kraftwerk2/kraftwerk2_potential.h"
+#include "globalPlacer/kraftwerk2/kraftwerk2_grid.h"
+#include "solver/kt_conjugateGradient.h"
+#include "solver/kt_poissonSolver.h"
+#include "solver/kt_sparseSystem.h"
 #include "util/kt_log.h"
 #include "util/kt_parallel.h"
 #include "util/kt_reportTable.h"
@@ -15,8 +18,6 @@
 #include <limits>
 #include <memory>
 #include <numeric>
-#include <oneapi/tbb/blocked_range.h>
-#include <oneapi/tbb/parallel_for.h>
 #include <oneapi/tbb/parallel_invoke.h>
 #include <string>
 #include <vector>
@@ -25,179 +26,12 @@ namespace ktplace::kraftwerk2 {
 
 namespace {
 
-struct System {
-    std::vector<std::size_t> rowStart;
-    std::vector<std::uint32_t> col;
-    std::vector<double> val;
-    std::vector<double> diag;
-    std::vector<double> rhs;
-
-    void multiply(const std::vector<double> &in, std::vector<double> &out) const {
-        parallelFor(diag.size(), [&](std::size_t i) {
-            double sum = diag[i] * in[i];
-            for (std::size_t e = rowStart[i]; e < rowStart[i + 1]; ++e) {
-                sum += val[e] * in[col[e]];
-            }
-            out[i] = sum;
-        });
-    }
-};
+using solver::PoissonSolver;
+using solver::SparseSystem;
 
 struct PinRef {
     std::uint32_t net = 0;
     std::uint32_t pin = 0;
-};
-
-void solve(const System &sys, std::vector<double> &x, double tolerance, std::size_t maxIterations) {
-    const std::size_t m = x.size();
-    std::vector<double> r(m);
-    std::vector<double> z(m);
-    std::vector<double> ap(m);
-    sys.multiply(x, ap);
-    parallelFor(m, [&](std::size_t i) {
-        r[i] = sys.rhs[i] - ap[i];
-        z[i] = r[i] / sys.diag[i];
-    });
-    const double rhsNorm = std::sqrt(getDot(sys.rhs, sys.rhs));
-    if (!(rhsNorm > 0.0)) {
-        return;
-    }
-    std::vector<double> p = z;
-    double rho = getDot(r, z);
-    double residual = std::sqrt(getDot(r, r)) / rhsNorm;
-    for (std::size_t it = 0; it < maxIterations && residual > tolerance; ++it) {
-        sys.multiply(p, ap);
-        const double pap = getDot(p, ap);
-        if (!(pap > 0.0)) {
-            return;
-        }
-        const double alpha = rho / pap;
-        parallelFor(m, [&](std::size_t i) {
-            x[i] += alpha * p[i];
-            r[i] -= alpha * ap[i];
-            z[i] = r[i] / sys.diag[i];
-        });
-        residual = std::sqrt(getDot(r, r)) / rhsNorm;
-        const double next = getDot(r, z);
-        if (!(next > 0.0)) {
-            return;
-        }
-        const double beta = next / rho;
-        parallelFor(m, [&](std::size_t i) {
-            p[i] = z[i] + beta * p[i];
-        });
-        rho = next;
-    }
-}
-
-struct BinGrid {
-    BBox region;
-    std::size_t nx = 1;
-    std::size_t ny = 1;
-    double binWidth = 1.0;
-    double binHeight = 1.0;
-
-    BinGrid(const BBox &area, std::size_t columns, std::size_t rows)
-        : region(area),
-          nx(columns),
-          ny(rows),
-          binWidth(area.getWidth() / static_cast<double>(columns)),
-          binHeight(area.getHeight() / static_cast<double>(rows)) {}
-
-    [[nodiscard]] std::size_t size() const noexcept {
-        return nx * ny;
-    }
-    [[nodiscard]] double getBinArea() const noexcept {
-        return binWidth * binHeight;
-    }
-
-    [[nodiscard]] std::size_t getIndex(double v, double origin, double size,
-                                       std::size_t count) const {
-        return std::min(count - 1, static_cast<std::size_t>(std::max(0.0, (v - origin) / size)));
-    }
-
-    template <typename Add>
-    void rasterizeRow(const BBox &clipped, std::size_t j, Add add) const {
-        const double by0 = region.lowerLeft.y + static_cast<double>(j) * binHeight;
-        const double h =
-            std::min(clipped.upperRight.y, by0 + binHeight) - std::max(clipped.lowerLeft.y, by0);
-        if (!(h > 0.0)) {
-            return;
-        }
-        const std::size_t i0 = getIndex(clipped.lowerLeft.x, region.lowerLeft.x, binWidth, nx);
-        const std::size_t i1 = getIndex(clipped.upperRight.x, region.lowerLeft.x, binWidth, nx);
-        for (std::size_t i = i0; i <= i1; ++i) {
-            const double bx0 = region.lowerLeft.x + static_cast<double>(i) * binWidth;
-            const double w =
-                std::min(clipped.upperRight.x, bx0 + binWidth) - std::max(clipped.lowerLeft.x, bx0);
-            if (w > 0.0) {
-                add(j * nx + i, w * h);
-            }
-        }
-    }
-
-    template <typename Add>
-    void rasterize(const BBox &box, Add add) const {
-        const BBox clipped = region.getIntersection(box);
-        if (!(clipped.upperRight.x > clipped.lowerLeft.x) ||
-            !(clipped.upperRight.y > clipped.lowerLeft.y)) {
-            return;
-        }
-        const std::size_t j0 = getIndex(clipped.lowerLeft.y, region.lowerLeft.y, binHeight, ny);
-        const std::size_t j1 = getIndex(clipped.upperRight.y, region.lowerLeft.y, binHeight, ny);
-        for (std::size_t j = j0; j <= j1; ++j) {
-            rasterizeRow(clipped, j, add);
-        }
-    }
-
-    template <typename BoxOf, typename WeightOf>
-    void accumulate(std::size_t count, BoxOf boxOf, WeightOf weightOf,
-                    std::vector<double> &grid) const {
-        std::vector<BBox> clipped(count, BBox(Point(0.0, 0.0), Point(0.0, 0.0)));
-        std::vector<std::size_t> firstRow(count, 0);
-        std::vector<std::size_t> lastRow(count, 0);
-        std::vector<char> inside(count, 0);
-        parallelFor(count, [&](std::size_t b) {
-            clipped[b] = region.getIntersection(boxOf(b));
-            if (clipped[b].upperRight.x > clipped[b].lowerLeft.x &&
-                clipped[b].upperRight.y > clipped[b].lowerLeft.y) {
-                inside[b] = 1;
-                firstRow[b] = getIndex(clipped[b].lowerLeft.y, region.lowerLeft.y, binHeight, ny);
-                lastRow[b] = getIndex(clipped[b].upperRight.y, region.lowerLeft.y, binHeight, ny);
-            }
-        });
-        std::vector<std::size_t> rowStart(ny + 1, 0);
-        for (std::size_t b = 0; b < count; ++b) {
-            if (inside[b] != 0) {
-                for (std::size_t j = firstRow[b]; j <= lastRow[b]; ++j) {
-                    ++rowStart[j + 1];
-                }
-            }
-        }
-        std::partial_sum(rowStart.begin(), rowStart.end(), rowStart.begin());
-        std::vector<std::size_t> members(rowStart.back());
-        std::vector<std::size_t> cursor(rowStart.begin(), rowStart.end() - 1);
-        for (std::size_t b = 0; b < count; ++b) {
-            if (inside[b] != 0) {
-                for (std::size_t j = firstRow[b]; j <= lastRow[b]; ++j) {
-                    members[cursor[j]++] = b;
-                }
-            }
-        }
-        tbb::parallel_for(tbb::blocked_range<std::size_t>(0, ny, 1),
-                          [&](const tbb::blocked_range<std::size_t> &range) {
-                              for (std::size_t j = range.begin(); j < range.end(); ++j) {
-                                  for (std::size_t e = rowStart[j]; e < rowStart[j + 1]; ++e) {
-                                      const std::size_t b = members[e];
-                                      const double weight = weightOf(b);
-                                      rasterizeRow(clipped[b], j,
-                                                   [&](std::size_t bin, double area) {
-                                                       grid[bin] += weight * area;
-                                                   });
-                                  }
-                              }
-                          });
-    }
 };
 
 struct Density {
@@ -213,6 +47,13 @@ struct Progress {
     double weightScale = 0.0;
 };
 
+struct Spreading {
+    std::vector<Progress> progress;
+    std::size_t iterations = 0;
+    double overlap = 1.0;
+    bool converged = false;
+};
+
 }  // namespace
 
 class Kraftwerk2Placer::Impl {
@@ -224,9 +65,19 @@ public:
 private:
     [[nodiscard]] double getPinCoordinate(const NetPin &pin, bool horizontal) const;
     void indexPins();
-    void buildSystem(bool horizontal, bool withRhs, System &sys) const;
+    void buildSystem(bool horizontal, bool withRhs, SparseSystem &sys) const;
     void placeInitially();
     void clampToDie();
+    void solveSystems(std::vector<double> &x, std::vector<double> &y) const;
+    void measureCells();
+    void buildGrids();
+    [[nodiscard]] double getModuleDensity(double area) const;
+    [[nodiscard]] double getTotalDemand() const;
+    void setModuleDensities();
+    [[nodiscard]] Spreading spread();
+    void solveMove(const Density &density, std::vector<double> &dx, std::vector<double> &dy);
+    [[nodiscard]] double moveCells(const std::vector<double> &dx, const std::vector<double> &dy);
+    void report(const Spreading &spreading, double seconds) const;
     [[nodiscard]] double getHpwl() const;
     [[nodiscard]] double getOverlap() const;
     [[nodiscard]] std::vector<double> getSupply(const std::vector<double> &demand) const;
@@ -235,12 +86,19 @@ private:
 
     Design &d;
     Kraftwerk2Options opts;
-    std::unique_ptr<Potential> potential;
+    std::unique_ptr<PoissonSolver> potential;
     std::unique_ptr<BinGrid> densityGrid;
     std::unique_ptr<BinGrid> overlapGrid;
     std::vector<double> moduleDensity;
     std::vector<double> fixedDemand;
     std::vector<double> fixedCover;
+    std::vector<double> fixedInside;
+    std::vector<double> moveWeight;
+    SparseSystem sysX;
+    SparseSystem sysY;
+    double averageArea = 1.0;
+    double averageSize = 1.0;
+    double targetMovement = 1.0;
     double supplyDensity = 1.0;
     std::vector<std::size_t> netPinStart;
     std::vector<std::size_t> cellPinStart;
@@ -283,7 +141,7 @@ void Kraftwerk2Placer::Impl::indexPins() {
     }
 }
 
-void Kraftwerk2Placer::Impl::buildSystem(bool horizontal, bool withRhs, System &sys) const {
+void Kraftwerk2Placer::Impl::buildSystem(bool horizontal, bool withRhs, SparseSystem &sys) const {
     const std::size_t m = d.cells.size();
     const std::size_t numNets = d.nets.size();
     std::vector<double> coord(netPinStart.back());
@@ -336,21 +194,21 @@ void Kraftwerk2Placer::Impl::buildSystem(bool horizontal, bool withRhs, System &
             }
         }
     };
-    sys.rowStart.assign(m + 1, 0);
+    sys.rowPtr.assign(m + 1, 0);
     parallelFor(m, [&](std::size_t i) {
         std::size_t count = 0;
         forEachEdge(i, [&](std::size_t slot, double, double) {
             count += slot != noSlot ? 1 : 0;
         });
-        sys.rowStart[i + 1] = count;
+        sys.rowPtr[i + 1] = count;
     });
-    std::partial_sum(sys.rowStart.begin(), sys.rowStart.end(), sys.rowStart.begin());
-    sys.col.resize(sys.rowStart.back());
-    sys.val.resize(sys.rowStart.back());
+    std::partial_sum(sys.rowPtr.begin(), sys.rowPtr.end(), sys.rowPtr.begin());
+    sys.col.resize(sys.rowPtr.back());
+    sys.val.resize(sys.rowPtr.back());
     sys.diag.assign(m, 0.0);
     sys.rhs.assign(m, 0.0);
     parallelFor(m, [&](std::size_t i) {
-        std::size_t entry = sys.rowStart[i];
+        std::size_t entry = sys.rowPtr[i];
         double diag = 0.0;
         double rhs = 0.0;
         forEachEdge(i, [&](std::size_t slot, double w, double pull) {
@@ -377,6 +235,10 @@ void Kraftwerk2Placer::Impl::clampToDie() {
     });
 }
 
+void Kraftwerk2Placer::Impl::solveSystems(std::vector<double> &x, std::vector<double> &y) const {
+    solver::solveBothAxes(sysX, x, sysY, y, opts.cgTol, opts.cgMaxIter);
+}
+
 void Kraftwerk2Placer::Impl::placeInitially() {
     Cells &cells = d.cells;
     const Point center = d.die.getCenter();
@@ -385,8 +247,6 @@ void Kraftwerk2Placer::Impl::placeInitially() {
         cells.y[i] = center.y - cells.height[i] / 2.0;
     }
     for (std::size_t it = 0; it < opts.initIters; ++it) {
-        System sysX;
-        System sysY;
         tbb::parallel_invoke(
             [&] {
                 buildSystem(true, true, sysX);
@@ -394,18 +254,12 @@ void Kraftwerk2Placer::Impl::placeInitially() {
             [&] {
                 buildSystem(false, true, sysY);
             });
-        for (System *sys : {&sysX, &sysY}) {
+        for (SparseSystem *sys : {&sysX, &sysY}) {
             for (double &value : sys->diag) {
                 value = std::max(value, 1e-12);
             }
         }
-        tbb::parallel_invoke(
-            [&] {
-                solve(sysX, cells.x, opts.cgTol, opts.cgMaxIter);
-            },
-            [&] {
-                solve(sysY, cells.y, opts.cgTol, opts.cgMaxIter);
-            });
+        solveSystems(cells.x, cells.y);
         clampToDie();
     }
 }
@@ -541,45 +395,37 @@ void Kraftwerk2Placer::Impl::writeFrame(const std::string &note, std::size_t ste
     d.offerFrame(d.cells.x, d.cells.y, info);
 }
 
-void Kraftwerk2Placer::Impl::place(const Kraftwerk2Options &options) {
-    ScopedTimer timer("kraftwerk2");
-    opts = options;
-    Cells &cells = d.cells;
-    const std::size_t m = cells.size();
-    if (m == 0 || !(d.die.getWidth() > 0.0) || !(d.die.getHeight() > 0.0)) {
-        return;
-    }
+void Kraftwerk2Placer::Impl::measureCells() {
+    const Cells &cells = d.cells;
     double areaSum = 0.0;
     double widthSum = 0.0;
     double heightSum = 0.0;
-    for (std::size_t i = 0; i < m; ++i) {
+    for (std::size_t i = 0; i < cells.size(); ++i) {
         areaSum += cells.width[i] * cells.height[i];
         widthSum += cells.width[i];
         heightSum += cells.height[i];
     }
-    const double averageArea = areaSum / static_cast<double>(m);
-    floorX = std::max(1e-9, widthSum / static_cast<double>(m));
-    floorY = std::max(1e-9, heightSum / static_cast<double>(m));
-    const double averageSize = (floorX + floorY) / 2.0;
+    const auto count = static_cast<double>(cells.size());
+    averageArea = areaSum / count;
+    floorX = std::max(1e-9, widthSum / count);
+    floorY = std::max(1e-9, heightSum / count);
+    averageSize = (floorX + floorY) / 2.0;
+    targetMovement = opts.targetMovement > 0.0 ? opts.targetMovement : averageSize;
+}
 
-    indexPins();
-    placeInitially();
-    hpwlInitial = getHpwl();
-    writeFrame("Initial placement", 0, 1.0);
-
-    const auto autoBins = static_cast<std::size_t>(std::sqrt(static_cast<double>(m)) / 2.0);
-    potential = std::make_unique<Potential>(
+void Kraftwerk2Placer::Impl::buildGrids() {
+    const auto autoBins =
+        static_cast<std::size_t>(std::sqrt(static_cast<double>(d.cells.size())) / 2.0);
+    potential = std::make_unique<PoissonSolver>(
         d.die,
         opts.binsPerAxis > 0 ? opts.binsPerAxis : std::clamp<std::size_t>(autoBins, 16, 512));
-    const std::size_t n = potential->getBins();
-    densityGrid = std::make_unique<BinGrid>(d.die, n, n);
-    const double chipArea = d.die.getArea();
-    const auto overlapBins = [&](double length) {
+    densityGrid = std::make_unique<BinGrid>(d.die, potential->getBins(), potential->getBins());
+    const auto getOverlapBins = [this](double length) {
         return std::clamp<std::size_t>(static_cast<std::size_t>(length / averageSize), 1, 2048);
     };
-    overlapGrid = std::make_unique<BinGrid>(d.die, overlapBins(d.die.getWidth()),
-                                            overlapBins(d.die.getHeight()));
-    std::vector<double> fixedInside(d.fixedBoxes.size(), 0.0);
+    overlapGrid = std::make_unique<BinGrid>(d.die, getOverlapBins(d.die.getWidth()),
+                                            getOverlapBins(d.die.getHeight()));
+    fixedInside.assign(d.fixedBoxes.size(), 0.0);
     fixedCover.assign(overlapGrid->size(), 0.0);
     for (std::size_t f = 0; f < d.fixedBoxes.size(); ++f) {
         overlapGrid->rasterize(d.fixedBoxes[f], [&](std::size_t b, double area) {
@@ -587,139 +433,137 @@ void Kraftwerk2Placer::Impl::place(const Kraftwerk2Options &options) {
             fixedInside[f] += area;
         });
     }
+}
+
+double Kraftwerk2Placer::Impl::getModuleDensity(double area) const {
     const double largeArea = opts.largeModuleArea * averageArea;
-    const auto getModuleDensity = [&](double area) {
-        if (area < largeArea || !(area > 0.0)) {
-            return 1.0;
-        }
-        return std::sqrt(largeArea / area) * (1.0 - supplyDensity) + supplyDensity;
-    };
-    const auto getTotalDemand = [&] {
-        double total = 0.0;
-        for (std::size_t i = 0; i < m; ++i) {
-            total += getModuleDensity(cells.width[i] * cells.height[i]) * cells.width[i] *
-                     cells.height[i];
-        }
-        for (std::size_t f = 0; f < d.fixedBoxes.size(); ++f) {
-            total += getModuleDensity(d.fixedBoxes[f].getArea()) * fixedInside[f];
-        }
-        return total;
-    };
+    if (area < largeArea || !(area > 0.0)) {
+        return 1.0;
+    }
+    return std::sqrt(largeArea / area) * (1.0 - supplyDensity) + supplyDensity;
+}
+
+double Kraftwerk2Placer::Impl::getTotalDemand() const {
+    const Cells &cells = d.cells;
+    double total = 0.0;
+    for (std::size_t i = 0; i < cells.size(); ++i) {
+        total +=
+            getModuleDensity(cells.width[i] * cells.height[i]) * cells.width[i] * cells.height[i];
+    }
+    for (std::size_t f = 0; f < d.fixedBoxes.size(); ++f) {
+        total += getModuleDensity(d.fixedBoxes[f].getArea()) * fixedInside[f];
+    }
+    return total;
+}
+
+void Kraftwerk2Placer::Impl::setModuleDensities() {
     if (opts.targetDensity > 0.0) {
         supplyDensity = std::min(1.0, opts.targetDensity);
     } else {
         supplyDensity = 1.0;
         for (int pass = 0; pass < 2; ++pass) {
-            supplyDensity = std::min(1.0, getTotalDemand() / chipArea);
+            supplyDensity = std::min(1.0, getTotalDemand() / d.die.getArea());
         }
     }
-    moduleDensity.assign(m, 1.0);
-    std::vector<double> moveWeight(m);
-    for (std::size_t i = 0; i < m; ++i) {
+    const Cells &cells = d.cells;
+    moduleDensity.resize(cells.size());
+    moveWeight.resize(cells.size());
+    for (std::size_t i = 0; i < cells.size(); ++i) {
         const double area = cells.width[i] * cells.height[i];
         moduleDensity[i] = getModuleDensity(area);
-        moveWeight[i] = (area / averageArea) / static_cast<double>(m);
+        moveWeight[i] = (area / averageArea) / static_cast<double>(cells.size());
     }
-    fixedDemand.assign(n * n, 0.0);
+    fixedDemand.assign(densityGrid->size(), 0.0);
     for (const BBox &box : d.fixedBoxes) {
         const double density = getModuleDensity(box.getArea());
         densityGrid->rasterize(box, [&](std::size_t b, double area) {
             fixedDemand[b] += density * area;
         });
     }
-    const double targetMovement = opts.targetMovement > 0.0 ? opts.targetMovement : averageSize;
+}
 
-    std::vector<Progress> progress;
+void Kraftwerk2Placer::Impl::solveMove(const Density &density, std::vector<double> &dx,
+                                       std::vector<double> &dy) {
+    potential->solve(density.charge);
+    tbb::parallel_invoke(
+        [&] {
+            buildSystem(true, false, sysX);
+        },
+        [&] {
+            buildSystem(false, false, sysY);
+        });
+    const Cells &cells = d.cells;
+    parallelFor(cells.size(), [&](std::size_t i) {
+        const Point gradient = potential->getGradient(
+            Point(cells.x[i] + cells.width[i] / 2.0, cells.y[i] + cells.height[i] / 2.0));
+        sysX.diag[i] += moveWeight[i];
+        sysY.diag[i] += moveWeight[i];
+        sysX.rhs[i] = -moveWeight[i] * gradient.x;
+        sysY.rhs[i] = -moveWeight[i] * gradient.y;
+    });
+    dx.assign(cells.size(), 0.0);
+    dy.assign(cells.size(), 0.0);
+    solveSystems(dx, dy);
+}
+
+double Kraftwerk2Placer::Impl::moveCells(const std::vector<double> &dx,
+                                         const std::vector<double> &dy) {
+    Cells &cells = d.cells;
+    const std::vector<double> oldX = cells.x;
+    const std::vector<double> oldY = cells.y;
+    parallelFor(cells.size(), [&](std::size_t i) {
+        cells.x[i] += dx[i];
+        cells.y[i] += dy[i];
+    });
+    clampToDie();
+    const double total = getDeterministicSum(cells.size(), [&](std::size_t i) {
+        const double ex = cells.x[i] - oldX[i];
+        const double ey = cells.y[i] - oldY[i];
+        return std::sqrt(ex * ex + ey * ey);
+    });
+    return total / static_cast<double>(cells.size());
+}
+
+Spreading Kraftwerk2Placer::Impl::spread() {
+    Spreading result;
     double weightScale = 1.0;
-    double overlap = 1.0;
-    std::size_t iteration = 0;
-    bool converged = false;
-    std::vector<double> dx(m);
-    std::vector<double> dy(m);
-    std::vector<double> towardX(m);
-    std::vector<double> towardY(m);
-    while (iteration < opts.maxIters) {
+    std::vector<double> dx;
+    std::vector<double> dy;
+    while (result.iterations < opts.maxIters) {
         const Density density = getDensity();
-        overlap = density.overlap;
-        if (overlap <= opts.targetOverlap) {
-            converged = true;
+        result.overlap = density.overlap;
+        if (density.overlap <= opts.targetOverlap) {
+            result.converged = true;
             break;
         }
-        ++iteration;
-        potential->solve(density.charge);
-        parallelFor(m, [&](std::size_t i) {
-            const Point gradient = potential->getGradient(
-                Point(cells.x[i] + cells.width[i] / 2.0, cells.y[i] + cells.height[i] / 2.0));
-            towardX[i] = gradient.x;
-            towardY[i] = gradient.y;
-        });
-        System sysX;
-        System sysY;
-        tbb::parallel_invoke(
-            [&] {
-                buildSystem(true, false, sysX);
-            },
-            [&] {
-                buildSystem(false, false, sysY);
-            });
-        parallelFor(m, [&](std::size_t i) {
-            sysX.diag[i] += moveWeight[i];
-            sysY.diag[i] += moveWeight[i];
-            sysX.rhs[i] = -moveWeight[i] * towardX[i];
-            sysY.rhs[i] = -moveWeight[i] * towardY[i];
-        });
-        std::ranges::fill(dx, 0.0);
-        std::ranges::fill(dy, 0.0);
-        tbb::parallel_invoke(
-            [&] {
-                solve(sysX, dx, opts.cgTol, opts.cgMaxIter);
-            },
-            [&] {
-                solve(sysY, dy, opts.cgTol, opts.cgMaxIter);
-            });
-        std::vector<double> oldX = cells.x;
-        std::vector<double> oldY = cells.y;
-        for (std::size_t i = 0; i < m; ++i) {
-            cells.x[i] += dx[i];
-            cells.y[i] += dy[i];
-        }
-        clampToDie();
-        const double movement = getDeterministicSum(m,
-                                                    [&](std::size_t i) {
-                                                        const double ex = cells.x[i] - oldX[i];
-                                                        const double ey = cells.y[i] - oldY[i];
-                                                        return std::sqrt(ex * ex + ey * ey);
-                                                    }) /
-                                static_cast<double>(m);
+        const std::size_t iteration = ++result.iterations;
+        solveMove(density, dx, dy);
+        const double movement = moveCells(dx, dy);
         const double ratio = targetMovement / std::max(movement, 1e-12);
         const double kappa = 2.0 * ratio * ratio / (ratio * ratio + 1.0);
         for (double &w : moveWeight) {
             w *= kappa;
         }
         weightScale *= kappa;
-
-        const bool report = opts.reportEvery > 0 && iteration % opts.reportEvery == 0;
-        const bool trace = opts.traceEvery > 0 && iteration % opts.traceEvery == 0;
-        if (report || trace) {
-            const double hpwl = getHpwl();
-            if (report) {
-                progress.push_back(Progress{.iteration = iteration,
-                                            .hpwl = hpwl,
-                                            .overlap = overlap,
-                                            .movement = movement,
-                                            .weightScale = weightScale});
-            }
-            if (trace) {
-                writeFrame(std::format("Kraftwerk2 iteration {}", iteration), iteration, overlap);
-            }
+        if (opts.reportEvery > 0 && iteration % opts.reportEvery == 0) {
+            result.progress.push_back(Progress{.iteration = iteration,
+                                               .hpwl = getHpwl(),
+                                               .overlap = density.overlap,
+                                               .movement = movement,
+                                               .weightScale = weightScale});
+        }
+        if (opts.traceEvery > 0 && iteration % opts.traceEvery == 0) {
+            writeFrame(std::format("Kraftwerk2 iteration {}", iteration), iteration,
+                       density.overlap);
         }
     }
-    const double hpwlFinal = getHpwl();
-    writeFrame("Global placement - Kraftwerk2", iteration, overlap);
+    return result;
+}
 
+void Kraftwerk2Placer::Impl::report(const Spreading &spreading, double seconds) const {
     ktReportTable table("Kraftwerk2 convergence");
     table.setHeaders({"iteration", "HPWL", "overlap", "movement", "move weight x"});
-    for (const Progress &row : progress) {
+    for (const Progress &row : spreading.progress) {
         table.addRow({std::format("{}", row.iteration), std::format("{:.6e}", row.hpwl),
                       std::format("{:.3f}", row.overlap), std::format("{:.3g}", row.movement),
                       std::format("{:.3g}", row.weightScale)});
@@ -728,20 +572,40 @@ void Kraftwerk2Placer::Impl::place(const Kraftwerk2Options &options) {
 
     ktReportTable summary("Global placement (Kraftwerk2)");
     summary.setHeaders({"metric", "value"});
-    summary.addRow({"iterations", std::format("{}", iteration)});
-    summary.addRow({"stopped because", converged
+    summary.addRow({"iterations", std::format("{}", spreading.iterations)});
+    summary.addRow({"stopped because", spreading.converged
                                            ? std::format("overlap below {}", opts.targetOverlap)
                                            : "iteration limit"});
-    summary.addRow({"final overlap", std::format("{:.3f}", overlap)});
-    summary.addRow({"potential grid", std::format("{0}x{0}", n)});
+    summary.addRow({"final overlap", std::format("{:.3f}", spreading.overlap)});
+    summary.addRow({"potential grid", std::format("{0}x{0}", potential->getBins())});
     summary.addRow({"target movement", std::format("{:.3g}", targetMovement)});
     summary.addRow({"HPWL after initial placement", std::format("{:.6e}", hpwlInitial)});
-    summary.addRow({"HPWL final", std::format("{:.6e}", hpwlFinal)});
-    summary.addRow({"seconds", std::format("{:.3f}", timer.getElapsedSeconds())});
+    summary.addRow({"HPWL final", std::format("{:.6e}", getHpwl())});
+    summary.addRow({"seconds", std::format("{:.3f}", seconds)});
     summary.emit();
-    if (!converged) {
-        ktlog.warning("Kraftwerk2 stopped at the iteration limit with overlap {:.3f}", overlap);
+    if (!spreading.converged) {
+        ktlog.warning("Kraftwerk2 stopped at the iteration limit with overlap {:.3f}",
+                      spreading.overlap);
     }
+}
+
+void Kraftwerk2Placer::Impl::place(const Kraftwerk2Options &options) {
+    const ScopedTimer timer("kraftwerk2");
+    opts = options;
+    if (d.cells.size() == 0 || !(d.die.getWidth() > 0.0) || !(d.die.getHeight() > 0.0)) {
+        return;
+    }
+    measureCells();
+    indexPins();
+    placeInitially();
+    hpwlInitial = getHpwl();
+    writeFrame("Initial placement", 0, 1.0);
+
+    buildGrids();
+    setModuleDensities();
+    const Spreading spreading = spread();
+    writeFrame("Global placement - Kraftwerk2", spreading.iterations, spreading.overlap);
+    report(spreading, timer.getElapsedSeconds());
 }
 
 Kraftwerk2Placer::Kraftwerk2Placer(Design &design) : pImpl(std::make_unique<Impl>(design)) {}

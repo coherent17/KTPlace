@@ -4,7 +4,7 @@
 #include <limits>
 #include <vector>
 
-namespace ktplace::ripplelg {
+namespace ktplace::solver {
 
 inline constexpr double unlimited = std::numeric_limits<double>::infinity();
 
@@ -46,4 +46,4 @@ private:
     std::vector<double> potential;
 };
 
-}  // namespace ktplace::ripplelg
+}  // namespace ktplace::solver

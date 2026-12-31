@@ -5,11 +5,11 @@
 #include <cstddef>
 #include <vector>
 
-namespace ktplace::kraftwerk2 {
+namespace ktplace::solver {
 
-class Potential {
+class PoissonSolver {
 public:
-    Potential(const BBox &region, std::size_t bins);
+    PoissonSolver(const BBox &region, std::size_t bins);
 
     [[nodiscard]] std::size_t getBins() const noexcept {
         return n;
@@ -38,6 +38,4 @@ private:
     std::vector<double> gradY;
 };
 
-[[nodiscard]] std::size_t getPowerOfTwoAtLeast(std::size_t value);
-
-}  // namespace ktplace::kraftwerk2
+}  // namespace ktplace::solver

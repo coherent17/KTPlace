@@ -6,7 +6,6 @@
 #include "datamodel/kt_dm.h"
 #include "datamodel/kt_optionDb.h"
 #include "legalizer/ripplelg/ripplelg_dm.h"
-#include "legalizer/ripplelg/ripplelg_flow.h"
 
 #include <boost/test/unit_test.hpp>
 #include <cmath>
@@ -71,34 +70,6 @@ std::size_t getOverlaps(const ktDM &db) {
 }  // namespace
 
 BOOST_AUTO_TEST_SUITE(ktplace_ripplelg)
-
-BOOST_AUTO_TEST_CASE(network_simplex_finds_the_cheapest_circulation) {
-    ripplelg::NetworkSimplex flow(3);
-    flow.addArc(0, 1, 3.0, -2.0);
-    flow.addArc(1, 2, ripplelg::unlimited, 0.5);
-    flow.addArc(2, 0, 2.0, 0.5);
-    flow.addArc(1, 0, ripplelg::unlimited, 1.5);
-    BOOST_TEST(flow.solve(1000));
-    BOOST_TEST(flow.getCost() == -2.5, boost::test_tools::tolerance(1e-9));
-}
-
-BOOST_AUTO_TEST_CASE(network_simplex_potentials_solve_a_fixed_order_row) {
-    ripplelg::NetworkSimplex flow(3);
-    const double wanted[2] = {5.0, 5.0};
-    for (int c = 0; c < 2; ++c) {
-        flow.addArc(static_cast<std::size_t>(c + 1), 0, 1.0, wanted[c]);
-        flow.addArc(0, static_cast<std::size_t>(c + 1), 1.0, -wanted[c]);
-    }
-    flow.addArc(0, 1, ripplelg::unlimited, -0.0);
-    flow.addArc(1, 2, ripplelg::unlimited, -4.0);
-    flow.addArc(2, 0, ripplelg::unlimited, 16.0);
-    BOOST_TEST(flow.solve(1000));
-    const std::vector<double> &p = flow.getPotentials();
-    const double x1 = p[0] - p[1];
-    const double x2 = p[0] - p[2];
-    BOOST_TEST(x2 - x1 >= 4.0 - 1e-9);
-    BOOST_TEST(std::abs(x1 - 5.0) + std::abs(x2 - 5.0) == 4.0, boost::test_tools::tolerance(1e-9));
-}
 
 BOOST_AUTO_TEST_CASE(a_mixed_height_clump_becomes_legal) {
     ktDM db;

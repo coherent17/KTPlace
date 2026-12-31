@@ -1,9 +1,9 @@
-#include "legalizer/ripplelg/ripplelg_flow.h"
+#include "solver/kt_networkSimplex.h"
 
 #include <algorithm>
 #include <cmath>
 
-namespace ktplace::ripplelg {
+namespace ktplace::solver {
 
 namespace {
 
@@ -207,4 +207,4 @@ bool NetworkSimplex::solve(std::size_t maxPivots) {
     return false;
 }
 
-}  // namespace ktplace::ripplelg
+}  // namespace ktplace::solver

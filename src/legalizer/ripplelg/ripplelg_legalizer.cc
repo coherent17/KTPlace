@@ -1,7 +1,8 @@
 #include "legalizer/ripplelg/ripplelg_legalizer.h"
 
 #include "datamodel/kt_hpwl.h"
-#include "legalizer/ripplelg/ripplelg_flow.h"
+#include "solver/kt_assignment.h"
+#include "solver/kt_networkSimplex.h"
 #include "util/kt_log.h"
 #include "util/kt_packedLists.h"
 #include "util/kt_reportTable.h"
@@ -57,58 +58,6 @@ double getPhi(double delta, double tolerated) {
     }
     const double ratio = delta / tolerated;
     return delta * ratio * ratio * ratio * ratio;
-}
-
-std::vector<std::size_t> solveAssignment(const std::vector<double> &cost, std::size_t n) {
-    std::vector<double> u(n + 1, 0.0);
-    std::vector<double> v(n + 1, 0.0);
-    std::vector<std::size_t> column(n + 1, 0);
-    std::vector<std::size_t> way(n + 1, 0);
-    for (std::size_t row = 1; row <= n; ++row) {
-        column[0] = row;
-        std::size_t j0 = 0;
-        std::vector<double> least(n + 1, inf);
-        std::vector<char> used(n + 1, 0);
-        do {
-            used[j0] = 1;
-            const std::size_t i0 = column[j0];
-            double delta = inf;
-            std::size_t j1 = 0;
-            for (std::size_t j = 1; j <= n; ++j) {
-                if (used[j] != 0) {
-                    continue;
-                }
-                const double reduced = cost[(i0 - 1) * n + (j - 1)] - u[i0] - v[j];
-                if (reduced < least[j]) {
-                    least[j] = reduced;
-                    way[j] = j0;
-                }
-                if (least[j] < delta) {
-                    delta = least[j];
-                    j1 = j;
-                }
-            }
-            for (std::size_t j = 0; j <= n; ++j) {
-                if (used[j] != 0) {
-                    u[column[j]] += delta;
-                    v[j] -= delta;
-                } else {
-                    least[j] -= delta;
-                }
-            }
-            j0 = j1;
-        } while (column[j0] != 0);
-        do {
-            const std::size_t j1 = way[j0];
-            column[j0] = column[j1];
-            j0 = j1;
-        } while (j0 != 0);
-    }
-    std::vector<std::size_t> assigned(n, 0);
-    for (std::size_t j = 1; j <= n; ++j) {
-        assigned[column[j] - 1] = j - 1;
-    }
-    return assigned;
 }
 
 void report(const Stats &s) {
@@ -901,7 +850,7 @@ std::size_t RippleLegalizer::Impl::matchDisplacement() {
                         getPhi(getDelta(members[i], members[j]), opts.toleratedDisplacement);
                 }
             }
-            const std::vector<std::size_t> assignment = solveAssignment(cost, k);
+            const std::vector<std::size_t> assignment = solver::solveAssignment(cost, k);
             double before = 0.0;
             double after = 0.0;
             for (std::size_t i = 0; i < k; ++i) {
@@ -957,7 +906,7 @@ bool RippleLegalizer::Impl::refineFixedOrder() {
     if (cellOf.size() < 2) {
         return true;
     }
-    NetworkSimplex flow(cellOf.size());
+    solver::NetworkSimplex flow(cellOf.size());
     std::vector<std::pair<std::uint32_t, std::uint32_t>> neighbours;
     std::vector<std::tuple<std::uint32_t, double, double>> ranges;
     for (std::size_t node = 1; node < cellOf.size(); ++node) {
@@ -987,14 +936,14 @@ bool RippleLegalizer::Impl::refineFixedOrder() {
             const double hi = snapDown(piece.x.end - width, k);
             ranges.emplace_back(c, lo, hi);
             if (first) {
-                flow.addArc(0, nodeOf[c], unlimited, -lo);
+                flow.addArc(0, nodeOf[c], solver::unlimited, -lo);
             } else {
                 const std::uint32_t left = list[m - 1];
                 neighbours.emplace_back(left, c);
-                flow.addArc(nodeOf[left], nodeOf[c], unlimited, -design.cells[left].width);
+                flow.addArc(nodeOf[left], nodeOf[c], solver::unlimited, -design.cells[left].width);
             }
             if (last) {
-                flow.addArc(nodeOf[c], 0, unlimited, hi);
+                flow.addArc(nodeOf[c], 0, solver::unlimited, hi);
             }
         }
     }

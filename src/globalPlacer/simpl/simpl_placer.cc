@@ -3,6 +3,7 @@
 #include "globalPlacer/simpl/simpl_grid.h"
 #include "globalPlacer/simpl/simpl_lal.h"
 #include "globalPlacer/simpl/simpl_lss.h"
+#include "solver/kt_conjugateGradient.h"
 #include "util/kt_log.h"
 #include "util/kt_parallel.h"
 #include "util/kt_reportTable.h"
@@ -239,7 +240,7 @@ void simplPlacer::Impl::seedUniform(std::vector<double> &x, std::vector<double> 
 void simplPlacer::Impl::solve(std::vector<double> &x, std::vector<double> &y,
                               const std::string &tag, const std::string &label,
                               std::size_t frameEvery) {
-    const auto observe = [&](std::size_t iterate, const Residuals &residuals, bool last) {
+    const auto observe = [&](std::size_t iterate, const solver::Residuals &residuals, bool last) {
         if (frameEvery > 0 && (iterate % frameEvery == 0 || last)) {
             writeFrame("cg_" + tag, x, y,
                        std::format("{} - CG iterate {}, residual {:.1e}", label, iterate,
@@ -247,8 +248,8 @@ void simplPlacer::Impl::solve(std::vector<double> &x, std::vector<double> &y,
                        iterate, opts.cgMaxIter);
         }
     };
-    const Residuals residuals =
-        solveBothAxes(sysX, x, sysY, y, opts.cgTol, opts.cgMaxIter, observe);
+    const solver::Residuals residuals =
+        solver::solveBothAxes(sysX, x, sysY, y, opts.cgTol, opts.cgMaxIter, observe);
     ktlog.trace("  cg {}: residual x {:.3e} y {:.3e}", tag, residuals.x, residuals.y);
 }
 
