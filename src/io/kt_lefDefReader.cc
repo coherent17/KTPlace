@@ -23,21 +23,6 @@ namespace ktplace {
 
 namespace {
 
-class InputTextFile {
-public:
-    explicit InputTextFile(const std::string &path) : in(path) {}
-
-    std::istream &getStream() {
-        return in;
-    }
-    explicit operator bool() const {
-        return static_cast<bool>(in);
-    }
-
-private:
-    GzipInputFile in;
-};
-
 bool tryDouble(const std::string &s, double &out) {
     try {
         std::size_t used = 0;
@@ -255,13 +240,13 @@ bool LefDefReader::readFromFiles(const std::string &defFile,
 }
 
 void LefDefReader::peekDefUnits(const std::string &filePath) {
-    InputTextFile file(filePath);
+    GzipInputFile file(filePath);
     if (!file) {
         return;
     }
     unitsPerMicron = 1.0;
     std::string line;
-    while (std::getline(file.getStream(), line)) {
+    while (std::getline(file, line)) {
         if (line.find("UNITS") == std::string::npos && line.find("MICRONS") == std::string::npos) {
             continue;
         }
@@ -279,102 +264,117 @@ void LefDefReader::peekDefUnits(const std::string &filePath) {
     }
 }
 
+class LefDefReader::LefParser {
+public:
+    explicit LefParser(LefDefReader &owner) : reader(owner) {}
+
+    void parse(std::istream &file);
+
+private:
+    enum class Block { None, PropertyDefinitions, Site, Macro };
+
+    void parseLine(const std::vector<std::string> &tokens);
+    void enterBlock(const std::vector<std::string> &tokens);
+    void parseSiteLine(const std::vector<std::string> &tokens);
+    void parseMacroLine(const std::vector<std::string> &tokens);
+    void endMacroBlock(const std::string &name);
+
+    LefDefReader &reader;
+    Block block = Block::None;
+    std::string macroName;
+    MacroRec macro;
+    std::optional<std::string> pin;
+};
+
+void LefDefReader::LefParser::parse(std::istream &file) {
+    std::string line;
+    while (std::getline(file, line)) {
+        if (const std::vector<std::string> tokens = tokenize(line); !tokens.empty()) {
+            parseLine(tokens);
+        }
+    }
+}
+
+void LefDefReader::LefParser::parseLine(const std::vector<std::string> &tokens) {
+    if (block != Block::PropertyDefinitions && tokens[0] == "PROPERTYDEFINITIONS") {
+        block = Block::PropertyDefinitions;
+        return;
+    }
+    switch (block) {
+        case Block::None:
+            enterBlock(tokens);
+            break;
+        case Block::PropertyDefinitions:
+            if (tokens[0] == "END" && tokens.size() >= 2 && tokens[1] == "PROPERTYDEFINITIONS") {
+                block = Block::None;
+            }
+            break;
+        case Block::Site:
+            parseSiteLine(tokens);
+            break;
+        case Block::Macro:
+            parseMacroLine(tokens);
+            break;
+    }
+}
+
+void LefDefReader::LefParser::enterBlock(const std::vector<std::string> &tokens) {
+    if (tokens.size() < 2) {
+        return;
+    }
+    if (tokens[0] == "SITE") {
+        block = Block::Site;
+    } else if (tokens[0] == "MACRO") {
+        block = Block::Macro;
+        macroName = sanitizeName(tokens[1]);
+        macro = MacroRec();
+        pin.reset();
+    }
+}
+
+void LefDefReader::LefParser::parseSiteLine(const std::vector<std::string> &tokens) {
+    if (tokens[0] == "SIZE" && tokens.size() >= 4) {
+        tryDouble(tokens[1], reader.siteWidthMicrons);
+        tryDouble(tokens[3], reader.siteHeightMicrons);
+    } else if (tokens[0] == "END") {
+        block = Block::None;
+    }
+}
+
+void LefDefReader::LefParser::parseMacroLine(const std::vector<std::string> &tokens) {
+    if (tokens[0] == "SIZE" && tokens.size() >= 4) {
+        tryDouble(tokens[1], macro.widthMicrons);
+        tryDouble(tokens[3], macro.heightMicrons);
+    } else if (tokens[0] == "PIN" && tokens.size() >= 2) {
+        pin = sanitizeName(tokens[1]);
+    } else if (tokens[0] == "DIRECTION" && pin && tokens.size() >= 2) {
+        macro.pinIsInput[*pin] = tokens[1] != "OUTPUT";
+    } else if (tokens[0] == "RECT" && pin && tokens.size() >= 5) {
+        Point corner;
+        tryDouble(tokens[1], corner.x);
+        tryDouble(tokens[2], corner.y);
+        macro.pinOffset[*pin] = corner;
+    } else if (tokens[0] == "END" && tokens.size() >= 2) {
+        endMacroBlock(sanitizeName(tokens[1]));
+    }
+}
+
+void LefDefReader::LefParser::endMacroBlock(const std::string &name) {
+    if (pin == name) {
+        pin.reset();
+    } else if (name == macroName) {
+        reader.macros[macroName] = std::move(macro);
+        block = Block::None;
+    }
+}
+
 bool LefDefReader::parseLefFile(const std::string &filePath) {
-    InputTextFile file(filePath);
+    GzipInputFile file(filePath);
     if (!file) {
         ktlog.warning("cannot open the LEF file {}", filePath);
         return false;
     }
-
-    std::string line;
-    bool inMacro = false;
-    std::string macro;
-    MacroRec rec;
-    bool inPin = false;
-    std::string pin;
-    bool inSite = false;
-    bool inPropDefs = false;
-    std::string site;
-
-    while (std::getline(file.getStream(), line)) {
-        const auto tokens = tokenize(line);
-        if (tokens.empty()) {
-            continue;
-        }
-
-        if (inPropDefs) {
-            if (tokens[0] == "END" && tokens.size() >= 2 && tokens[1] == "PROPERTYDEFINITIONS") {
-                inPropDefs = false;
-            }
-            continue;
-        }
-        if (tokens[0] == "PROPERTYDEFINITIONS") {
-            inPropDefs = true;
-            continue;
-        }
-
-        if (!inMacro && !inSite) {
-            if (tokens[0] == "MACRO" && tokens.size() >= 2) {
-                inMacro = true;
-                inPin = false;
-                macro = sanitizeName(tokens[1]);
-                rec = MacroRec();
-            } else if (tokens[0] == "SITE" && tokens.size() >= 2) {
-                inSite = true;
-                site = tokens[1];
-            } else if (tokens[0] == "UNITS") {
-            }
-            continue;
-        }
-
-        if (inSite) {
-            if (tokens[0] == "SIZE" && tokens.size() >= 4) {
-                double w = 0.0, h = 0.0;
-                if (tryDouble(tokens[1], w)) {
-                    siteWidthMicrons = w;
-                }
-                if (tryDouble(tokens[3], h)) {
-                    siteHeightMicrons = h;
-                }
-            } else if (tokens[0] == "END") {
-                inSite = false;
-                site.clear();
-            }
-            continue;
-        }
-
-        if (tokens[0] == "SIZE" && tokens.size() >= 4) {
-            double w = 1.0, h = 1.0;
-            if (tryDouble(tokens[1], w)) {
-                rec.widthMicrons = w;
-            }
-            if (tryDouble(tokens[3], h)) {
-                rec.heightMicrons = h;
-            }
-        } else if (tokens[0] == "PIN" && tokens.size() >= 2) {
-            inPin = true;
-            pin = sanitizeName(tokens[1]);
-            rec.pinExists[pin] = true;
-        } else if (tokens[0] == "DIRECTION" && inPin && tokens.size() >= 2) {
-            const std::string &d = tokens[1];
-            rec.pinIsInput[pin] = (d != "OUTPUT");
-        } else if (tokens[0] == "RECT" && inPin && tokens.size() >= 5) {
-            double x1 = 0.0, y1 = 0.0;
-            tryDouble(tokens[1], x1);
-            tryDouble(tokens[2], y1);
-            rec.pinOffset[pin] = Point(x1, y1);
-        } else if (tokens[0] == "END") {
-            if (tokens.size() >= 2) {
-                if (inPin && sanitizeName(tokens[1]) == pin) {
-                    inPin = false;
-                    pin.clear();
-                } else if (sanitizeName(tokens[1]) == macro || tokens[1] == macro) {
-                    macros[macro] = rec;
-                    inMacro = false;
-                }
-            }
-        }
-    }
+    LefParser(*this).parse(file);
     return true;
 }
 
@@ -833,12 +833,12 @@ void LefDefReader::DefParser::assignGroups() {
 }
 
 bool LefDefReader::parseDefFile(const std::string &filePath) {
-    InputTextFile file(filePath);
+    GzipInputFile file(filePath);
     if (!file) {
         ktlog.warning("cannot open the DEF file {}", filePath);
         return false;
     }
-    DefParser(*this).parse(file.getStream());
+    DefParser(*this).parse(file);
     return true;
 }
 

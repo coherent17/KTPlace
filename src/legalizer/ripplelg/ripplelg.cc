@@ -178,6 +178,15 @@ private:
     void placeTallCells(std::vector<std::uint32_t> tall);
     void commit(std::uint32_t t, const Insertion &best);
     void legalizeCells(std::vector<std::uint32_t> cells, Stats &stats);
+    using MatchingBin = std::pair<long, long>;
+    [[nodiscard]] double getDisplacementAt(std::uint32_t cell, std::uint32_t slot) const;
+    [[nodiscard]] MatchingBin getMatchingBin(double x, double y) const;
+    [[nodiscard]] std::vector<std::vector<std::uint32_t>> getCellsByType() const;
+    [[nodiscard]] std::vector<std::vector<std::uint32_t>> getMatchingGroups(
+        const std::vector<std::uint32_t> &cells) const;
+    std::size_t matchGroup(const std::vector<std::uint32_t> &group);
+    void permute(const std::vector<std::uint32_t> &group,
+                 const std::vector<std::size_t> &assignment);
     std::size_t matchDisplacement();
     bool refineFixedOrder();
     [[nodiscard]] std::size_t getSlot(std::size_t row, std::uint32_t cell) const;
@@ -825,7 +834,21 @@ std::size_t RippleLegalizer::getSlot(std::size_t row, std::uint32_t cell) const 
     return static_cast<std::size_t>(it - list.begin());
 }
 
-std::size_t RippleLegalizer::matchDisplacement() {
+double RippleLegalizer::getDisplacementAt(std::uint32_t cell, std::uint32_t slot) const {
+    return (std::abs(xs[slot] - gx[cell]) + std::abs(ys[slot] - gy[cell])) / rowHeight;
+}
+
+RippleLegalizer::MatchingBin RippleLegalizer::getMatchingBin(double x, double y) const {
+    const double size = 8.0 * rowHeight;
+    const auto getIndex = [size](double offset, double length) {
+        const double last = std::max(1.0, std::ceil(length / size)) - 1.0;
+        return static_cast<long>(std::min(last, std::max(0.0, offset / size)));
+    };
+    return {getIndex(x - design.die.lowerLeft.x, design.die.getWidth()),
+            getIndex(y - design.die.lowerLeft.y, design.die.getHeight())};
+}
+
+std::vector<std::vector<std::uint32_t>> RippleLegalizer::getCellsByType() const {
     std::map<std::tuple<double, double, int>, std::vector<std::uint32_t>> types;
     for (std::uint32_t c = 0; c < design.cells.size(); ++c) {
         if (small[c] != 0 && placed[c] != 0) {
@@ -833,124 +856,117 @@ std::size_t RippleLegalizer::matchDisplacement() {
                 .push_back(c);
         }
     }
-    const auto getDelta = [&](std::uint32_t cell, std::uint32_t slot) {
-        return (std::abs(xs[slot] - gx[cell]) + std::abs(ys[slot] - gy[cell])) / rowHeight;
+    std::vector<std::vector<std::uint32_t>> cellsByType;
+    for (auto &[type, cells] : types) {
+        std::ranges::stable_sort(cells, [&](std::uint32_t a, std::uint32_t b) {
+            return getDisplacementAt(a, a) > getDisplacementAt(b, b);
+        });
+        cellsByType.push_back(std::move(cells));
+    }
+    return cellsByType;
+}
+
+std::vector<std::vector<std::uint32_t>> RippleLegalizer::getMatchingGroups(
+    const std::vector<std::uint32_t> &cells) const {
+    std::map<MatchingBin, std::vector<std::size_t>> binned;
+    for (std::size_t k = 0; k < cells.size(); ++k) {
+        binned[getMatchingBin(xs[cells[k]], ys[cells[k]])].push_back(k);
+    }
+    std::vector<char> taken(cells.size(), 0);
+    const auto addFromBin = [&](std::vector<std::uint32_t> &group, long x, long y) {
+        const auto found = binned.find({x, y});
+        if (found == binned.end()) {
+            return;
+        }
+        for (const std::size_t k : found->second) {
+            if (group.size() < opts.matchingGroup && taken[k] == 0) {
+                taken[k] = 1;
+                group.push_back(cells[k]);
+            }
+        }
     };
-    const double bin = 8.0 * rowHeight;
-    const auto nx =
-        std::max<std::size_t>(1, static_cast<std::size_t>(std::ceil(design.die.getWidth() / bin)));
-    const auto ny =
-        std::max<std::size_t>(1, static_cast<std::size_t>(std::ceil(design.die.getHeight() / bin)));
-    const auto binOf = [&](double x, double y) {
-        const auto bx = std::min(
-            nx - 1, static_cast<std::size_t>(std::max(0.0, (x - design.die.lowerLeft.x) / bin)));
-        const auto by = std::min(
-            ny - 1, static_cast<std::size_t>(std::max(0.0, (y - design.die.lowerLeft.y) / bin)));
-        return std::pair(bx, by);
-    };
-    std::size_t moved = 0;
-    for (auto &[key, group] : types) {
-        if (group.size() < 2) {
+    std::vector<std::vector<std::uint32_t>> groups;
+    for (std::size_t seed = 0; seed < cells.size(); ++seed) {
+        if (taken[seed] != 0) {
             continue;
         }
-        std::ranges::stable_sort(group, [&](std::uint32_t a, std::uint32_t b) {
-            return getDelta(a, a) > getDelta(b, b);
-        });
-        std::map<std::pair<std::size_t, std::size_t>, std::vector<std::size_t>> binned;
-        for (std::size_t k = 0; k < group.size(); ++k) {
-            binned[binOf(xs[group[k]], ys[group[k]])].push_back(k);
+        taken[seed] = 1;
+        std::vector<std::uint32_t> &group = groups.emplace_back(1, cells[seed]);
+        const auto [x, y] = getMatchingBin(gx[cells[seed]], gy[cells[seed]]);
+        for (long ring = 0; ring <= 16 && group.size() < opts.matchingGroup; ++ring) {
+            for (long d = -ring; d <= ring; ++d) {
+                addFromBin(group, x + d, y - ring);
+                addFromBin(group, x + d, y + ring);
+            }
+            for (long d = -ring + 1; d <= ring - 1; ++d) {
+                addFromBin(group, x - ring, y + d);
+                addFromBin(group, x + ring, y + d);
+            }
         }
-        std::vector<char> taken(group.size(), 0);
-        for (std::size_t seed = 0; seed < group.size(); ++seed) {
-            if (taken[seed] != 0) {
-                continue;
-            }
-            std::vector<std::uint32_t> members{group[seed]};
-            taken[seed] = 1;
-            const auto [cx, cy] = binOf(gx[group[seed]], gy[group[seed]]);
-            const auto visit = [&](long bx, long by) {
-                if (bx < 0 || by < 0 || bx >= static_cast<long>(nx) ||
-                    by >= static_cast<long>(ny)) {
-                    return;
-                }
-                const auto found =
-                    binned.find({static_cast<std::size_t>(bx), static_cast<std::size_t>(by)});
-                if (found == binned.end()) {
-                    return;
-                }
-                for (const std::size_t k : found->second) {
-                    if (members.size() < opts.matchingGroup && taken[k] == 0) {
-                        taken[k] = 1;
-                        members.push_back(group[k]);
-                    }
-                }
-            };
-            const auto sx = static_cast<long>(cx);
-            const auto sy = static_cast<long>(cy);
-            for (long ring = 0; ring <= 16 && members.size() < opts.matchingGroup; ++ring) {
-                if (ring == 0) {
-                    visit(sx, sy);
-                    continue;
-                }
-                for (long d = -ring; d <= ring; ++d) {
-                    visit(sx + d, sy - ring);
-                    visit(sx + d, sy + ring);
-                }
-                for (long d = -ring + 1; d <= ring - 1; ++d) {
-                    visit(sx - ring, sy + d);
-                    visit(sx + ring, sy + d);
-                }
-            }
-            const std::size_t k = members.size();
-            if (k < 2) {
-                continue;
-            }
-            std::vector<double> cost(k * k);
-            for (std::size_t i = 0; i < k; ++i) {
-                for (std::size_t j = 0; j < k; ++j) {
-                    cost[i * k + j] =
-                        getPhi(getDelta(members[i], members[j]), opts.toleratedDisplacement);
-                }
-            }
-            const std::vector<std::size_t> assignment = solver::solveAssignment(cost, k);
-            double before = 0.0;
-            double after = 0.0;
-            for (std::size_t i = 0; i < k; ++i) {
-                before += cost[i * k + i];
-                after += cost[i * k + assignment[i]];
-            }
-            if (after >= before - eps) {
-                continue;
-            }
-            std::vector<double> nx2(k);
-            std::vector<double> ny2(k);
-            std::vector<std::size_t> nb(k);
-            std::vector<std::vector<std::pair<std::size_t, std::size_t>>> slots(k);
-            for (std::size_t j = 0; j < k; ++j) {
-                const std::uint32_t c = members[j];
-                for (std::size_t r = bottomOf[c]; r < bottomOf[c] + spanOf[c]; ++r) {
-                    slots[j].emplace_back(r, getSlot(r, c));
-                }
-            }
-            for (std::size_t i = 0; i < k; ++i) {
-                const std::uint32_t slot = members[assignment[i]];
-                nx2[i] = xs[slot];
-                ny2[i] = ys[slot];
-                nb[i] = bottomOf[slot];
-            }
-            for (std::size_t i = 0; i < k; ++i) {
-                const std::uint32_t c = members[i];
-                moved += assignment[i] != i ? 1 : 0;
-                for (const auto &[r, s] : slots[assignment[i]]) {
-                    rowCells[r][s] = c;
-                }
-            }
-            for (std::size_t i = 0; i < k; ++i) {
-                const std::uint32_t c = members[i];
-                xs[c] = nx2[i];
-                ys[c] = ny2[i];
-                bottomOf[c] = nb[i];
-            }
+    }
+    return groups;
+}
+
+std::size_t RippleLegalizer::matchGroup(const std::vector<std::uint32_t> &group) {
+    const std::size_t k = group.size();
+    std::vector<double> cost(k * k);
+    for (std::size_t i = 0; i < k; ++i) {
+        for (std::size_t j = 0; j < k; ++j) {
+            cost[i * k + j] =
+                getPhi(getDisplacementAt(group[i], group[j]), opts.toleratedDisplacement);
+        }
+    }
+    const std::vector<std::size_t> assignment = solver::solveAssignment(cost, k);
+    double before = 0.0;
+    double after = 0.0;
+    for (std::size_t i = 0; i < k; ++i) {
+        before += cost[i * k + i];
+        after += cost[i * k + assignment[i]];
+    }
+    if (after >= before - eps) {
+        return 0;
+    }
+    permute(group, assignment);
+    std::size_t moved = 0;
+    for (std::size_t i = 0; i < k; ++i) {
+        moved += assignment[i] != i ? 1 : 0;
+    }
+    return moved;
+}
+
+void RippleLegalizer::permute(const std::vector<std::uint32_t> &group,
+                              const std::vector<std::size_t> &assignment) {
+    struct Place {
+        double x = 0.0;
+        double y = 0.0;
+        std::size_t bottomRow = 0;
+        std::vector<std::size_t> slots = {};
+    };
+    std::vector<Place> places;
+    places.reserve(group.size());
+    for (const std::uint32_t c : group) {
+        Place &place = places.emplace_back(xs[c], ys[c], bottomOf[c]);
+        for (std::size_t row = bottomOf[c]; row < bottomOf[c] + spanOf[c]; ++row) {
+            place.slots.push_back(getSlot(row, c));
+        }
+    }
+    for (std::size_t i = 0; i < group.size(); ++i) {
+        const std::uint32_t c = group[i];
+        const Place &place = places[assignment[i]];
+        xs[c] = place.x;
+        ys[c] = place.y;
+        bottomOf[c] = place.bottomRow;
+        for (std::size_t s = 0; s < place.slots.size(); ++s) {
+            rowCells[place.bottomRow + s][place.slots[s]] = c;
+        }
+    }
+}
+
+std::size_t RippleLegalizer::matchDisplacement() {
+    std::size_t moved = 0;
+    for (const std::vector<std::uint32_t> &cells : getCellsByType()) {
+        for (const std::vector<std::uint32_t> &group : getMatchingGroups(cells)) {
+            moved += group.size() > 1 ? matchGroup(group) : 0;
         }
     }
     return moved;

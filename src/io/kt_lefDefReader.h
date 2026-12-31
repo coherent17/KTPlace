@@ -55,7 +55,6 @@ private:
         double heightMicrons = 1.0;
         std::unordered_map<std::string, bool> pinIsInput;
         std::unordered_map<std::string, Point> pinOffset;
-        std::unordered_map<std::string, bool> pinExists;
     };
 
     struct NetPinRef {
@@ -64,6 +63,7 @@ private:
         std::string ioPin;
     };
 
+    class LefParser;
     class DefParser;
 
     bool parseLefFile(const std::string &filePath);
