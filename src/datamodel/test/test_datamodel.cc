@@ -241,7 +241,7 @@ BOOST_AUTO_TEST_CASE(fenced_rows_label_each_piece_with_its_region) {
     (void)db.addSubrow(row, 0.0, 100.0);
     const std::size_t cell = db.addCell("m0", 1.0, 10.0);
     (void)cell;
-    constraintMgr mgr;
+    ConstraintMgr mgr;
     const int id = mgr.addRegion("f0", {Point(20.0, 0.0), Point(50.0, 10.0)});
     (void)mgr.assignByPrefix(id, "m", db.getGraph());
     db.setConstraints(std::move(mgr));

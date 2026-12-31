@@ -1,11 +1,12 @@
 #include "gui/kt_layoutCommands.h"
 
+#include "kt_tclCmd.h"
+
 #include "gui/kt_displayStyle.h"
 #include "gui/kt_layout.h"
 #include "gui/kt_layoutView.h"
 #include "gui/kt_selectionSet.h"
 #include "tcl/kt_tcl.h"
-#include "tcl/kt_tclMgr.h"
 
 #include <QImage>
 #include <QMetaObject>
@@ -72,7 +73,7 @@ Value onViewThread(const Body &body, Arguments args) {
 }
 
 void registerLayoutCommand(tcl::CommandSpec spec, Body body) {
-    tcl::TclMgr::getInstance().interpreter.registerCommand(
+    getTclInterpreter().registerCommand(
         std::move(spec), [body = std::move(body)](tcl::Interpreter &, Arguments args) {
             return onViewThread(body, args);
         });

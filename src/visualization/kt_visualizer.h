@@ -2,10 +2,11 @@
 
 #include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_graph.h"
+#include "datamodel/kt_solution.h"
 #include "geometry/kt_geometry.h"
 #include "visualization/kt_frame.h"
 #include "visualization/kt_frameRaster.h"
-#include "visualization/kt_plotOptions.h"
+#include "visualization/visualizer_options.h"
 
 #include <atomic>
 #include <cstddef>
@@ -20,17 +21,6 @@
 
 namespace ktplace {
 
-struct VisualFrame {
-    std::string series;
-    std::size_t step = 0;
-    std::size_t numSteps = 0;
-    std::string note;
-    double hpwl = 0.0;
-    double hpwlInitial = 0.0;
-    double overflow = 0.0;
-    bool mandatory = false;
-};
-
 struct StageVisual {
     std::string stage;
     std::string subdir;
@@ -43,21 +33,21 @@ public:
     Visualizer(const Visualizer &) = delete;
     Visualizer &operator=(const Visualizer &) = delete;
 
-    void configure(const PlotOptions &options);
+    void configure(const VisualizerOptions &options);
     void reset();
 
     void beginStage(StageVisual next);
     void holdBack(std::size_t frames);
     void frame(const Graph &graph, const std::vector<float> &x, const std::vector<float> &y,
-               const BBox &die, const constraintMgr *fences, const VisualFrame &what);
+               const BBox &die, const ConstraintMgr *fences, const FrameInfo &what);
     void boundsCurve(std::string_view name, std::string_view title,
-                     std::span<const BoundsSample> curve);
-    void finalImage(const Graph &graph, const constraintMgr *fences, double hpwl);
-    [[nodiscard]] bool finish(const Graph &graph, const BBox &die, const constraintMgr *fences,
+                     std::span<const BoundsPoint> curve);
+    void finalImage(const Graph &graph, const ConstraintMgr *fences, double hpwl);
+    [[nodiscard]] bool finish(const Graph &graph, const BBox &die, const ConstraintMgr *fences,
                               double hpwl);
 
     [[nodiscard]] const std::string &getDirectory() const noexcept {
-        return opts.dir;
+        return opts.directory;
     }
     [[nodiscard]] std::size_t getFrameCount() const noexcept {
         return animation.kept;
@@ -90,7 +80,7 @@ private:
     struct Shot {
         const Graph &graph;
         BBox die;
-        const constraintMgr *fences;
+        const ConstraintMgr *fences;
         FrameCaption caption;
         bool isMandatory;
     };
@@ -99,13 +89,13 @@ private:
 
     [[nodiscard]] static SharedCoordinates getPlacement(const Graph &graph);
     [[nodiscard]] std::string getHeading() const;
-    [[nodiscard]] std::filesystem::path getSvgPath(const VisualFrame &what) const;
+    [[nodiscard]] std::filesystem::path getSvgPath(const FrameInfo &what) const;
     void render(std::function<void()> job);
     void record(const Shot &shot, const SharedCoordinates &at);
     void keep(const Shot &shot, const SharedCoordinates &at);
     void drawStill(const Shot &shot, const SharedCoordinates &at);
 
-    PlotOptions opts;
+    VisualizerOptions opts;
     StageVisual stage;
     Animation animation;
     std::atomic<std::size_t> pending{0};

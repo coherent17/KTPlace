@@ -94,7 +94,7 @@ std::vector<Row> copyRows(const std::vector<RowInfo> &rows) {
     return out;
 }
 
-Fences copyFences(const constraintMgr &constraints) {
+Fences copyFences(const ConstraintMgr &constraints) {
     Fences out;
     for (int id = 0; id < static_cast<int>(constraints.getNumRegions()); ++id) {
         const ktplace::Region *source = constraints.getRegion(id);

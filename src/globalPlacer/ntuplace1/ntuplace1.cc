@@ -56,7 +56,7 @@ struct Design {
     std::vector<double> vertexX;
     std::vector<double> vertexY;
     BBox die;
-    constraintMgr fences;
+    ConstraintMgr fences;
     FrameHook onFrame;
 
     [[nodiscard]] std::vector<Point> getPositions() const;
@@ -199,7 +199,7 @@ struct Stats {
 };
 
 void report(const Stats &r) {
-    ktReportTable t("NTUplace1 solver results");
+    ReportTable t("NTUplace1 solver results");
     t.setHeaders({"metric", "value"});
     t.addRow({"movable cells", std::format("{}", r.numMovable)});
     t.addRow({"fixed blocks", std::format("{}", r.numFixed)});
@@ -251,7 +251,7 @@ private:
     const BBox &rowBox = design.rowBox;
     std::vector<double> posX, posY;
     Ntuplace1Options opts;
-    const constraintMgr *fences = nullptr;
+    const ConstraintMgr *fences = nullptr;
     Stats result;
 
     std::uint32_t gen = 0;
@@ -590,7 +590,7 @@ std::size_t RatioPlacer::applyFences() {
     std::size_t outside = 0;
     for (std::size_t i = 0; i < mov.size(); ++i) {
         Point p(design.cells.x[i], design.cells.y[i]);
-        if (cellRegion[i] != constraintMgr::noRegion) {
+        if (cellRegion[i] != ConstraintMgr::noRegion) {
             fences->clampToRegion(cellRegion[i], p);
             outside += fences->contains(cellRegion[i], p) ? 0u : 1u;
         } else {
@@ -653,7 +653,7 @@ void RatioPlacer::divide(RatioRegion r) {
         forced.assign(r.cells.size(), -1);
         for (std::size_t i = 0; i < r.cells.size(); ++i) {
             const int reg = cellRegion[r.cells[i]];
-            if (reg != constraintMgr::noRegion) {
+            if (reg != ConstraintMgr::noRegion) {
                 forced[i] = static_cast<std::int8_t>(getForcedSide(reg, r0, r1));
                 any = any || forced[i] >= 0;
             }

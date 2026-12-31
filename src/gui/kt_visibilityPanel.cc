@@ -1,6 +1,6 @@
 #include "gui/kt_visibilityPanel.h"
 
-#include "gui/kt_dialogPlacement.h"
+#include "gui/kt_dialogPosition.h"
 
 #include <QCheckBox>
 #include <QColorDialog>

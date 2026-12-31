@@ -1,7 +1,7 @@
 #include "gui/kt_tclConsole.h"
 
 #include "gui/kt_logView.h"
-#include "util/kt_history.h"
+#include "util/kt_commandHistory.h"
 
 #include <QFontDatabase>
 #include <QKeyEvent>

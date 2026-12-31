@@ -5,9 +5,9 @@
 
 namespace ktplace {
 
-class ktReportTable {
+class ReportTable {
 public:
-    explicit ktReportTable(std::string title);
+    explicit ReportTable(std::string title);
 
     void setHeaders(std::vector<std::string> headers);
 

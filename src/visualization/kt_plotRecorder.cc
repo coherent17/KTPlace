@@ -20,11 +20,6 @@ std::string getSnapshotFile(const std::string &plotDir) {
     return (std::filesystem::path(plotDir) / "snapshots.ktsnap").string();
 }
 
-VisualFrame toVisualFrame(const FrameInfo &info) {
-    return {info.series, info.step,        info.numSteps, info.note,
-            info.hpwl,   info.hpwlInitial, info.overflow, info.mandatory};
-}
-
 void finishAnimation(const ktDM &db) {
     Visualizer &viz = Visualizer::getInstance();
     const bool written =
@@ -49,11 +44,13 @@ void PlotRecorder::prepare(const std::string &plotDir) {
         return;
     }
     isPrepared = true;
-    options = PlotOptions::fromOptions(plotDir);
+    options = loadOptions<VisualizerOptions>();
+    options.directory = options.plot ? plotDir : std::string();
+    reportOptions(options);
     Visualizer::getInstance().configure(options);
     if (options.isEnabled()) {
-        snapshots = std::make_unique<SnapshotWriter>(getSnapshotFile(options.dir));
-        snapshots->holdBack(options.frameBudget * 2 / 5);
+        snapshots = std::make_unique<SnapshotWriter>(getSnapshotFile(options.directory));
+        snapshots->holdBack(options.animMaxFrames * 2 / 5);
     }
 }
 
@@ -72,21 +69,15 @@ void PlotRecorder::beginStage(std::string_view name, std::string_view directory)
 void PlotRecorder::recordFrame(const std::vector<float> &xs, const std::vector<float> &ys,
                                const BBox &die, const FrameInfo &info) {
     if (snapshots) {
-        snapshots->frame(xs, ys, die, true, toVisualFrame(info));
+        snapshots->frame(xs, ys, die, true, info);
     }
 }
 
 void PlotRecorder::recordBounds(std::span<const BoundsPoint> curve) {
-    if (!snapshots) {
-        return;
+    if (snapshots) {
+        snapshots->boundsCurve("simpl_convergence",
+                               "SimPL convergence: HPWL of the lower and upper bounds", curve);
     }
-    std::vector<BoundsSample> samples;
-    samples.reserve(curve.size());
-    for (const BoundsPoint &point : curve) {
-        samples.push_back({.upper = point.upper, .lower = point.lower});
-    }
-    snapshots->boundsCurve("simpl_convergence",
-                           "SimPL convergence: HPWL of the lower and upper bounds", samples);
 }
 
 void PlotRecorder::draw(const ktDM &db) {

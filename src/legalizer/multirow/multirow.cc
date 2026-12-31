@@ -199,7 +199,7 @@ struct Stats {
 };
 
 void report(const Stats &res) {
-    ktReportTable table("Legalization (multi-row)");
+    ReportTable table("Legalization (multi-row)");
     table.setHeaders({"metric", "value"});
     table.addRow({"movable cells", std::format("{}", res.movable)});
     table.addRow({"cells placed", std::format("{}", res.placed)});

@@ -85,7 +85,7 @@ struct Stats {
 };
 
 void report(const Stats &res) {
-    ktReportTable table("SimPL solver results");
+    ReportTable table("SimPL solver results");
     table.setHeaders({"metric", "initial", "final"});
     table.addRow({"HPWL", getScientific(res.hpwlSeed), getScientific(res.hpwlFinal)});
     table.addRow({"lower bound", "", getScientific(res.hpwlLower)});
@@ -463,7 +463,7 @@ Positions SimplPlacer::getGlobalPlacement(Positions &lower) {
     Positions upper;
     std::vector<BoundsPoint> bounds;
     Convergence convergence;
-    ktReportTable convergenceTable("convergence");
+    ReportTable convergenceTable("convergence");
     convergenceTable.setHeaders({"iteration", "lower bound", "upper bound", "gap", "overflow"});
     for (std::size_t it = 0; it < opts.maxIters; ++it) {
         result.globalIters = it + 1;

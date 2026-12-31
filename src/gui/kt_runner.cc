@@ -3,8 +3,8 @@
 #include "kt_flowMgr.h"
 #include "kt_option.h"
 
-#include "datamodel/kt_configMgr.h"
 #include "datamodel/kt_dm.h"
+#include "util/kt_configMgr.h"
 #include "util/kt_log.h"
 #include "util/kt_scopedTimer.h"
 

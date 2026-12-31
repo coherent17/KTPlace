@@ -4,7 +4,7 @@
 #include "kt_option.h"
 
 #include "tcl/kt_tclParser.h"
-#include "util/kt_history.h"
+#include "util/kt_commandHistory.h"
 #include "util/kt_log.h"
 
 #include <algorithm>

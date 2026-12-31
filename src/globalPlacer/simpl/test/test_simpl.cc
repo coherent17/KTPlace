@@ -3,10 +3,10 @@
 #define BOOST_TEST_MODULE ktplace_simpl
 #define BOOST_TEST_DYN_LINK
 
-#include "datamodel/kt_configMgr.h"
 #include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
 #include "globalPlacer/simpl/simpl.h"
+#include "util/kt_configMgr.h"
 
 #include <boost/test/unit_test.hpp>
 #include <span>
@@ -75,7 +75,7 @@ Built buildDesign(ktDM &db, bool withFence, bool pullOthersIn = false) {
     }
     addNet("m0", "o0");
     if (withFence) {
-        constraintMgr mgr;
+        ConstraintMgr mgr;
         const int id = mgr.addRegion("f0", {Point(fx0, fy0), Point(fx1, fy1)});
         (void)mgr.assignByPrefix(id, "m", db.getGraph());
         db.setConstraints(std::move(mgr));

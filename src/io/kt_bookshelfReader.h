@@ -1,7 +1,7 @@
 #pragma once
 
-#include "adaptor/kt_inputReader.h"
 #include "datamodel/kt_dm.h"
+#include "io/kt_inputReader.h"
 
 #include <memory>
 #include <string>
@@ -10,17 +10,17 @@
 
 namespace ktplace {
 
-class BookshelfInputAdapter final : public InputReader {
+class BookshelfReader final : public InputReader {
 public:
-    explicit BookshelfInputAdapter(std::unique_ptr<ktDM> db = nullptr);
+    explicit BookshelfReader(std::unique_ptr<ktDM> db = nullptr);
 
-    ~BookshelfInputAdapter() override;
+    ~BookshelfReader() override;
 
-    BookshelfInputAdapter(const BookshelfInputAdapter &) = delete;
-    BookshelfInputAdapter &operator=(const BookshelfInputAdapter &) = delete;
+    BookshelfReader(const BookshelfReader &) = delete;
+    BookshelfReader &operator=(const BookshelfReader &) = delete;
 
-    BookshelfInputAdapter(BookshelfInputAdapter &&) noexcept;
-    BookshelfInputAdapter &operator=(BookshelfInputAdapter &&) noexcept;
+    BookshelfReader(BookshelfReader &&) noexcept;
+    BookshelfReader &operator=(BookshelfReader &&) noexcept;
 
     [[nodiscard]] bool isRecognised(const std::string &dirPath) const override;
     [[nodiscard]] std::unique_ptr<ktDM> read(const std::string &dirPath) override;

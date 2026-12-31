@@ -32,7 +32,7 @@ std::size_t addCell(ktDM &db, const std::string &name, double width, int rowsTal
 }
 
 void fenceLeftHalf(ktDM &db) {
-    constraintMgr fences;
+    ConstraintMgr fences;
     const int id = fences.addRegion("f0", {Point(0.0, 0.0), Point(50.0, 100.0)});
     (void)fences.assignByPrefix(id, "m", db.getGraph());
     db.setConstraints(std::move(fences));

@@ -1,4 +1,4 @@
-#include "datamodel/kt_configMgr.h"
+#include "util/kt_configMgr.h"
 
 #include "util/kt_log.h"
 #include "util/kt_reportTable.h"
@@ -46,7 +46,7 @@ void reportOptionTable(Component component, const std::vector<OptionRow> &rows) 
     if (rows.empty()) {
         return;
     }
-    ktReportTable table(std::string(toString(component)) + " options");
+    ReportTable table(std::string(toString(component)) + " options");
     table.setHeaders({"option", "value", "default"});
     for (const OptionRow &row : rows) {
         table.addRow({std::string(row.name), toText(row.value),
@@ -86,7 +86,7 @@ void ConfigMgr::report() const {
     if (size() == 0) {
         return;
     }
-    ktReportTable table("Configured options");
+    ReportTable table("Configured options");
     table.setHeaders({"component", "option", "value"});
     for (std::size_t c = 0; c < byComponent.size(); ++c) {
         for (const auto &[key, value] : byComponent[c]) {

@@ -3,9 +3,9 @@
 #define BOOST_TEST_MODULE ktplace_kraftwerk2
 #define BOOST_TEST_DYN_LINK
 
-#include "datamodel/kt_configMgr.h"
 #include "datamodel/kt_dm.h"
 #include "globalPlacer/kraftwerk2/kraftwerk2.h"
+#include "util/kt_configMgr.h"
 
 #include <boost/test/unit_test.hpp>
 #include <string>

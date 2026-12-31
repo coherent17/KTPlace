@@ -53,21 +53,21 @@ std::string withoutTrailingNewline(std::string text) {
 
 }  // namespace
 
-ktReportTable::ktReportTable(std::string tableTitle) : title(std::move(tableTitle)) {}
+ReportTable::ReportTable(std::string tableTitle) : title(std::move(tableTitle)) {}
 
-void ktReportTable::setHeaders(std::vector<std::string> headerCells) {
+void ReportTable::setHeaders(std::vector<std::string> headerCells) {
     headers = std::move(headerCells);
 }
 
-void ktReportTable::addRow(std::vector<std::string> cells) {
+void ReportTable::addRow(std::vector<std::string> cells) {
     rows.push_back(std::move(cells));
 }
 
-void ktReportTable::add(std::string key, std::string value) {
+void ReportTable::add(std::string key, std::string value) {
     rows.push_back({std::move(key), std::move(value)});
 }
 
-std::string ktReportTable::render() const {
+std::string ReportTable::render() const {
     std::size_t columns = headers.size();
     for (const auto &row : rows) {
         columns = std::max(columns, row.size());
@@ -147,7 +147,7 @@ std::string ktReportTable::render() const {
     return out;
 }
 
-void ktReportTable::emit() const {
+void ReportTable::emit() const {
     const std::string text = withoutTrailingNewline(render());
     if (!text.empty()) {
         ktlog.echo("{}", text);

@@ -316,7 +316,7 @@ struct Stats {
 };
 
 void report(const Stats &r) {
-    ktReportTable t("Detailed placement (FastDP)");
+    ReportTable t("Detailed placement (FastDP)");
     t.setHeaders({"metric", "value"});
     t.addRow({"global swaps", std::format("{} ({:.3f}s)", r.globalSwaps, r.globalSeconds)});
     t.addRow({"vertical swaps", std::format("{} ({:.3f}s)", r.verticalSwaps, r.verticalSeconds)});

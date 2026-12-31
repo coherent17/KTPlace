@@ -5,7 +5,7 @@
 
 namespace ktplace {
 
-int constraintMgr::addRegion(std::string name, const std::vector<Point> &points) {
+int ConstraintMgr::addRegion(std::string name, const std::vector<Point> &points) {
     Region region;
     region.name = std::move(name);
 
@@ -50,7 +50,7 @@ double getOverlapArea(const BBox &a, const BBox &b) {
 
 }  // namespace
 
-bool constraintMgr::containsBox(int id, const BBox &box) const {
+bool ConstraintMgr::containsBox(int id, const BBox &box) const {
     const Region *r = getRegion(id);
     if (r == nullptr) {
         return false;
@@ -62,7 +62,7 @@ bool constraintMgr::containsBox(int id, const BBox &box) const {
     return covered >= box.getArea() * (1.0 - areaTolerance);
 }
 
-bool constraintMgr::overlapsAnyRegion(const BBox &box) const {
+bool ConstraintMgr::overlapsAnyRegion(const BBox &box) const {
     return std::ranges::any_of(regionList, [&](const Region &r) {
         return std::ranges::any_of(r.rects, [&](const BBox &rect) {
             return getOverlapArea(rect, box) > areaTolerance * box.getArea();
@@ -70,7 +70,7 @@ bool constraintMgr::overlapsAnyRegion(const BBox &box) const {
     });
 }
 
-bool constraintMgr::contains(int id, const Point &p) const {
+bool ConstraintMgr::contains(int id, const Point &p) const {
     if (id == noRegion) {
         return true;
     }
@@ -78,7 +78,7 @@ bool constraintMgr::contains(int id, const Point &p) const {
     return r != nullptr && r->contains(p);
 }
 
-void constraintMgr::clampToRegion(int id, Point &p) const {
+void ConstraintMgr::clampToRegion(int id, Point &p) const {
     const Region *r = getRegion(id);
     if (r == nullptr || r->contains(p)) {
         return;
@@ -100,7 +100,7 @@ void constraintMgr::clampToRegion(int id, Point &p) const {
     p = Point(best->getX().getClamped(p.x), best->getY().getClamped(p.y));
 }
 
-double constraintMgr::getEscapeEpsilon() const {
+double ConstraintMgr::getEscapeEpsilon() const {
     double scale = 0.0;
     for (const Region &r : regionList) {
         scale = std::max(scale, std::max(r.bounds.getWidth(), r.bounds.getHeight()));
@@ -108,7 +108,7 @@ double constraintMgr::getEscapeEpsilon() const {
     return std::max(scale, 1.0) * 1e-6;
 }
 
-bool constraintMgr::isInsideAnyRegion(const Point &p) const {
+bool ConstraintMgr::isInsideAnyRegion(const Point &p) const {
     for (const Region &r : regionList) {
         if (r.contains(p)) {
             return true;
@@ -117,7 +117,7 @@ bool constraintMgr::isInsideAnyRegion(const Point &p) const {
     return false;
 }
 
-bool constraintMgr::pushOutOfRegions(Point &p, const BBox &die) const {
+bool ConstraintMgr::pushOutOfRegions(Point &p, const BBox &die) const {
     const std::size_t maxPasses = 4 * (regionList.size() + 1) + 8;
     for (std::size_t pass = 0; pass < maxPasses; ++pass) {
         const BBox *host = nullptr;
@@ -160,7 +160,7 @@ bool constraintMgr::pushOutOfRegions(Point &p, const BBox &die) const {
     return true;
 }
 
-std::size_t constraintMgr::assignByPrefix(int regionId, const std::string &prefix, Graph &graph) {
+std::size_t ConstraintMgr::assignByPrefix(int regionId, const std::string &prefix, Graph &graph) {
     if (regionId == noRegion || getRegion(regionId) == nullptr || prefix.empty()) {
         return 0;
     }

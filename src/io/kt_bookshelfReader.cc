@@ -1,4 +1,4 @@
-#include "adaptor/bookshelfToKTAdaptor.h"
+#include "io/kt_bookshelfReader.h"
 
 #include "util/kt_gzipFile.h"
 #include "util/kt_log.h"
@@ -72,7 +72,7 @@ struct NetStub {
 
 }  // namespace
 
-std::string BookshelfInputAdapter::stripComments(const std::string &line) {
+std::string BookshelfReader::stripComments(const std::string &line) {
     std::string result = line;
     size_t commentPos = result.find('#');
     if (commentPos != std::string::npos) {
@@ -83,7 +83,7 @@ std::string BookshelfInputAdapter::stripComments(const std::string &line) {
     return result;
 }
 
-std::vector<std::string> BookshelfInputAdapter::tokenize(const std::string &line) {
+std::vector<std::string> BookshelfReader::tokenize(const std::string &line) {
     std::vector<std::string> tokens;
     std::istringstream iss(line);
     std::string token;
@@ -93,16 +93,15 @@ std::vector<std::string> BookshelfInputAdapter::tokenize(const std::string &line
     return tokens;
 }
 
-BookshelfInputAdapter::BookshelfInputAdapter(std::unique_ptr<ktDM> database)
+BookshelfReader::BookshelfReader(std::unique_ptr<ktDM> database)
     : db(database ? std::move(database) : std::make_unique<ktDM>()) {}
 
-BookshelfInputAdapter::~BookshelfInputAdapter() = default;
+BookshelfReader::~BookshelfReader() = default;
 
-BookshelfInputAdapter::BookshelfInputAdapter(BookshelfInputAdapter &&) noexcept = default;
-BookshelfInputAdapter &BookshelfInputAdapter::operator=(BookshelfInputAdapter &&) noexcept =
-    default;
+BookshelfReader::BookshelfReader(BookshelfReader &&) noexcept = default;
+BookshelfReader &BookshelfReader::operator=(BookshelfReader &&) noexcept = default;
 
-bool BookshelfInputAdapter::isRecognised(const std::string &dirPath) const {
+bool BookshelfReader::isRecognised(const std::string &dirPath) const {
     const std::string stem = std::filesystem::path(dirPath).filename().string();
     if (stem.empty()) {
         return false;
@@ -113,11 +112,11 @@ bool BookshelfInputAdapter::isRecognised(const std::string &dirPath) const {
            fs::exists((fs::path(dirPath) / (stem + ".nodes.gz")), ec);
 }
 
-std::unique_ptr<ktDM> BookshelfInputAdapter::read(const std::string &dirPath) {
+std::unique_ptr<ktDM> BookshelfReader::read(const std::string &dirPath) {
     return readFromDirectory(dirPath) ? releaseDM() : nullptr;
 }
 
-bool BookshelfInputAdapter::readFromDirectory(const std::string &dirPath) {
+bool BookshelfReader::readFromDirectory(const std::string &dirPath) {
     const std::string baseName = std::filesystem::path(dirPath).filename().string();
     std::string nodesFile = dirPath + "/" + baseName + ".nodes";
     std::string netsFile = dirPath + "/" + baseName + ".nets";
@@ -144,9 +143,9 @@ bool BookshelfInputAdapter::readFromDirectory(const std::string &dirPath) {
     return readFromFiles(nodesFile, netsFile, plFile, sclFile, wtsFile);
 }
 
-bool BookshelfInputAdapter::readFromFiles(const std::string &nodesFile, const std::string &netsFile,
-                                          const std::string &plFile, const std::string &sclFile,
-                                          const std::string &wtsFile) {
+bool BookshelfReader::readFromFiles(const std::string &nodesFile, const std::string &netsFile,
+                                    const std::string &plFile, const std::string &sclFile,
+                                    const std::string &wtsFile) {
     db->clear();
 
     {
@@ -183,7 +182,7 @@ bool BookshelfInputAdapter::readFromFiles(const std::string &nodesFile, const st
     return true;
 }
 
-bool BookshelfInputAdapter::parseNodesFile(const std::string &filePath) {
+bool BookshelfReader::parseNodesFile(const std::string &filePath) {
     InputTextFile file(filePath);
     if (!file) {
         ktlog.warning("cannot open the nodes file: {}", filePath);
@@ -256,7 +255,7 @@ bool BookshelfInputAdapter::parseNodesFile(const std::string &filePath) {
     return true;
 }
 
-bool BookshelfInputAdapter::parseNetsFile(const std::string &filePath) {
+bool BookshelfReader::parseNetsFile(const std::string &filePath) {
     InputTextFile file(filePath);
     if (!file) {
         ktlog.warning("cannot open the nets file: {}", filePath);
@@ -382,7 +381,7 @@ bool BookshelfInputAdapter::parseNetsFile(const std::string &filePath) {
     return true;
 }
 
-bool BookshelfInputAdapter::parsePlacementFile(const std::string &filePath) {
+bool BookshelfReader::parsePlacementFile(const std::string &filePath) {
     InputTextFile file(filePath);
     if (!file) {
         return true;
@@ -408,7 +407,7 @@ bool BookshelfInputAdapter::parsePlacementFile(const std::string &filePath) {
     return true;
 }
 
-bool BookshelfInputAdapter::parsePlacementLine(const std::string &line) {
+bool BookshelfReader::parsePlacementLine(const std::string &line) {
     std::vector<std::string> tokens = tokenize(line);
     if (tokens.size() < 3) {
         return false;
@@ -437,7 +436,7 @@ bool BookshelfInputAdapter::parsePlacementLine(const std::string &line) {
     return true;
 }
 
-bool BookshelfInputAdapter::parseSclFile(const std::string &filePath) {
+bool BookshelfReader::parseSclFile(const std::string &filePath) {
     InputTextFile file(filePath);
     if (!file) {
         return true;
@@ -474,7 +473,7 @@ bool BookshelfInputAdapter::parseSclFile(const std::string &filePath) {
     return true;
 }
 
-bool BookshelfInputAdapter::parseSclRow(const std::vector<std::string> &tokens) {
+bool BookshelfReader::parseSclRow(const std::vector<std::string> &tokens) {
     double coordinate = 0.0;
     double height = 0.0;
     double sitewidth = 1.0;
@@ -555,7 +554,7 @@ bool BookshelfInputAdapter::parseSclRow(const std::vector<std::string> &tokens) 
     return true;
 }
 
-bool BookshelfInputAdapter::parseWtsFile(const std::string &filePath) {
+bool BookshelfReader::parseWtsFile(const std::string &filePath) {
     InputTextFile file(filePath);
     if (!file) {
         return true;

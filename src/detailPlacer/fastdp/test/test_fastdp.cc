@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-#define BOOST_TEST_MODULE ktplace_detail
+#define BOOST_TEST_MODULE ktplace_fastdp
 #define BOOST_TEST_DYN_LINK
 
 #include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
 #include "detailPlacer/fastdp/fastdp.h"
 
+#include <algorithm>
 #include <boost/test/unit_test.hpp>
+#include <cmath>
+#include <cstddef>
 #include <oneapi/tbb/global_control.h>
+#include <string>
+#include <vector>
 
 struct Run {
     double hpwlBefore = 0.0;
@@ -42,7 +47,7 @@ struct Fixture {
     }
 };
 
-BOOST_FIXTURE_TEST_SUITE(ktplace_detail, Fixture)
+BOOST_FIXTURE_TEST_SUITE(ktplace_fastdp, Fixture)
 
 #include <cmath>
 #include <string>
@@ -525,7 +530,7 @@ BOOST_AUTO_TEST_CASE(cells_stay_on_their_side_of_a_fence) {
     addNet(db, "n1", "m1", "padR");
     addNet(db, "n2", "o0", "padL");
     {
-        constraintMgr mgr;
+        ConstraintMgr mgr;
         const int id = mgr.addRegion("f0", {Point(0.0, 0.0), Point(20.0, 20.0)});
         (void)mgr.assignByPrefix(id, "m", db.getGraph());
         db.setConstraints(std::move(mgr));
@@ -555,7 +560,7 @@ BOOST_AUTO_TEST_CASE(a_vertical_swap_does_not_carry_cells_across_a_fence) {
     addNet(db, "n0", "m0", "up");
     addNet(db, "n1", "o0", "dn");
     {
-        constraintMgr mgr;
+        ConstraintMgr mgr;
         const int id = mgr.addRegion("f0", {Point(0.0, 10.0), Point(30.0, 20.0)});
         (void)mgr.assignByPrefix(id, "m", db.getGraph());
         db.setConstraints(std::move(mgr));

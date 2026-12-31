@@ -191,7 +191,7 @@ BOOST_AUTO_TEST_CASE(fenced_cells_are_placed_in_their_region_and_others_kept_out
         addNet(db, "no" + std::to_string(i), {"o" + std::to_string(i), "padIn"});
     }
     {
-        constraintMgr mgr;
+        ConstraintMgr mgr;
         const int id = mgr.addRegion("f0", {Point(fx0, fy0), Point(fx1, fy1)});
         (void)mgr.assignByPrefix(id, "m", db.getGraph());
         db.setConstraints(std::move(mgr));

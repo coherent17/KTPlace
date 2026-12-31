@@ -143,7 +143,7 @@ void ktDM::setDieArea(const BBox &box) {
     dieInfo.setDieArea(box);
 }
 
-const constraintMgr &ktDM::getConstraints() const {
+const ConstraintMgr &ktDM::getConstraints() const {
     return fences;
 }
 
@@ -151,7 +151,7 @@ BBox ktDM::getPlacementDieBox() const {
     return ktplace::getPlacementDieBox(dieInfo, graph);
 }
 
-void ktDM::setConstraints(constraintMgr regions) {
+void ktDM::setConstraints(ConstraintMgr regions) {
     fences = std::move(regions);
 }
 
@@ -199,7 +199,7 @@ void ktDM::reportUtilisation() const {
     const Utilisation u = measureUtilisation();
     const double util = u.rowArea > 0.0 ? 100.0 * u.cellArea / u.rowArea : 0.0;
     const double withFixed = u.rowArea > 0.0 ? 100.0 * (u.cellArea + u.fixedArea) / u.rowArea : 0.0;
-    ktReportTable t("Design utilisation (before placement)");
+    ReportTable t("Design utilisation (before placement)");
     t.setHeaders({"measure", "value"});
     t.addRow({"movable cell area", std::format("{:.6e}", u.cellArea)});
     t.addRow({"fixed cell area", std::format("{:.6e}", u.fixedArea)});
@@ -286,7 +286,7 @@ double ktDM::getMacroHeight() const {
 
 std::vector<Row> ktDM::getFencedRows() const {
     std::vector<FenceRect> rects;
-    const constraintMgr &mgr = getConstraints();
+    const ConstraintMgr &mgr = getConstraints();
     for (int id = 0; id < static_cast<int>(mgr.getNumRegions()); ++id) {
         for (const BBox &rc : mgr.getRegion(id)->rects) {
             rects.push_back(FenceRect{.box = rc, .region = id});
@@ -344,7 +344,7 @@ std::size_t ktDM::getMultiRowCells() const {
 void ktDM::checkPlacement() const {
     const ScopedTimer checkTimer("place-check");
     const std::vector<Defect> defects = getDefects();
-    ktReportTable check("Placement check (independent)");
+    ReportTable check("Placement check (independent)");
     check.setHeaders({"check", "result"});
     if (defects.empty()) {
         check.addRow({"overlapping cell pairs", "0"});
@@ -436,7 +436,7 @@ void ktDM::reportStatistics() const {
     const BBox box = getPlacementDieBox();
     const double nets = static_cast<double>(std::max<std::size_t>(g.getNumNets(), 1));
 
-    ktReportTable t("Design statistics");
+    ReportTable t("Design statistics");
     t.setHeaders({"measure", "value"});
     t.addRow({"placement area", std::format("({:.0f}, {:.0f}) - ({:.0f}, {:.0f})", box.lowerLeft.x,
                                             box.lowerLeft.y, box.upperRight.x, box.upperRight.y)});

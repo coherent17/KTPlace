@@ -1,8 +1,8 @@
-#define BOOST_TEST_MODULE ktplace_adaptor
+#define BOOST_TEST_MODULE ktplace_io
 #define BOOST_TEST_DYN_LINK
-#include "adaptor/bookshelfToKTAdaptor.h"
-#include "adaptor/lefdefToKTAdaptor.h"
 #include "datamodel/kt_graph.h"
+#include "io/kt_bookshelfReader.h"
+#include "io/kt_lefDefReader.h"
 
 #include <boost/test/unit_test.hpp>
 #include <filesystem>
@@ -151,7 +151,7 @@ BOOST_AUTO_TEST_CASE(reads_a_minimal_design_from_a_directory) {
     dir.write("tiny/tiny.pl", pl);
     dir.write("tiny/tiny.scl", scl);
 
-    BookshelfInputAdapter adapter;
+    BookshelfReader adapter;
     BOOST_REQUIRE(adapter.readFromDirectory(dir.getFile("tiny").string()));
 
     ktDM &db = adapter.getDM();
@@ -169,7 +169,7 @@ BOOST_AUTO_TEST_CASE(reads_cell_geometry_and_terminal_flag) {
     dir.write("tiny/tiny.nodes", nodes);
     dir.write("tiny/tiny.nets", nets);
 
-    BookshelfInputAdapter adapter;
+    BookshelfReader adapter;
     BOOST_REQUIRE(adapter.readFromFiles(dir.getFile("tiny/tiny.nodes").string(),
                                         dir.getFile("tiny/tiny.nets").string()));
 
@@ -188,7 +188,7 @@ BOOST_AUTO_TEST_CASE(placement_file_marks_pads_fixed) {
     dir.write("tiny/tiny.nets", nets);
     dir.write("tiny/tiny.pl", pl);
 
-    BookshelfInputAdapter adapter;
+    BookshelfReader adapter;
     BOOST_REQUIRE(adapter.readFromFiles(dir.getFile("tiny/tiny.nodes").string(),
                                         dir.getFile("tiny/tiny.nets").string(),
                                         dir.getFile("tiny/tiny.pl").string()));
@@ -203,7 +203,7 @@ BOOST_AUTO_TEST_CASE(terminals_are_fixed_even_without_a_pl_file) {
     dir.write("tiny/tiny.nodes", nodes);
     dir.write("tiny/tiny.nets", nets);
 
-    BookshelfInputAdapter adapter;
+    BookshelfReader adapter;
     BOOST_REQUIRE(adapter.readFromFiles(dir.getFile("tiny/tiny.nodes").string(),
                                         dir.getFile("tiny/tiny.nets").string()));
 
@@ -218,7 +218,7 @@ BOOST_AUTO_TEST_CASE(reads_row_structure) {
     dir.write("tiny/tiny.nets", nets);
     dir.write("tiny/tiny.scl", scl);
 
-    BookshelfInputAdapter adapter;
+    BookshelfReader adapter;
     BOOST_REQUIRE(adapter.readFromFiles(dir.getFile("tiny/tiny.nodes").string(),
                                         dir.getFile("tiny/tiny.nets").string(), "",
                                         dir.getFile("tiny/tiny.scl").string()));
@@ -227,7 +227,7 @@ BOOST_AUTO_TEST_CASE(reads_row_structure) {
 }
 
 BOOST_AUTO_TEST_CASE(fails_cleanly_on_a_missing_directory) {
-    BookshelfInputAdapter adapter;
+    BookshelfReader adapter;
     BOOST_TEST(!adapter.readFromDirectory("/nonexistent/ktplace/path"));
 }
 
@@ -241,7 +241,7 @@ BOOST_AUTO_TEST_CASE(reads_macros_cells_pads_and_nets) {
     dir.write("cells.lef", cellsLef);
     dir.write("floorplan.def", floorplanDef);
 
-    LefDefInputAdapter adapter;
+    LefDefReader adapter;
     BOOST_REQUIRE(adapter.readFromDirectory(dir.getStr()));
 
     ktDM &db = adapter.getDM();
@@ -279,7 +279,7 @@ BOOST_AUTO_TEST_CASE(an_io_pin_takes_its_oriented_layer_shape) {
     dir.write("cells.lef", cellsLef);
     dir.write("floorplan.def", shapedPinsDef);
 
-    LefDefInputAdapter adapter;
+    LefDefReader adapter;
     BOOST_REQUIRE(adapter.readFromDirectory(dir.getStr()));
     const ktDM &db = adapter.getDM();
 
@@ -307,7 +307,7 @@ BOOST_AUTO_TEST_CASE(scales_lef_microns_by_the_def_units) {
     dir.write("cells.lef", cellsLef);
     dir.write("floorplan.def", floorplanDef);
 
-    LefDefInputAdapter adapter;
+    LefDefReader adapter;
     BOOST_REQUIRE(adapter.readFromDirectory(dir.getStr()));
 
     ktDM &db = adapter.getDM();
@@ -326,7 +326,7 @@ BOOST_AUTO_TEST_CASE(keeps_macro_and_placed_component_coordinates) {
     dir.write("cells.lef", cellsLef);
     dir.write("floorplan.def", floorplanDef);
 
-    LefDefInputAdapter adapter;
+    LefDefReader adapter;
     BOOST_REQUIRE(adapter.readFromDirectory(dir.getStr()));
 
     ktDM &db = adapter.getDM();
@@ -347,7 +347,7 @@ BOOST_AUTO_TEST_CASE(reads_die_area_and_rows) {
     dir.write("cells.lef", cellsLef);
     dir.write("floorplan.def", floorplanDef);
 
-    LefDefInputAdapter adapter;
+    LefDefReader adapter;
     BOOST_REQUIRE(adapter.readFromDirectory(dir.getStr()));
 
     ktDM &db = adapter.getDM();
@@ -371,7 +371,7 @@ END COMPONENTS
 END DESIGN
 )");
 
-    LefDefInputAdapter adapter;
+    LefDefReader adapter;
     BOOST_REQUIRE(adapter.readFromDirectory(dir.getStr()));
     BOOST_TEST(adapter.getDM().hasCell("u_1"));
 }
@@ -379,7 +379,7 @@ END DESIGN
 BOOST_AUTO_TEST_CASE(fails_cleanly_without_a_def_file) {
     const ScratchDir dir("ld_empty");
     dir.write("tech.lef", techLef);
-    LefDefInputAdapter adapter;
+    LefDefReader adapter;
     BOOST_TEST(!adapter.readFromDirectory(dir.getStr()));
 }
 

@@ -140,7 +140,7 @@ double snapUp(double x, double pitch) {
 }
 
 void report(const Stats &s) {
-    ktReportTable t("Legalization (Tetris)");
+    ReportTable t("Legalization (Tetris)");
     t.setHeaders({"metric", "value"});
     t.addRow({"cells placed", std::format("{}", s.cells - s.unplaced)});
     t.addRow({"cells unplaced", std::format("{}", s.unplaced)});

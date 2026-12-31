@@ -2,8 +2,8 @@
 
 #include "datamodel/kt_solution.h"
 #include "geometry/kt_geometry.h"
-#include "visualization/kt_plotOptions.h"
 #include "visualization/kt_snapshots.h"
+#include "visualization/visualizer_options.h"
 
 #include <memory>
 #include <span>
@@ -28,7 +28,7 @@ public:
     [[nodiscard]] bool isRecording() const noexcept;
 
 private:
-    PlotOptions options;
+    VisualizerOptions options;
     std::unique_ptr<SnapshotWriter> snapshots;
     bool isPrepared = false;
 };

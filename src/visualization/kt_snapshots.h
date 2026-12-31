@@ -22,9 +22,9 @@ public:
 
     void beginStage(const StageVisual &stage);
     void frame(const std::vector<float> &x, const std::vector<float> &y, const BBox &die,
-               bool withFences, const VisualFrame &what);
+               bool withFences, const FrameInfo &what);
     void boundsCurve(std::string_view name, std::string_view title,
-                     std::span<const BoundsSample> curve);
+                     std::span<const BoundsPoint> curve);
     void holdBack(std::size_t frames);
 
     void close();
@@ -44,6 +44,6 @@ private:
 };
 
 std::size_t replaySnapshots(const std::string &path, Visualizer &viz, const Graph &graph,
-                            const constraintMgr *fences);
+                            const ConstraintMgr *fences);
 
 }  // namespace ktplace

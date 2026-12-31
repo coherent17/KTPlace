@@ -1,4 +1,4 @@
-#include "adaptor/lefdefToKTAdaptor.h"
+#include "io/kt_lefDefReader.h"
 
 #include "geometry/kt_geometry.h"
 #include "util/kt_gzipFile.h"
@@ -115,7 +115,7 @@ void scanPinTokens(const std::vector<std::string> &tokens, bool &placed, Point &
 
 }  // namespace
 
-std::vector<std::string> LefDefInputAdapter::tokenize(const std::string &line) {
+std::vector<std::string> LefDefReader::tokenize(const std::string &line) {
     std::vector<std::string> tokens;
     std::istringstream iss(line);
     std::string tok;
@@ -125,7 +125,7 @@ std::vector<std::string> LefDefInputAdapter::tokenize(const std::string &line) {
     return tokens;
 }
 
-std::string LefDefInputAdapter::sanitizeName(const std::string &name) {
+std::string LefDefReader::sanitizeName(const std::string &name) {
     std::string out = name;
     if (!out.empty() && out[0] == '\\') {
         out.erase(0, 1);
@@ -140,15 +140,15 @@ std::string LefDefInputAdapter::sanitizeName(const std::string &name) {
     return out;
 }
 
-LefDefInputAdapter::LefDefInputAdapter(std::unique_ptr<ktDM> database)
+LefDefReader::LefDefReader(std::unique_ptr<ktDM> database)
     : db(database ? std::move(database) : std::make_unique<ktDM>()) {}
 
-LefDefInputAdapter::~LefDefInputAdapter() = default;
+LefDefReader::~LefDefReader() = default;
 
-LefDefInputAdapter::LefDefInputAdapter(LefDefInputAdapter &&) noexcept = default;
-LefDefInputAdapter &LefDefInputAdapter::operator=(LefDefInputAdapter &&) noexcept = default;
+LefDefReader::LefDefReader(LefDefReader &&) noexcept = default;
+LefDefReader &LefDefReader::operator=(LefDefReader &&) noexcept = default;
 
-bool LefDefInputAdapter::isRecognised(const std::string &dirPath) const {
+bool LefDefReader::isRecognised(const std::string &dirPath) const {
     namespace fs = std::filesystem;
     std::error_code ec;
     for (fs::directory_iterator it(dirPath, fs::directory_options::skip_permission_denied, ec), end;
@@ -162,7 +162,7 @@ bool LefDefInputAdapter::isRecognised(const std::string &dirPath) const {
     return false;
 }
 
-std::unique_ptr<ktDM> LefDefInputAdapter::read(const std::string &dirPath) {
+std::unique_ptr<ktDM> LefDefReader::read(const std::string &dirPath) {
     if (!readFromDirectory(dirPath)) {
         return nullptr;
     }
@@ -171,7 +171,7 @@ std::unique_ptr<ktDM> LefDefInputAdapter::read(const std::string &dirPath) {
     return database;
 }
 
-bool LefDefInputAdapter::readFromDirectory(const std::string &dirPath) {
+bool LefDefReader::readFromDirectory(const std::string &dirPath) {
     namespace fs = std::filesystem;
 
     std::string defFile;
@@ -210,8 +210,8 @@ bool LefDefInputAdapter::readFromDirectory(const std::string &dirPath) {
     return readFromFiles(defFile, lefFiles);
 }
 
-bool LefDefInputAdapter::readFromFiles(const std::string &defFile,
-                                       const std::vector<std::string> &lefFiles) {
+bool LefDefReader::readFromFiles(const std::string &defFile,
+                                 const std::vector<std::string> &lefFiles) {
     {
         ScopedTimer timer("lefdef-units");
         peekDefUnits(defFile);
@@ -230,7 +230,7 @@ bool LefDefInputAdapter::readFromFiles(const std::string &defFile,
     return parseDefFile(defFile);
 }
 
-void LefDefInputAdapter::peekDefUnits(const std::string &filePath) {
+void LefDefReader::peekDefUnits(const std::string &filePath) {
     InputTextFile file(filePath);
     if (!file) {
         return;
@@ -255,7 +255,7 @@ void LefDefInputAdapter::peekDefUnits(const std::string &filePath) {
     }
 }
 
-bool LefDefInputAdapter::parseLefFile(const std::string &filePath) {
+bool LefDefReader::parseLefFile(const std::string &filePath) {
     InputTextFile file(filePath);
     if (!file) {
         ktlog.warning("cannot open the LEF file {}", filePath);
@@ -354,7 +354,7 @@ bool LefDefInputAdapter::parseLefFile(const std::string &filePath) {
     return true;
 }
 
-bool LefDefInputAdapter::parseDefFile(const std::string &filePath) {
+bool LefDefReader::parseDefFile(const std::string &filePath) {
     InputTextFile file(filePath);
     if (!file) {
         ktlog.warning("cannot open the DEF file {}", filePath);
@@ -545,7 +545,7 @@ bool LefDefInputAdapter::parseDefFile(const std::string &filePath) {
                     for (std::size_t i = 0; i + 1 < coords.size(); i += 2) {
                         polygon.push_back(Point(coords[i], coords[i + 1]));
                     }
-                    if (fences.addRegion(name, std::move(polygon)) != constraintMgr::noRegion) {
+                    if (fences.addRegion(name, std::move(polygon)) != ConstraintMgr::noRegion) {
                         ++numRegions;
                     }
                 }
@@ -807,14 +807,14 @@ bool LefDefInputAdapter::parseDefFile(const std::string &filePath) {
     flushNet();
 
     for (const auto &[regionName, pattern] : pendingGroups) {
-        int regionId = constraintMgr::noRegion;
+        int regionId = ConstraintMgr::noRegion;
         for (std::size_t i = 0; i < fences.getNumRegions(); ++i) {
             if (fences.getRegion(static_cast<int>(i))->name == regionName) {
                 regionId = static_cast<int>(i);
                 break;
             }
         }
-        if (regionId == constraintMgr::noRegion) {
+        if (regionId == ConstraintMgr::noRegion) {
             continue;
         }
         const std::size_t assigned = fences.assignByPrefix(regionId, pattern, db->getGraph());

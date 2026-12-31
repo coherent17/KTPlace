@@ -1,4 +1,4 @@
-#include "gui/kt_dialogPlacement.h"
+#include "gui/kt_dialogPosition.h"
 
 #include <QMessageBox>
 #include <QWidget>

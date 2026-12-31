@@ -126,7 +126,7 @@ double getPhi(double delta, double tolerated) {
 }
 
 void report(const Stats &s) {
-    ktReportTable t("Legalization (RippleLG)");
+    ReportTable t("Legalization (RippleLG)");
     t.setHeaders({"stage", "total displacement", "max displacement", "HPWL", "seconds"});
     t.addRow({"global placement", "", "", std::format("{:.6e}", s.hpwlBefore), ""});
     for (const StageResult &stage : s.stages) {
@@ -135,7 +135,7 @@ void report(const Stats &s) {
                   std::format("{:.3f}", stage.seconds)});
     }
     t.emit();
-    ktReportTable counts("RippleLG cells");
+    ReportTable counts("RippleLG cells");
     counts.setHeaders({"metric", "value"});
     counts.addRow({"movable cells", std::format("{}", s.movable)});
     counts.addRow({"multi-row cells", std::format("{}", s.multiRow)});

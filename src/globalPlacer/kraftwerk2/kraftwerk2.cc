@@ -651,7 +651,7 @@ Spreading Kraftwerk2Placer::spread() {
 }
 
 void Kraftwerk2Placer::report(const Spreading &spreading, double seconds) const {
-    ktReportTable table("Kraftwerk2 convergence");
+    ReportTable table("Kraftwerk2 convergence");
     table.setHeaders({"iteration", "HPWL", "overlap", "movement", "move weight x"});
     for (const Progress &row : spreading.progress) {
         table.addRow({std::format("{}", row.iteration), std::format("{:.6e}", row.hpwl),
@@ -660,7 +660,7 @@ void Kraftwerk2Placer::report(const Spreading &spreading, double seconds) const 
     }
     table.emit();
 
-    ktReportTable summary("Global placement (Kraftwerk2)");
+    ReportTable summary("Global placement (Kraftwerk2)");
     summary.setHeaders({"metric", "value"});
     summary.addRow({"iterations", std::format("{}", spreading.iterations)});
     summary.addRow({"stopped because", spreading.converged

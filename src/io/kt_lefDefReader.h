@@ -1,8 +1,8 @@
 #pragma once
 
-#include "adaptor/kt_inputReader.h"
 #include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
+#include "io/kt_inputReader.h"
 
 #include <memory>
 #include <string>
@@ -11,17 +11,17 @@
 
 namespace ktplace {
 
-class LefDefInputAdapter final : public InputReader {
+class LefDefReader final : public InputReader {
 public:
-    explicit LefDefInputAdapter(std::unique_ptr<ktDM> db = nullptr);
+    explicit LefDefReader(std::unique_ptr<ktDM> db = nullptr);
 
-    ~LefDefInputAdapter() override;
+    ~LefDefReader() override;
 
-    LefDefInputAdapter(const LefDefInputAdapter &) = delete;
-    LefDefInputAdapter &operator=(const LefDefInputAdapter &) = delete;
+    LefDefReader(const LefDefReader &) = delete;
+    LefDefReader &operator=(const LefDefReader &) = delete;
 
-    LefDefInputAdapter(LefDefInputAdapter &&) noexcept;
-    LefDefInputAdapter &operator=(LefDefInputAdapter &&) noexcept;
+    LefDefReader(LefDefReader &&) noexcept;
+    LefDefReader &operator=(LefDefReader &&) noexcept;
 
     [[nodiscard]] bool isRecognised(const std::string &dirPath) const override;
     [[nodiscard]] std::unique_ptr<ktDM> read(const std::string &dirPath) override;
@@ -41,7 +41,7 @@ public:
         return *db;
     }
 
-    [[nodiscard]] const constraintMgr &getConstraints() const {
+    [[nodiscard]] const ConstraintMgr &getConstraints() const {
         return fences;
     }
 
@@ -77,7 +77,7 @@ private:
     double unitsPerMicron = 1.0;
     double siteWidthMicrons = 0.0;
     double siteHeightMicrons = 0.0;
-    constraintMgr fences;
+    ConstraintMgr fences;
 };
 
 }  // namespace ktplace

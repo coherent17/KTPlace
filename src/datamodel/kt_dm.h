@@ -22,7 +22,7 @@ public:
     ktDM(const ktDM &) = delete;
     ktDM &operator=(const ktDM &) = delete;
 
-    [[nodiscard]] const constraintMgr &getConstraints() const;
+    [[nodiscard]] const ConstraintMgr &getConstraints() const;
     [[nodiscard]] bool hasFences() const;
 
     struct Defect {
@@ -36,7 +36,7 @@ public:
 
     [[nodiscard]] double getHpwl() const;
 
-    void setConstraints(constraintMgr fences);
+    void setConstraints(ConstraintMgr fences);
 
     void setSolution(const Solution &solution);
 
@@ -115,7 +115,7 @@ private:
 
     Graph graph;
     DieInfo dieInfo;
-    constraintMgr fences;
+    ConstraintMgr fences;
 };
 
 }  // namespace ktplace

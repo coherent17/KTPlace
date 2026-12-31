@@ -3,20 +3,20 @@
 #include "kt_option.h"
 #include "kt_tclCmd.h"
 
-#include "adaptor/kt_inputReader.h"
-#include "adaptor/kt_placementWriter.h"
-#include "datamodel/kt_configMgr.h"
 #include "datamodel/kt_dm.h"
 #include "datamodel/kt_solution.h"
 #include "detailPlacer/fastdp/fastdp.h"
 #include "globalPlacer/kraftwerk2/kraftwerk2.h"
 #include "globalPlacer/ntuplace1/ntuplace1.h"
 #include "globalPlacer/simpl/simpl.h"
+#include "io/kt_bookshelfWriter.h"
+#include "io/kt_inputReader.h"
 #include "legalizer/abacus/abacus.h"
 #include "legalizer/multirow/multirow.h"
 #include "legalizer/ripplelg/ripplelg.h"
 #include "legalizer/tetris/tetris.h"
-#include "tcl/kt_tclMgr.h"
+#include "tcl/kt_tcl.h"
+#include "util/kt_configMgr.h"
 #include "util/kt_log.h"
 #include "util/kt_reportTable.h"
 #include "util/kt_scopedTimer.h"
@@ -128,7 +128,7 @@ std::string getChange(double before, double after) {
 }
 
 void reportSummary(std::span<const CommittedStage> stages) {
-    ktReportTable table("Run summary");
+    ReportTable table("Run summary");
     table.setHeaders({"stage", "HPWL", "change", "wall", "cpu", "ktDM"});
     double before = 0.0;
     for (const CommittedStage &entry : stages) {
@@ -309,7 +309,7 @@ void FlowMgr::Impl::run(const kt_option &runOptions) {
 }
 
 std::string FlowMgr::Impl::evaluate(const std::string &script) {
-    return tcl::TclMgr::getInstance().interpreter.eval(script).asString();
+    return getTclInterpreter().eval(script).asString();
 }
 
 void FlowMgr::Impl::finish() {
@@ -413,7 +413,8 @@ void FlowMgr::Impl::runScript() {
         return;
     }
     try {
-        tcl::TclMgr::getInstance().loadScript(options.tclFile);
+        getTclInterpreter().evalFile(options.tclFile);
+        ConfigMgr::getInstance().report();
     } catch (const tcl::Error &error) {
         ktlog.fatal("{}: {}", options.tclFile, error.what());
     }

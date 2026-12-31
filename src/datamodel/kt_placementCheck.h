@@ -14,7 +14,7 @@ struct FenceDefects {
 };
 
 [[nodiscard]] std::size_t getCellsOutside(const Graph &graph, const BBox &die);
-[[nodiscard]] FenceDefects getFenceDefects(const Graph &graph, const constraintMgr &fences);
+[[nodiscard]] FenceDefects getFenceDefects(const Graph &graph, const ConstraintMgr &fences);
 [[nodiscard]] std::size_t getOverlappingPairs(const Graph &graph, const BBox &die);
 
 }  // namespace ktplace

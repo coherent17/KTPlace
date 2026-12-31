@@ -125,7 +125,7 @@ PlatformInfo PlatformInfo::detect() {
 }
 
 void PlatformInfo::report() const {
-    ktReportTable table("Platform");
+    ReportTable table("Platform");
     table.add("host", host);
     table.add("os", os);
     table.add("cpu", cpu);

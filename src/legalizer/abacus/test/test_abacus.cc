@@ -3,10 +3,10 @@
 #define BOOST_TEST_MODULE ktplace_abacus
 #define BOOST_TEST_DYN_LINK
 
-#include "datamodel/kt_configMgr.h"
 #include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
 #include "legalizer/abacus/abacus.h"
+#include "util/kt_configMgr.h"
 
 #include <boost/test/unit_test.hpp>
 #include <cmath>
@@ -39,7 +39,7 @@ std::vector<std::size_t> addCells(ktDM &db, const std::string &prefix, int n, do
 }
 
 void addFence(ktDM &db, double x0, double y0, double x1, double y1, const std::string &prefix) {
-    constraintMgr mgr;
+    ConstraintMgr mgr;
     const int id = mgr.addRegion("f0", {Point(x0, y0), Point(x1, y1)});
     (void)mgr.assignByPrefix(id, prefix, db.getGraph());
     db.setConstraints(std::move(mgr));

@@ -25,12 +25,12 @@ void createDirectory(const std::filesystem::path &dir) {
     }
 }
 
-std::size_t getFrameBudget(const PlotOptions &options) {
+std::size_t getFrameBudget(const VisualizerOptions &options) {
     constexpr double bytesPerPixel = 0.9 / 8.0;
-    const double side = frameSize * options.frameZoom;
+    const double side = frameSize * options.animZoom;
     const auto fitting = static_cast<std::size_t>(static_cast<double>(options.gifByteCap) /
                                                   (side * side * bytesPerPixel));
-    return std::max<std::size_t>(1, std::min(options.frameBudget, fitting));
+    return std::max<std::size_t>(1, std::min(options.animMaxFrames, fitting));
 }
 
 std::vector<float> getBlend(const std::vector<float> &from, const std::vector<float> &to,
@@ -64,7 +64,7 @@ void Visualizer::reset() {
     configure({});
 }
 
-void Visualizer::configure(const PlotOptions &options) {
+void Visualizer::configure(const VisualizerOptions &options) {
     renders.wait();
     opts = options;
     stage = {};
@@ -72,16 +72,16 @@ void Visualizer::configure(const PlotOptions &options) {
     if (!opts.isEnabled()) {
         return;
     }
-    createDirectory(opts.dir);
-    if (!opts.animate) {
+    createDirectory(opts.directory);
+    if (!opts.anim) {
         return;
     }
     animation.isOn = true;
     animation.budget = getFrameBudget(opts);
-    animation.stills = opts.getSub("frames");
+    animation.stills = opts.getSubdirectory("frames");
     createDirectory(animation.stills);
-    if (opts.congestionBins > 0) {
-        animation.demandStills = opts.getSub("frames_demand");
+    if (opts.congestion && opts.congestionBins > 0) {
+        animation.demandStills = opts.getSubdirectory("frames_demand");
         createDirectory(animation.demandStills);
     }
 }
@@ -89,7 +89,7 @@ void Visualizer::configure(const PlotOptions &options) {
 void Visualizer::beginStage(StageVisual next) {
     stage = std::move(next);
     if (opts.isEnabled() && opts.svgFrames) {
-        createDirectory(std::filesystem::path(opts.dir) / stage.subdir);
+        createDirectory(std::filesystem::path(opts.directory) / stage.subdir);
     }
 }
 
@@ -98,9 +98,9 @@ void Visualizer::holdBack(std::size_t frames) {
     animation.isCapReported = false;
 }
 
-std::filesystem::path Visualizer::getSvgPath(const VisualFrame &what) const {
+std::filesystem::path Visualizer::getSvgPath(const FrameInfo &what) const {
     const std::string series = what.series.empty() ? "" : "_" + what.series;
-    return std::filesystem::path(opts.dir) / stage.subdir /
+    return std::filesystem::path(opts.directory) / stage.subdir /
            std::format("{}{}_{:06}.svg", stage.stage, series, what.step);
 }
 
@@ -130,7 +130,7 @@ std::string Visualizer::getHeading() const {
 }
 
 void Visualizer::frame(const Graph &graph, const std::vector<float> &x, const std::vector<float> &y,
-                       const BBox &die, const constraintMgr *fences, const VisualFrame &what) {
+                       const BBox &die, const ConstraintMgr *fences, const FrameInfo &what) {
     if (!opts.isEnabled() || stage.stage.empty() || x.size() != graph.getNumCells() ||
         y.size() != graph.getNumCells()) {
         return;
@@ -167,11 +167,11 @@ void Visualizer::record(const Shot &shot, const SharedCoordinates &at) {
         return;
     }
     const SharedCoordinates from = std::exchange(animation.previous, at);
-    for (int step = 1; from && step < opts.blendFrames; ++step) {
+    for (int step = 1; from && step < opts.animBlend; ++step) {
         if (animation.kept >= animation.getAllowance()) {
             break;
         }
-        const double t = static_cast<double>(step) / opts.blendFrames;
+        const double t = static_cast<double>(step) / opts.animBlend;
         keep(shot, std::make_shared<const Coordinates>(getBlend(from->x, at->x, t),
                                                        getBlend(from->y, at->y, t)));
     }
@@ -194,12 +194,12 @@ void Visualizer::keep(const Shot &shot, const SharedCoordinates &at) {
 
 void Visualizer::drawStill(const Shot &shot, const SharedCoordinates &at) {
     const std::string name = std::format("frame_{:06}.ppm", animation.kept++);
-    render([shot, at, path = animation.stills / name, zoom = opts.frameZoom] {
+    render([shot, at, path = animation.stills / name, zoom = opts.animZoom] {
         writeFrameRaster(path.string(), {shot.graph, at->x, at->y, shot.die, shot.fences},
                          shot.caption, zoom);
     });
     if (!animation.demandStills.empty()) {
-        render([shot, at, path = animation.demandStills / name, zoom = opts.frameZoom,
+        render([shot, at, path = animation.demandStills / name, zoom = opts.animZoom,
                 bins = opts.congestionBins] {
             writeDemandRaster(path.string(), {shot.graph, at->x, at->y, shot.die, shot.fences},
                               shot.caption, zoom, bins);
@@ -208,13 +208,13 @@ void Visualizer::drawStill(const Shot &shot, const SharedCoordinates &at) {
 }
 
 void Visualizer::boundsCurve(std::string_view name, std::string_view title,
-                             std::span<const BoundsSample> curve) {
+                             std::span<const BoundsPoint> curve) {
     if (opts.isEnabled()) {
-        (void)writeBoundsPng(std::format("{}/{}.png", opts.dir, name), title, curve);
+        (void)writeBoundsPng(std::format("{}/{}.png", opts.directory, name), title, curve);
     }
 }
 
-void Visualizer::finalImage(const Graph &graph, const constraintMgr *fences, double hpwl) {
+void Visualizer::finalImage(const Graph &graph, const ConstraintMgr *fences, double hpwl) {
     if (!opts.isEnabled()) {
         return;
     }
@@ -222,7 +222,7 @@ void Visualizer::finalImage(const Graph &graph, const constraintMgr *fences, dou
     ScopedTimer timer("final-image");
     const SharedCoordinates at = getPlacement(graph);
     const double zoom = std::max(1.0, opts.finalZoom);
-    const std::string path = opts.dir + "/placement.png";
+    const std::string path = opts.directory + "/placement.png";
     writeFrameRaster(
         path, {graph, at->x, at->y, getFixedCellBBox(graph), fences},
         {.heading = "Final placement", .note = "Legalized and detail-placed", .hpwl = hpwl}, zoom,
@@ -231,7 +231,7 @@ void Visualizer::finalImage(const Graph &graph, const constraintMgr *fences, dou
     ktlog.echo("final placement image: {} ({}x{})", path, side, side);
 }
 
-bool Visualizer::finish(const Graph &graph, const BBox &die, const constraintMgr *fences,
+bool Visualizer::finish(const Graph &graph, const BBox &die, const ConstraintMgr *fences,
                         double hpwl) {
     if (animation.kept < 2) {
         renders.wait();
@@ -249,9 +249,11 @@ bool Visualizer::finish(const Graph &graph, const BBox &die, const constraintMgr
     renders.wait();
     const GifTiming timing{.delayCs = opts.frameDelayCs,
                            .lastDelayCs = opts.frameDelayCs * static_cast<int>(opts.finalHold)};
-    const bool isWritten = writeAnimatedGif(animation.stills, opts.dir + "/placement.gif", timing);
+    const bool isWritten =
+        writeAnimatedGif(animation.stills, opts.directory + "/placement.gif", timing);
     if (!animation.demandStills.empty()) {
-        (void)writeAnimatedGif(animation.demandStills, opts.dir + "/routing_demand.gif", timing);
+        (void)writeAnimatedGif(animation.demandStills, opts.directory + "/routing_demand.gif",
+                               timing);
     }
     return isWritten;
 }

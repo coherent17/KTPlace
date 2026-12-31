@@ -181,7 +181,7 @@ double getSquared(double value) {
 }
 
 void report(const Stats &r) {
-    ktReportTable t("Legalization (Abacus)");
+    ReportTable t("Legalization (Abacus)");
     t.setHeaders({"metric", "value"});
     t.addRow({"cells placed", std::format("{}", r.cellsPlaced)});
     t.addRow({"cells unplaced", std::format("{}", r.unplaced)});
