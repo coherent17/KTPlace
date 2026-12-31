@@ -6,13 +6,24 @@
 #include "adaptor/kt_inputReader.h"
 #include "adaptor/kt_placementWriter.h"
 #include "datamodel/kt_dm.h"
-#include "stage/kt_stageCatalog.h"
+#include "datamodel/kt_optionDb.h"
+#include "datamodel/kt_placementAlgorithm.h"
+#include "detailPlacer/fastdp/fastdp_dm.h"
+#include "globalPlacer/kraftwerk2/kraftwerk2_dm.h"
+#include "globalPlacer/ntuplace1/ntuplace1_dm.h"
+#include "globalPlacer/simpl/simpl_dm.h"
+#include "legalizer/abacus/abacus_dm.h"
+#include "legalizer/multirow/multirow_dm.h"
+#include "legalizer/ripplelg/ripplelg_dm.h"
+#include "legalizer/tetris/tetris_dm.h"
 #include "tcl/kt_tclMgr.h"
 #include "util/kt_log.h"
 #include "util/kt_reportTable.h"
 #include "util/kt_scopedTimer.h"
 #include "visualization/kt_plotRecorder.h"
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -28,6 +39,72 @@
 namespace ktplace {
 
 namespace {
+
+template <auto buildDM>
+std::unique_ptr<PlacementAlgorithm> build(const ktDM &db) {
+    return std::make_unique<decltype(buildDM(db))>(buildDM(db));
+}
+
+struct AlgorithmEntry {
+    std::string_view name;
+    std::unique_ptr<PlacementAlgorithm> (*build)(const ktDM &db) = nullptr;
+    std::string_view frameName = {};
+    std::string_view frameDirectory = {};
+    bool placesTallCells = false;
+};
+
+constexpr std::array globalPlacers{
+    AlgorithmEntry{.name = "simpl",
+                   .build = build<simpl::buildSimplDM>,
+                   .frameName = "simpl",
+                   .frameDirectory = "simpl"},
+    AlgorithmEntry{.name = "ntuplace1", .build = build<ntuplace1::buildNtuplace1DM>},
+    AlgorithmEntry{.name = "kraftwerk2",
+                   .build = build<kraftwerk2::buildKraftwerk2DM>,
+                   .frameName = "kraftwerk2",
+                   .frameDirectory = "kraftwerk2"},
+};
+
+constexpr std::array legalizers{
+    AlgorithmEntry{
+        .name = "abacus", .build = build<abacus::buildAbacusDM>, .frameName = "legalize"},
+    AlgorithmEntry{
+        .name = "tetris", .build = build<tetris::buildTetrisDM>, .frameName = "legalize_tetris"},
+    AlgorithmEntry{.name = "ripplelg",
+                   .build = build<ripplelg::buildRipplelgDM>,
+                   .frameName = "legalize_ripple",
+                   .placesTallCells = true},
+};
+
+constexpr AlgorithmEntry multiRowLegalizer{.name = "multirow",
+                                           .build = build<multirow::buildMultiRowDM>,
+                                           .frameName = "legalize_multi",
+                                           .placesTallCells = true};
+
+constexpr AlgorithmEntry detailedPlacer{
+    .name = "fastdp", .build = build<fastdp::buildFastdpDM>, .frameName = "detailplace"};
+
+std::string getNameList(std::span<const AlgorithmEntry> entries) {
+    std::string list(entries.front().name);
+    for (std::size_t i = 1; i < entries.size(); ++i) {
+        list += i + 1 < entries.size() ? ", " : " or ";
+        list += entries[i].name;
+    }
+    return list;
+}
+
+const AlgorithmEntry &getChosen(std::span<const AlgorithmEntry> entries, std::string_view key,
+                                std::string_view kind) {
+    const std::string name = OptionDb::getInstance()
+                                 .getComponentOption(Component::Flow)
+                                 .get<std::string>(key)
+                                 .value_or(std::string(entries.front().name));
+    const auto found = std::ranges::find(entries, name, &AlgorithmEntry::name);
+    if (found == entries.end()) {
+        ktlog.fatal("unknown {} '{}'; expected {}", kind, name, getNameList(entries));
+    }
+    return *found;
+}
 
 struct CommittedStage {
     std::string stage;
@@ -89,6 +166,8 @@ private:
     std::string loadedDesign;
     std::string sessionLog;
     PlotRecorder plots;
+    const AlgorithmEntry *globalPlacer = nullptr;
+    const AlgorithmEntry *legalizer = nullptr;
     std::vector<CommittedStage> committed;
     bool stepsRun = false;
     bool placementWritten = false;
@@ -99,7 +178,8 @@ private:
     void runGlobalPlacement();
     void runLegalization();
     void runDetailedPlacement();
-    void runStage(Stage &stage, const StageEntry &entry);
+    void chooseAlgorithms();
+    void run(PlacementAlgorithm &algorithm, const AlgorithmEntry &entry);
     void savePlacement(const std::string &outputPath) const;
     void drawPictures();
     void commit(std::string_view stageName);
@@ -213,6 +293,7 @@ void FlowMgr::Impl::run(const kt_option &runOptions) {
         if (!db) {
             ktlog.fatal("nothing to place: give a design directory, or read_design in the script");
         }
+        chooseAlgorithms();
         runGlobalPlacement();
         runLegalization();
         runDetailedPlacement();
@@ -251,11 +332,13 @@ void FlowMgr::Impl::readDesign(const std::string &dirPath) {
 
 void FlowMgr::Impl::globalPlace() {
     startStep();
+    chooseAlgorithms();
     runGlobalPlacement();
 }
 
 void FlowMgr::Impl::legalize() {
     startStep();
+    chooseAlgorithms();
     runLegalization();
 }
 
@@ -330,13 +413,18 @@ void FlowMgr::Impl::runScript() {
     }
 }
 
-void FlowMgr::Impl::runStage(Stage &stage, const StageEntry &entry) {
-    if (entry.offersFrames() && (plots.isRecording() || frameHook)) {
+void FlowMgr::Impl::chooseAlgorithms() {
+    globalPlacer = &getChosen(globalPlacers, "algorithm", "placer");
+    legalizer = &getChosen(legalizers, "legalizer", "legalizer");
+}
+
+void FlowMgr::Impl::run(PlacementAlgorithm &algorithm, const AlgorithmEntry &entry) {
+    if (!entry.frameName.empty() && (plots.isRecording() || frameHook)) {
         plots.beginStage(entry.frameName, entry.frameDirectory);
-        stage.setBoundsHook([this](std::span<const BoundsPoint> curve) {
+        algorithm.setBoundsHook([this](std::span<const BoundsPoint> curve) {
             plots.recordBounds(curve);
         });
-        stage.setFrameHook(
+        algorithm.setFrameHook(
             [this, name = entry.frameName, die = db->getPlacementDieBox()](
                 const std::vector<float> &xs, const std::vector<float> &ys, const FrameInfo &info) {
                 plots.recordFrame(xs, ys, die, info);
@@ -345,15 +433,14 @@ void FlowMgr::Impl::runStage(Stage &stage, const StageEntry &entry) {
                 }
             });
     }
-    stage.run();
-    db->setSolution(stage.getSolution());
+    algorithm.run();
+    db->setSolution(algorithm.getSolution());
 }
 
 void FlowMgr::Impl::runGlobalPlacement() {
     const ScopedTimer timer("global placement", true);
-    const StageEntry &placer = getChosenGlobalPlacer();
     plots.prepare(options.getPlotDir());
-    runStage(*placer.build(*db), placer);
+    run(*globalPlacer->build(*db), *globalPlacer);
     commit("global placement");
 }
 
@@ -361,17 +448,16 @@ void FlowMgr::Impl::runLegalization() {
     const ScopedTimer timer("legalization", true);
     plots.prepare(options.getPlotDir());
     plots.releaseHeldFrames();
-    const StageEntry &chosen = getChosenLegalizer();
-    const std::size_t tallCells = chosen.placesTallCells ? 0 : db->getMultiRowCells();
-    const StageEntry &legalizer = tallCells > 0 ? getMultiRowLegalizer() : chosen;
-    const std::unique_ptr<Stage> stage = legalizer.build(*db);
+    const std::size_t tallCells = legalizer->placesTallCells ? 0 : db->getMultiRowCells();
+    const AlgorithmEntry &entry = tallCells > 0 ? multiRowLegalizer : *legalizer;
+    const std::unique_ptr<PlacementAlgorithm> algorithm = entry.build(*db);
     if (tallCells > 0) {
         ktlog.echo("multi-row legalization ({} cell(s) taller than a row)", tallCells);
-        if (chosen.name == "tetris") {
+        if (legalizer->name == "tetris") {
             ktlog.echo("Tetris places cells of one row height only; using the multi-row legalizer");
         }
     }
-    runStage(*stage, legalizer);
+    run(*algorithm, entry);
     db->checkPlacement();
     commit("legalization");
 }
@@ -379,8 +465,7 @@ void FlowMgr::Impl::runLegalization() {
 void FlowMgr::Impl::runDetailedPlacement() {
     const ScopedTimer timer("detailed placement", true);
     plots.prepare(options.getPlotDir());
-    const StageEntry &placer = getDetailedPlacer();
-    runStage(*placer.build(*db), placer);
+    run(*detailedPlacer.build(*db), detailedPlacer);
     db->checkPlacement();
     commit("detailed placement");
 }

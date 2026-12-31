@@ -1,6 +1,7 @@
 #include "legalizer/ripplelg/ripplelg_legalizer.h"
 
 #include "datamodel/kt_hpwl.h"
+#include "legalizer/kt_rowSpace.h"
 #include "solver/kt_assignment.h"
 #include "solver/kt_networkSimplex.h"
 #include "util/kt_log.h"
@@ -169,7 +170,7 @@ double RippleLegalizer::Impl::snapDown(double x, std::size_t row) const {
 void RippleLegalizer::Impl::buildPieces() {
     pieces.clear();
     for (const Row &row : design.rows) {
-        pieces.push_back(layout::getFreeSubrows(row, blocked, eps));
+        pieces.push_back(rowspace::getFreeSubrows(row, blocked, eps));
     }
 }
 
@@ -178,7 +179,7 @@ std::vector<Interval> RippleLegalizer::Impl::getFreeBlockX(std::size_t bottomRow
     const Cell &cell = design.cells[v];
     const double y = design.rows[bottomRow].coordinate;
     const std::vector<Interval> covers =
-        layout::getBlockedX(Interval(y, y + cell.height), blocked, eps);
+        rowspace::getBlockedX(Interval(y, y + cell.height), blocked, eps);
     std::vector<Interval> free{Interval(-inf, inf)};
     for (std::size_t k = bottomRow; k < bottomRow + spanOf[v]; ++k) {
         std::vector<Interval> open;
@@ -206,7 +207,7 @@ void RippleLegalizer::Impl::placeTallCells(std::vector<std::uint32_t> tall) {
         BBox best = BBox(Point(0.0, 0.0), Point(0.0, 0.0));
         for (std::size_t r = 0; r < rows.size(); ++r) {
             const double dy = rows[r].coordinate - gy[v];
-            if (std::abs(dy) >= bestCost || !layout::isStacked(rows, r, spanOf[v])) {
+            if (std::abs(dy) >= bestCost || !rowspace::isStacked(rows, r, spanOf[v])) {
                 continue;
             }
             for (const Interval &a : getFreeBlockX(r, v)) {
@@ -478,7 +479,7 @@ void RippleLegalizer::Impl::Window::limitPositions() {
 
 bool RippleLegalizer::Impl::Window::isAllowed(std::size_t bottom) const {
     const bool offRail = legalizer.opts.powerRailAlignment && span % 2 == 0 && bottom % 2 != 0;
-    return !offRail && layout::isStacked(legalizer.design.rows, bottom, span);
+    return !offRail && rowspace::isStacked(legalizer.design.rows, bottom, span);
 }
 
 double RippleLegalizer::Impl::Window::getRowDistance(std::size_t bottom) const {

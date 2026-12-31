@@ -142,7 +142,7 @@ bool isFatalChild() {
     return false;
 }
 
-void expectFatalExit(const std::function<void()> &fn, const std::string &needle) {
+std::string expectFatalExit(const std::function<void()> &fn, const std::string &needle) {
     if (isFatalChild()) {
         fn();
         std::fflush(nullptr);
@@ -185,6 +185,7 @@ void expectFatalExit(const std::function<void()> &fn, const std::string &needle)
     BOOST_CHECK_EQUAL(WEXITSTATUS(status), EXIT_FAILURE);
     BOOST_CHECK_MESSAGE(captured.find(needle) != std::string::npos,
                         "stderr did not contain \"" << needle << "\"; got: " << captured);
+    return captured;
 }
 
 std::size_t countNonEmptyLines(const fs::path &file) {
@@ -344,6 +345,20 @@ BOOST_AUTO_TEST_CASE(flow_exits_on_an_unknown_algorithm) {
             flow.run(opt);
         },
         "unknown placer");
+}
+
+BOOST_AUTO_TEST_CASE(an_unknown_legalizer_stops_the_run_before_global_placement) {
+    const ScratchDir dir("badlegalizer");
+    writeBookshelfDesign(dir);
+    const std::string output = expectFatalExit(
+        [&] {
+            FlowMgr flow;
+            OptionDb::getInstance().set(Component::Flow, "legalizer", std::string("no_such_algo"));
+            flow.run(getOptionsFor(dir, getDesignDir(dir).string()));
+        },
+        "unknown legalizer 'no_such_algo'");
+    BOOST_TEST(output.contains("[load]"));
+    BOOST_TEST(!output.contains("[simpl]"));
 }
 
 BOOST_AUTO_TEST_CASE(flow_reads_the_placer_from_its_tcl_script) {

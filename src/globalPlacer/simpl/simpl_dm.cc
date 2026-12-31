@@ -1,8 +1,8 @@
 #include "globalPlacer/simpl/simpl_dm.h"
 
 #include "datamodel/kt_dm.h"
+#include "datamodel/kt_placementAlgorithm.h"
 #include "globalPlacer/simpl/simpl_placer.h"
-#include "stage/kt_stage.h"
 #include "util/kt_log.h"
 
 #include <algorithm>
@@ -78,6 +78,22 @@ void collectNets(const Graph &graph, Netlist &netlist) {
             }
         }
     }
+}
+
+std::vector<workingcopy::Row> copyRows(const std::vector<RowInfo> &rows) {
+    std::vector<workingcopy::Row> out;
+    out.reserve(rows.size());
+    for (const RowInfo &source : rows) {
+        workingcopy::Row &row = out.emplace_back(workingcopy::Row{.coordinate = source.coordinate,
+                                                                  .height = source.height,
+                                                                  .sitePitch = source.getPitch(),
+                                                                  .subrows = {}});
+        for (const SubrowInfo &subrow : source.subrows) {
+            row.subrows.push_back(
+                {.x = Interval(subrow.getXlo(), subrow.getXhi(source.getPitch()))});
+        }
+    }
+    return out;
 }
 
 Fences copyFences(const constraintMgr &constraints) {
@@ -223,12 +239,12 @@ simplDM buildSimplDM(const ktDM &db) {
     Design design;
     collectCells(db.getGraph(), design);
     collectNets(db.getGraph(), design.netlist);
-    design.rows = layout::copyRows(db.getRows());
+    design.rows = copyRows(db.getRows());
     design.fences = copyFences(db.getConstraints());
     design.die = db.getPlacementDieBox();
     const std::size_t movable = design.netlist.numMovable;
 
-    auto dm = makeStageModel<simplDM>(db, std::move(design), movable);
+    auto dm = makeAlgorithm<simplDM>(db, std::move(design), movable);
     if (!dm.getOptions().fences) {
         ktlog.echo("SimPL: fence enforcement disabled by 'add_option simpl fences 0'");
     }

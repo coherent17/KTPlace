@@ -1,9 +1,9 @@
 #pragma once
 
+#include "datamodel/kt_placementAlgorithm.h"
+#include "datamodel/kt_workingCopy.h"
 #include "detailPlacer/fastdp/fastdp_options.h"
 #include "geometry/kt_geometry.h"
-#include "stage/kt_stage.h"
-#include "stage/kt_stageLayout.h"
 #include "util/kt_packedLists.h"
 
 #include <cstddef>
@@ -15,23 +15,23 @@ class ktDM;
 
 namespace ktplace::fastdp {
 
-using layout::Cells;
-using layout::noRegion;
-using layout::noSlot;
-using layout::Row;
-using layout::Subrow;
+using workingcopy::Cells;
+using workingcopy::noRegion;
+using workingcopy::noSlot;
+using workingcopy::Row;
+using workingcopy::Subrow;
 
 inline constexpr double eps = 1e-6;
 
-using NetPin = layout::SlotPin;
-struct Design : layout::SlotLayout {
+using NetPin = workingcopy::MovableCellPin;
+struct Design : workingcopy::MovableCellDesign {
     std::vector<BBox> blockages;
     std::size_t tallCells = 0;
 };
 
-class fastdpDM final : public StageModel<Design, FastdpOptions> {
+class fastdpDM final : public PlacementAlgorithmBase<Design, FastdpOptions> {
 public:
-    using StageModel::StageModel;
+    using PlacementAlgorithmBase::PlacementAlgorithmBase;
 
     void run() override;
 };

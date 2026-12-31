@@ -1,8 +1,8 @@
 #pragma once
 
+#include "datamodel/kt_placementAlgorithm.h"
+#include "datamodel/kt_workingCopy.h"
 #include "legalizer/ripplelg/ripplelg_options.h"
-#include "stage/kt_stage.h"
-#include "stage/kt_stageLayout.h"
 
 namespace ktplace {
 class ktDM;
@@ -10,16 +10,16 @@ class ktDM;
 
 namespace ktplace::ripplelg {
 
-using layout::Cell;
-using layout::noRegion;
-using layout::Row;
-using layout::Subrow;
-using NetPin = layout::CellPin;
-using Design = layout::CellLayout;
+using workingcopy::Cell;
+using workingcopy::noRegion;
+using workingcopy::Row;
+using workingcopy::Subrow;
+using NetPin = workingcopy::CellPin;
+using Design = workingcopy::AllCellDesign;
 
-class ripplelgDM final : public StageModel<Design, RipplelgOptions> {
+class ripplelgDM final : public PlacementAlgorithmBase<Design, RipplelgOptions> {
 public:
-    using StageModel::StageModel;
+    using PlacementAlgorithmBase::PlacementAlgorithmBase;
 
     void run() override;
 };

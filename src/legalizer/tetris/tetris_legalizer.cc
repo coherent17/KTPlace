@@ -1,6 +1,7 @@
 #include "legalizer/tetris/tetris_legalizer.h"
 
 #include "datamodel/kt_hpwl.h"
+#include "legalizer/kt_rowSpace.h"
 #include "util/kt_log.h"
 #include "util/kt_reportTable.h"
 #include "util/kt_scopedTimer.h"
@@ -116,7 +117,7 @@ std::vector<RowTrack> TetrisLegalizer::Impl::buildRows() const {
         track.y = info.coordinate;
         track.height = info.height;
         track.sitePitch = info.sitePitch > 0.0 ? info.sitePitch : 1.0;
-        for (const Subrow &open : layout::getFreeSubrows(info, design.fixedBoxes, eps)) {
+        for (const Subrow &open : rowspace::getFreeSubrows(info, design.fixedBoxes, eps)) {
             track.segments.push_back({.x = open.x, .region = open.region, .gaps = {open.x}});
         }
         if (!track.segments.empty()) {

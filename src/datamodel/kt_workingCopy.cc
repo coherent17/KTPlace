@@ -1,12 +1,11 @@
-#include "stage/kt_stageLayout.h"
+#include "datamodel/kt_workingCopy.h"
 
 #include "datamodel/kt_dm.h"
 #include "datamodel/kt_rowFence.h"
 
 #include <algorithm>
-#include <cmath>
 
-namespace ktplace::layout {
+namespace ktplace::workingcopy {
 
 namespace {
 
@@ -52,11 +51,11 @@ std::vector<Point> getMergedPositions(std::span<const double> vertexX,
     return positions;
 }
 
-std::vector<Point> SlotLayout::getPositions() const {
+std::vector<Point> MovableCellDesign::getPositions() const {
     return getMergedPositions(vertexX, vertexY, cells.id, cells.x, cells.y);
 }
 
-std::vector<std::size_t> SlotLayout::getSlotOfVertex() const {
+std::vector<std::size_t> MovableCellDesign::getSlotOfVertex() const {
     std::vector<std::size_t> slotOf(vertexX.size(), noSlot);
     for (std::size_t i = 0; i < cells.size(); ++i) {
         slotOf[cells.id[i]] = i;
@@ -64,8 +63,8 @@ std::vector<std::size_t> SlotLayout::getSlotOfVertex() const {
     return slotOf;
 }
 
-void SlotLayout::offerFrame(const std::vector<double> &cellX, const std::vector<double> &cellY,
-                            const FrameInfo &info) const {
+void MovableCellDesign::offerFrame(const std::vector<double> &cellX,
+                                   const std::vector<double> &cellY, const FrameInfo &info) const {
     std::vector<float> xs(vertexX.begin(), vertexX.end());
     std::vector<float> ys(vertexY.begin(), vertexY.end());
     for (std::size_t i = 0; i < cells.size(); ++i) {
@@ -75,7 +74,7 @@ void SlotLayout::offerFrame(const std::vector<double> &cellX, const std::vector<
     onFrame(xs, ys, info);
 }
 
-std::vector<Point> CellLayout::getPositions() const {
+std::vector<Point> AllCellDesign::getPositions() const {
     std::vector<Point> positions;
     positions.reserve(cells.size());
     for (const Cell &cell : cells) {
@@ -84,29 +83,15 @@ std::vector<Point> CellLayout::getPositions() const {
     return positions;
 }
 
-std::size_t CellLayout::getNumMovable() const {
+std::size_t AllCellDesign::getNumMovable() const {
     return static_cast<std::size_t>(std::ranges::count(cells, true, &Cell::isMovable));
 }
 
-void CellLayout::offerFrame(const std::vector<double> &cellX, const std::vector<double> &cellY,
-                            const FrameInfo &info) const {
+void AllCellDesign::offerFrame(const std::vector<double> &cellX, const std::vector<double> &cellY,
+                               const FrameInfo &info) const {
     const std::vector<float> xs(cellX.begin(), cellX.end());
     const std::vector<float> ys(cellY.begin(), cellY.end());
     onFrame(xs, ys, info);
-}
-
-std::vector<Row> copyRows(const std::vector<RowInfo> &rows) {
-    std::vector<Row> out;
-    out.reserve(rows.size());
-    for (const RowInfo &source : rows) {
-        Row &row = out.emplace_back(copyRowFrame(source));
-        row.subrows.reserve(source.subrows.size());
-        for (const SubrowInfo &subrow : source.subrows) {
-            row.subrows.push_back(
-                {.x = Interval(subrow.getXlo(), subrow.getXhi(source.getPitch()))});
-        }
-    }
-    return out;
 }
 
 std::vector<Row> copyFencedRows(const ktDM &db) {
@@ -124,62 +109,19 @@ std::vector<Row> copyFencedRows(const ktDM &db) {
     return out;
 }
 
-bool isStacked(std::span<const Row> rows, std::size_t bottom, std::size_t count) {
-    constexpr double tolerance = 1e-6;
-    if (bottom + count > rows.size()) {
-        return false;
-    }
-    for (std::size_t k = bottom + 1; k < bottom + count; ++k) {
-        const double top = rows[k - 1].coordinate + rows[k - 1].height;
-        if (std::abs(rows[k].coordinate - top) > tolerance) {
-            return false;
-        }
-    }
-    return true;
-}
-
-std::vector<Interval> getBlockedX(const Interval &band, std::span<const BBox> boxes,
-                                  double tolerance) {
-    std::vector<Interval> blocked;
-    for (const BBox &box : boxes) {
-        if (box.upperRight.y > band.start + tolerance && box.lowerLeft.y < band.end - tolerance &&
-            box.upperRight.x > box.lowerLeft.x) {
-            blocked.push_back(box.getX());
-        }
-    }
-    std::ranges::stable_sort(blocked);
-    return blocked;
-}
-
-std::vector<Subrow> getFreeSubrows(const Row &row, std::span<const BBox> blockages,
-                                   double tolerance) {
-    const Interval band(row.coordinate, row.coordinate + row.height);
-    const std::vector<Interval> blocked = getBlockedX(band, blockages, tolerance);
-    std::vector<Subrow> open;
-    for (const Subrow &subrow : row.subrows) {
-        for (const Interval &x : getUncovered(subrow.x, blocked)) {
-            if (x.getLength() > tolerance) {
-                open.push_back({.x = x, .region = subrow.region});
-            }
-        }
-    }
-    std::ranges::stable_sort(open, {}, [](const Subrow &subrow) {
-        return subrow.x.start;
-    });
-    return open;
-}
-
-PackedLists<SlotPin> packSlotNets(const Graph &graph, const SlotLayout &cells) {
+PackedLists<MovableCellPin> packMovableCellNets(const Graph &graph,
+                                                const MovableCellDesign &cells) {
     return packNets(graph, [&, slotOf = cells.getSlotOfVertex()](const Pin &pin) {
         const Point origin = graph.getCell(pin.cellId).position;
-        return SlotPin{.slot = slotOf[pin.cellId],
-                       .offset = pin.offset,
-                       .fixedPosition = Point(origin.x + pin.offset.x, origin.y + pin.offset.y)};
+        return MovableCellPin{
+            .slot = slotOf[pin.cellId],
+            .offset = pin.offset,
+            .fixedPosition = Point(origin.x + pin.offset.x, origin.y + pin.offset.y)};
     });
 }
 
-SlotLayout copySlotLayout(const ktDM &db) {
-    SlotLayout out;
+MovableCellDesign copyMovableCellDesign(const ktDM &db) {
+    MovableCellDesign out;
     const Graph &graph = db.getGraph();
     const std::size_t numRegions = db.getConstraints().getNumRegions();
     for (std::size_t v = 0; v < graph.getNumCells(); ++v) {
@@ -192,14 +134,14 @@ SlotLayout copySlotLayout(const ktDM &db) {
             out.cells.add(v, cell, getKnownRegion(cell.regionId, numRegions));
         }
     }
-    out.nets = packSlotNets(graph, out);
+    out.nets = packMovableCellNets(graph, out);
     out.rows = copyFencedRows(db);
     out.die = db.getPlacementDieBox();
     return out;
 }
 
-CellLayout copyCellLayout(const ktDM &db) {
-    CellLayout out;
+AllCellDesign copyAllCellDesign(const ktDM &db) {
+    AllCellDesign out;
     const Graph &graph = db.getGraph();
     const std::size_t numRegions = db.getConstraints().getNumRegions();
     out.cells.reserve(graph.getNumCells());
@@ -223,4 +165,4 @@ CellLayout copyCellLayout(const ktDM &db) {
     return out;
 }
 
-}  // namespace ktplace::layout
+}  // namespace ktplace::workingcopy

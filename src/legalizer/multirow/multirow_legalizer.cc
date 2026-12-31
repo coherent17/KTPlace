@@ -1,7 +1,8 @@
 #include "legalizer/multirow/multirow_legalizer.h"
 
 #include "datamodel/kt_hpwl.h"
-#include "stage/kt_stageLayout.h"
+#include "datamodel/kt_workingCopy.h"
+#include "legalizer/kt_rowSpace.h"
 #include "util/kt_log.h"
 #include "util/kt_reportTable.h"
 #include "util/kt_scopedTimer.h"
@@ -170,7 +171,7 @@ private:
     [[nodiscard]] std::vector<std::uint32_t> getLargestFirst(
         std::vector<std::uint32_t> group) const;
     template <typename IsWorthTrying, typename Visit>
-    void visitRowsNear(double y, layout::TieBreak tieBreak, IsWorthTrying isWorthTrying,
+    void visitRowsNear(double y, rowspace::TieBreak tieBreak, IsWorthTrying isWorthTrying,
                        Visit visit) const;
 
     void legalizeMacros();
@@ -247,10 +248,10 @@ std::vector<std::uint32_t> MultiRowLegalizer::Impl::getLargestFirst(
 }
 
 template <typename IsWorthTrying, typename Visit>
-void MultiRowLegalizer::Impl::visitRowsNear(double y, layout::TieBreak tieBreak,
+void MultiRowLegalizer::Impl::visitRowsNear(double y, rowspace::TieBreak tieBreak,
                                             IsWorthTrying isWorthTrying, Visit visit) const {
     const auto above = std::ranges::lower_bound(rows, y, {}, &Row::coordinate);
-    layout::visitNearestRows(
+    rowspace::visitNearestRows(
         rows.size(), static_cast<std::size_t>(above - rows.begin()), tieBreak,
         [&](std::size_t r) {
             return std::abs(rows[r].coordinate - y);
@@ -278,7 +279,7 @@ Site MultiRowLegalizer::Impl::findGap(const Cell &cell,
     Site best;
     const std::size_t span = getSpanOf(cell.height);
     visitRowsNear(
-        cell.position.y, layout::TieBreak::Below,
+        cell.position.y, rowspace::TieBreak::Below,
         [&](double dy) {
             return getSquared(dy) < best.cost;
         },
@@ -328,12 +329,12 @@ std::size_t MultiRowLegalizer::Impl::getSpanOf(double height) const {
 std::vector<Interval> MultiRowLegalizer::Impl::getFreeBlockX(std::size_t bottom,
                                                              const Cell &cell) const {
     const std::size_t span = getSpanOf(cell.height);
-    if (!layout::isStacked(rows, bottom, span)) {
+    if (!rowspace::isStacked(rows, bottom, span)) {
         return {};
     }
     const double y = rows[bottom].coordinate;
     const std::vector<Interval> covers =
-        layout::getBlockedX(Interval(y, y + cell.height), blocked, eps);
+        rowspace::getBlockedX(Interval(y, y + cell.height), blocked, eps);
     std::vector<Interval> free{
         Interval(-std::numeric_limits<double>::max(), std::numeric_limits<double>::max())};
     for (std::size_t k = bottom; k < bottom + span; ++k) {
@@ -352,7 +353,7 @@ std::vector<Interval> MultiRowLegalizer::Impl::getFreeBlockX(std::size_t bottom,
 Site MultiRowLegalizer::Impl::findMacroSite(const Cell &cell) const {
     Site best;
     visitRowsNear(
-        cell.position.y, layout::TieBreak::Below,
+        cell.position.y, rowspace::TieBreak::Below,
         [&](double dy) {
             return getSquared(dy) < best.cost;
         },
@@ -387,7 +388,7 @@ void MultiRowLegalizer::Impl::buildLanes() {
     lanesOfRow.assign(rows.size(), {});
     for (std::size_t r = 0; r < rows.size(); ++r) {
         const Row &row = rows[r];
-        for (const Subrow &open : layout::getFreeSubrows(row, blocked, eps)) {
+        for (const Subrow &open : rowspace::getFreeSubrows(row, blocked, eps)) {
             if (open.x.getLength() < row.getPitch()) {
                 continue;
             }
@@ -401,7 +402,7 @@ void MultiRowLegalizer::Impl::buildLanes() {
 std::vector<Slot> MultiRowLegalizer::Impl::getSlots(std::size_t bottom, std::size_t span,
                                                     int region, double width) const {
     std::vector<Slot> out;
-    if (!layout::isStacked(rows, bottom, span)) {
+    if (!rowspace::isStacked(rows, bottom, span)) {
         return out;
     }
     for (const std::uint32_t l : lanesOfRow[bottom]) {
@@ -679,7 +680,7 @@ void MultiRowLegalizer::Impl::tryRow(std::uint32_t v, std::size_t row, Choice &b
 Choice MultiRowLegalizer::Impl::findChoice(std::uint32_t v) {
     Choice best;
     visitRowsNear(
-        design.cells[v].position.y, layout::TieBreak::Above,
+        design.cells[v].position.y, rowspace::TieBreak::Above,
         [&](double dy) {
             return getSquared(dy) < best.cost;
         },

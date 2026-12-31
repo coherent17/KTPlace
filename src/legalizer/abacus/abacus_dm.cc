@@ -1,8 +1,8 @@
 #include "legalizer/abacus/abacus_dm.h"
 
 #include "datamodel/kt_dm.h"
+#include "datamodel/kt_placementAlgorithm.h"
 #include "legalizer/abacus/abacus_legalizer.h"
-#include "stage/kt_stage.h"
 
 #include <utility>
 
@@ -14,9 +14,9 @@ void abacusDM::run() {
 }
 
 abacusDM buildAbacusDM(const ktDM &db) {
-    Design design = layout::copySlotLayout(db);
+    Design design = workingcopy::copyMovableCellDesign(db);
     const std::size_t movable = design.cells.size();
-    return makeStageModel<abacusDM>(db, std::move(design), movable);
+    return makeAlgorithm<abacusDM>(db, std::move(design), movable);
 }
 
 }  // namespace ktplace::abacus

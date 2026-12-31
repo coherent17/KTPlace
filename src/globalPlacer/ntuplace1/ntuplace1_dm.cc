@@ -2,9 +2,9 @@
 
 #include "datamodel/kt_die.h"
 #include "datamodel/kt_dm.h"
+#include "datamodel/kt_placementAlgorithm.h"
+#include "datamodel/kt_workingCopy.h"
 #include "globalPlacer/ntuplace1/ntuplace1_placer.h"
-#include "stage/kt_stage.h"
-#include "stage/kt_stageLayout.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -106,7 +106,7 @@ void collectRows(const std::vector<RowInfo> &rows, Design &design) {
 }  // namespace
 
 std::vector<Point> Design::getPositions() const {
-    return layout::getMergedPositions(vertexX, vertexY, cells.id, cells.x, cells.y);
+    return workingcopy::getMergedPositions(vertexX, vertexY, cells.id, cells.x, cells.y);
 }
 
 void ntuplace1DM::run() {
@@ -124,7 +124,7 @@ ntuplace1DM buildNtuplace1DM(const ktDM &db) {
     design.fences = db.getConstraints();
     const std::size_t movable = design.cells.size();
 
-    return makeStageModel<ntuplace1DM>(db, std::move(design), movable);
+    return makeAlgorithm<ntuplace1DM>(db, std::move(design), movable);
 }
 
 }  // namespace ktplace::ntuplace1

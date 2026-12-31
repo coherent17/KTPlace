@@ -1,8 +1,8 @@
 #pragma once
 
+#include "datamodel/kt_placementAlgorithm.h"
+#include "datamodel/kt_workingCopy.h"
 #include "legalizer/tetris/tetris_options.h"
-#include "stage/kt_stage.h"
-#include "stage/kt_stageLayout.h"
 
 namespace ktplace {
 class ktDM;
@@ -10,17 +10,17 @@ class ktDM;
 
 namespace ktplace::tetris {
 
-using layout::Cells;
-using layout::noRegion;
-using layout::noSlot;
-using layout::Row;
-using layout::Subrow;
-using NetPin = layout::SlotPin;
-using Design = layout::SlotLayout;
+using workingcopy::Cells;
+using workingcopy::noRegion;
+using workingcopy::noSlot;
+using workingcopy::Row;
+using workingcopy::Subrow;
+using NetPin = workingcopy::MovableCellPin;
+using Design = workingcopy::MovableCellDesign;
 
-class tetrisDM final : public StageModel<Design, TetrisOptions> {
+class tetrisDM final : public PlacementAlgorithmBase<Design, TetrisOptions> {
 public:
-    using StageModel::StageModel;
+    using PlacementAlgorithmBase::PlacementAlgorithmBase;
 
     void run() override;
 };

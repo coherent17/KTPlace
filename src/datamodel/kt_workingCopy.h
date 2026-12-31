@@ -3,8 +3,8 @@
 #include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_die.h"
 #include "datamodel/kt_graph.h"
+#include "datamodel/kt_placementAlgorithm.h"
 #include "geometry/kt_geometry.h"
-#include "stage/kt_stage.h"
 #include "util/kt_packedLists.h"
 
 #include <cstddef>
@@ -17,7 +17,7 @@ namespace ktplace {
 
 class ktDM;
 
-namespace layout {
+namespace workingcopy {
 
 inline constexpr int noRegion = constraintMgr::noRegion;
 inline constexpr std::size_t noSlot = std::numeric_limits<std::size_t>::max();
@@ -60,7 +60,7 @@ struct Cell {
     bool isMovable = false;
 };
 
-struct SlotPin {
+struct MovableCellPin {
     std::size_t slot = noSlot;
     Point offset;
     Point fixedPosition;
@@ -71,9 +71,9 @@ struct CellPin {
     Point offset;
 };
 
-struct SlotLayout {
+struct MovableCellDesign {
     Cells cells;
-    PackedLists<SlotPin> nets;
+    PackedLists<MovableCellPin> nets;
     std::vector<BBox> fixedBoxes;
     std::vector<Row> rows;
     std::vector<double> vertexX;
@@ -87,7 +87,7 @@ struct SlotLayout {
                     const FrameInfo &info) const;
 };
 
-struct CellLayout {
+struct AllCellDesign {
     std::vector<Cell> cells;
     PackedLists<CellPin> nets;
     std::vector<BBox> blockages;
@@ -107,18 +107,12 @@ struct CellLayout {
                                                     std::span<const double> movedX,
                                                     std::span<const double> movedY);
 
-[[nodiscard]] std::vector<Row> copyRows(const std::vector<RowInfo> &rows);
 [[nodiscard]] std::vector<Row> copyFencedRows(const ktDM &db);
 
-[[nodiscard]] bool isStacked(std::span<const Row> rows, std::size_t bottom, std::size_t count);
-[[nodiscard]] std::vector<Interval> getBlockedX(const Interval &band, std::span<const BBox> boxes,
-                                                double tolerance);
-[[nodiscard]] std::vector<Subrow> getFreeSubrows(const Row &row, std::span<const BBox> blockages,
-                                                 double tolerance);
-
-[[nodiscard]] PackedLists<SlotPin> packSlotNets(const Graph &graph, const SlotLayout &cells);
-[[nodiscard]] SlotLayout copySlotLayout(const ktDM &db);
-[[nodiscard]] CellLayout copyCellLayout(const ktDM &db);
+[[nodiscard]] PackedLists<MovableCellPin> packMovableCellNets(const Graph &graph,
+                                                              const MovableCellDesign &cells);
+[[nodiscard]] MovableCellDesign copyMovableCellDesign(const ktDM &db);
+[[nodiscard]] AllCellDesign copyAllCellDesign(const ktDM &db);
 
 template <typename MakePin>
 [[nodiscard]] auto packNets(const Graph &graph, MakePin makePin) {
@@ -135,27 +129,5 @@ template <typename MakePin>
     return nets;
 }
 
-enum class TieBreak { Above, Below };
-
-template <typename GetDistance, typename IsWorthTrying, typename Visit>
-void visitNearestRows(std::size_t numRows, std::size_t firstAbove, TieBreak tieBreak,
-                      GetDistance getDistance, IsWorthTrying isWorthTrying, Visit visit) {
-    std::size_t above = firstAbove;
-    std::size_t below = firstAbove;
-    while (above < numRows || below > 0) {
-        const bool goUp =
-            above < numRows &&
-            (below == 0 || getDistance(above) < getDistance(below - 1) ||
-             (tieBreak == TieBreak::Above && getDistance(above) == getDistance(below - 1)));
-        const std::size_t row = goUp ? above : below - 1;
-        if (!isWorthTrying(getDistance(row))) {
-            (goUp ? above : below) = goUp ? numRows : 0;
-            continue;
-        }
-        visit(row);
-        goUp ? ++above : --below;
-    }
-}
-
-}  // namespace layout
+}  // namespace workingcopy
 }  // namespace ktplace

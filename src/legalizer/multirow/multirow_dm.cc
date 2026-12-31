@@ -1,8 +1,8 @@
 #include "legalizer/multirow/multirow_dm.h"
 
 #include "datamodel/kt_dm.h"
+#include "datamodel/kt_placementAlgorithm.h"
 #include "legalizer/multirow/multirow_legalizer.h"
-#include "stage/kt_stage.h"
 
 #include <utility>
 
@@ -14,9 +14,9 @@ void multirowDM::run() {
 }
 
 multirowDM buildMultiRowDM(const ktDM &db) {
-    Design design = layout::copyCellLayout(db);
+    Design design = workingcopy::copyAllCellDesign(db);
     const std::size_t movable = design.getNumMovable();
-    return makeStageModel<multirowDM>(db, std::move(design), movable);
+    return makeAlgorithm<multirowDM>(db, std::move(design), movable);
 }
 
 }  // namespace ktplace::multirow

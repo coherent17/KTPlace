@@ -199,13 +199,13 @@ void simplPlacer::Impl::buildGrid(std::size_t perAxis) {
 
     std::vector<FreeSpace::Row> rows;
     double smallestSite = std::numeric_limits<double>::max();
-    for (const layout::Row &row : design.rows) {
+    for (const workingcopy::Row &row : design.rows) {
         if (!(row.height > 0.0) || !(row.getPitch() > 0.0)) {
             continue;
         }
         smallestSite = std::min(smallestSite, row.getPitch() * row.height);
         FreeSpace::Row r{.y = Interval(row.coordinate, row.coordinate + row.height), .spans = {}};
-        for (const layout::Subrow &sub : row.subrows) {
+        for (const workingcopy::Subrow &sub : row.subrows) {
             r.spans.push_back(sub.x);
         }
         rows.push_back(std::move(r));

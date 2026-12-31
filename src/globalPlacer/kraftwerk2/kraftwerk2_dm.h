@@ -1,8 +1,8 @@
 #pragma once
 
+#include "datamodel/kt_placementAlgorithm.h"
+#include "datamodel/kt_workingCopy.h"
 #include "globalPlacer/kraftwerk2/kraftwerk2_options.h"
-#include "stage/kt_stage.h"
-#include "stage/kt_stageLayout.h"
 
 #include <vector>
 
@@ -12,17 +12,17 @@ class ktDM;
 
 namespace ktplace::kraftwerk2 {
 
-using layout::Cells;
-using layout::noSlot;
-using NetPin = layout::SlotPin;
+using workingcopy::Cells;
+using workingcopy::noSlot;
+using NetPin = workingcopy::MovableCellPin;
 
-struct Design : layout::SlotLayout {
+struct Design : workingcopy::MovableCellDesign {
     std::vector<double> netWeight;
 };
 
-class kraftwerk2DM final : public StageModel<Design, Kraftwerk2Options> {
+class kraftwerk2DM final : public PlacementAlgorithmBase<Design, Kraftwerk2Options> {
 public:
-    using StageModel::StageModel;
+    using PlacementAlgorithmBase::PlacementAlgorithmBase;
 
     void run() override;
 };

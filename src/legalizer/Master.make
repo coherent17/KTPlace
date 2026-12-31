@@ -1,4 +1,4 @@
-SRCS := abacus/abacus_legalizer.cc abacus/abacus_dm.cc \
+SRCS := kt_rowSpace.cc abacus/abacus_legalizer.cc abacus/abacus_dm.cc \
         multirow/multirow_legalizer.cc multirow/multirow_dm.cc \
         tetris/tetris_legalizer.cc tetris/tetris_dm.cc \
         ripplelg/ripplelg_legalizer.cc \

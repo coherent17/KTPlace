@@ -1,8 +1,8 @@
 #include "legalizer/tetris/tetris_dm.h"
 
 #include "datamodel/kt_dm.h"
+#include "datamodel/kt_placementAlgorithm.h"
 #include "legalizer/tetris/tetris_legalizer.h"
-#include "stage/kt_stage.h"
 
 #include <utility>
 
@@ -14,9 +14,9 @@ void tetrisDM::run() {
 }
 
 tetrisDM buildTetrisDM(const ktDM &db) {
-    Design design = layout::copySlotLayout(db);
+    Design design = workingcopy::copyMovableCellDesign(db);
     const std::size_t movable = design.cells.size();
-    return makeStageModel<tetrisDM>(db, std::move(design), movable);
+    return makeAlgorithm<tetrisDM>(db, std::move(design), movable);
 }
 
 }  // namespace ktplace::tetris

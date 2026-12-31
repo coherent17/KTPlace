@@ -1,7 +1,7 @@
 #pragma once
 
+#include "datamodel/kt_placementAlgorithm.h"
 #include "geometry/kt_geometry.h"
-#include "stage/kt_stage.h"
 #include "visualization/kt_plotOptions.h"
 #include "visualization/kt_snapshots.h"
 

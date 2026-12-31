@@ -36,9 +36,9 @@ struct BoundsPoint {
 
 using BoundsHook = std::function<void(std::span<const BoundsPoint> curve)>;
 
-class Stage {
+class PlacementAlgorithm {
 public:
-    virtual ~Stage() = default;
+    virtual ~PlacementAlgorithm() = default;
 
     virtual void run() = 0;
     [[nodiscard]] virtual Solution getSolution() const = 0;
@@ -46,25 +46,25 @@ public:
     virtual void setBoundsHook(BoundsHook) {}
 
 protected:
-    Stage() = default;
-    Stage(const Stage &) = default;
-    Stage &operator=(const Stage &) = default;
-    Stage(Stage &&) = default;
-    Stage &operator=(Stage &&) = default;
+    PlacementAlgorithm() = default;
+    PlacementAlgorithm(const PlacementAlgorithm &) = default;
+    PlacementAlgorithm &operator=(const PlacementAlgorithm &) = default;
+    PlacementAlgorithm(PlacementAlgorithm &&) = default;
+    PlacementAlgorithm &operator=(PlacementAlgorithm &&) = default;
 };
 
 template <typename Design>
-concept StageDesign = requires(Design &design, const Design &finished, FrameHook hook) {
+concept WorkingDesign = requires(Design &design, const Design &finished, FrameHook hook) {
     { finished.getPositions() } -> std::same_as<std::vector<Point>>;
     design.onFrame = std::move(hook);
 };
 
-template <StageDesign Design, ComponentOptionSet Options>
-class StageModel : public Stage {
+template <WorkingDesign Design, ComponentOptionSet Options>
+class PlacementAlgorithmBase : public PlacementAlgorithm {
 public:
     using OptionSet = Options;
 
-    StageModel(Design workingDesign, Options stageOptions)
+    PlacementAlgorithmBase(Design workingDesign, Options stageOptions)
         : design(std::move(workingDesign)), options(std::move(stageOptions)) {}
 
     [[nodiscard]] const Options &getOptions() const noexcept {
@@ -90,7 +90,7 @@ protected:
 };
 
 template <ComponentOptionSet Options>
-void reportStageBuild(const ktDM &db, std::size_t movable, const Options &options) {
+void reportWorkingCopy(const ktDM &db, std::size_t movable, const Options &options) {
     ktlog.beginStep(std::string(toString(Options::component)));
     ktlog.echo(
         "database built from ktDM {:08x}: {} cells ({} movable, {} fixed), {} nets, {} pins, {} "
@@ -101,9 +101,9 @@ void reportStageBuild(const ktDM &db, std::size_t movable, const Options &option
 }
 
 template <typename Model, typename Design>
-[[nodiscard]] Model makeStageModel(const ktDM &db, Design design, std::size_t movable) {
+[[nodiscard]] Model makeAlgorithm(const ktDM &db, Design design, std::size_t movable) {
     Model model(std::move(design), loadOptions<typename Model::OptionSet>());
-    reportStageBuild(db, movable, model.getOptions());
+    reportWorkingCopy(db, movable, model.getOptions());
     return model;
 }
 
