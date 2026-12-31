@@ -98,10 +98,22 @@ void LookAheadLegalizer::legalize(Solution &placement) const {
         std::uint32_t id = 0;
     };
     const auto reachOf = [&](const BinRect &r) {
-        return BinRect{.x0 = r.x0 > 0 ? r.x0 - 1 : 0,
-                       .x1 = std::min(r.x1 + 1, grid.nx - 1),
-                       .y0 = r.y0 > 0 ? r.y0 - 1 : 0,
-                       .y1 = std::min(r.y1 + 1, grid.ny - 1)};
+        double width = 0.0;
+        double height = 0.0;
+        for (std::size_t iy = r.y0; iy <= r.y1; ++iy) {
+            for (std::size_t ix = r.x0; ix <= r.x1; ++ix) {
+                for (const std::uint32_t i : members[grid.at(ix, iy)]) {
+                    width = std::max(width, graph.getCell(i).width);
+                    height = std::max(height, graph.getCell(i).height);
+                }
+            }
+        }
+        const std::size_t marginX = 1 + static_cast<std::size_t>(0.5 * width / grid.dx);
+        const std::size_t marginY = 1 + static_cast<std::size_t>(0.5 * height / grid.dy);
+        return BinRect{.x0 = r.x0 - std::min(r.x0, marginX),
+                       .x1 = std::min(r.x1 + marginX, grid.nx - 1),
+                       .y0 = r.y0 - std::min(r.y0, marginY),
+                       .y1 = std::min(r.y1 + marginY, grid.ny - 1)};
     };
     const auto touches = [](const BinRect &a, const BinRect &b) {
         return a.x0 <= b.x1 && b.x0 <= a.x1 && a.y0 <= b.y1 && b.y0 <= a.y1;
@@ -149,16 +161,16 @@ void LookAheadLegalizer::legalize(Solution &placement) const {
     std::uint32_t turn = 0;
     for (const BinRect &cluster : getOverfilledClusters(occ)) {
         BinRect bins = getGrown(cluster, occ);
-        const auto clashes = [&] {
-            return std::ranges::any_of(batch, [&](const Turn &t) {
-                return touches(t.reach, reachOf(bins));
-            });
-        };
-        if (clashes()) {
+        BinRect reach = reachOf(bins);
+        const bool clashes = std::ranges::any_of(batch, [&](const Turn &t) {
+            return touches(t.reach, reach);
+        });
+        if (clashes) {
             runBatch();
             bins = getGrown(cluster, occ);
+            reach = reachOf(bins);
         }
-        batch.push_back({.bins = bins, .reach = reachOf(bins), .id = ++turn});
+        batch.push_back({.bins = bins, .reach = reach, .id = ++turn});
     }
     runBatch();
     clampToDie(placement);
