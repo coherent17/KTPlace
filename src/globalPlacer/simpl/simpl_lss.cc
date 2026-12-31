@@ -1,5 +1,7 @@
 #include "globalPlacer/simpl/simpl_lss.h"
 
+#include "util/kt_parallel.h"
+
 #include <algorithm>
 #include <cmath>
 #include <numeric>
@@ -221,113 +223,6 @@ void LinearSystems::buildStarAxis(SparseSystem &sys, const std::vector<std::uint
             ++slot;
         }
     }
-}
-
-namespace {
-
-struct ResidualSums {
-    double rr = 0.0;
-    double rz = 0.0;
-
-    [[nodiscard]] ResidualSums operator+(const ResidualSums &other) const {
-        return {.rr = rr + other.rr, .rz = rz + other.rz};
-    }
-};
-
-}  // namespace
-
-Residuals solveBothAxes(const SparseSystem &sysX, std::vector<double> &x, const SparseSystem &sysY,
-                        std::vector<double> &y, double tolerance, std::size_t maxIterations,
-                        const IterateObserver &observe) {
-    struct Axis {
-        const SparseSystem *sys = nullptr;
-        std::vector<double> *sol = nullptr;
-        std::vector<double> r, z, p, ap;
-        double bNorm = 0.0;
-        double rho = 0.0;
-        double resid = 0.0;
-        bool active = false;
-    };
-
-    const auto start = [](Axis &ax, const SparseSystem &sys, std::vector<double> &sol) {
-        const std::size_t n = sys.size();
-        ax.sys = &sys;
-        ax.sol = &sol;
-        ax.r.assign(n, 0.0);
-        ax.z.assign(n, 0.0);
-        ax.ap.assign(n, 0.0);
-        parallelFor(n, [&](std::size_t i) {
-            ax.r[i] = sys.rhs[i] - sys.getRowProduct(i, sol);
-            ax.z[i] = ax.r[i] / sys.diag[i];
-        });
-        ax.bNorm = std::sqrt(getDot(sys.rhs, sys.rhs));
-        if (!(ax.bNorm > 0.0)) {
-            return;
-        }
-        ax.p = ax.z;
-        ax.rho = getDot(ax.r, ax.z);
-        ax.resid = std::sqrt(getDot(ax.r, ax.r)) / ax.bNorm;
-        ax.active = true;
-    };
-
-    const auto step = [](Axis &ax) {
-        const SparseSystem &sys = *ax.sys;
-        const double pap = getDeterministicSum(sys.size(), [&](std::size_t i) {
-            ax.ap[i] = sys.getRowProduct(i, ax.p);
-            return ax.p[i] * ax.ap[i];
-        });
-        if (!(pap > 0.0)) {
-            return false;
-        }
-        const double a = ax.rho / pap;
-        const ResidualSums sums = getDeterministicSum(
-            sys.size(),
-            [&](std::size_t i) {
-                (*ax.sol)[i] += a * ax.p[i];
-                ax.r[i] -= a * ax.ap[i];
-                ax.z[i] = ax.r[i] / sys.diag[i];
-                return ResidualSums{.rr = ax.r[i] * ax.r[i], .rz = ax.r[i] * ax.z[i]};
-            },
-            ResidualSums{});
-        ax.resid = std::sqrt(sums.rr) / ax.bNorm;
-        const double rhoNext = sums.rz;
-        if (!(rhoNext > 0.0)) {
-            return false;
-        }
-        const double beta = rhoNext / ax.rho;
-        parallelFor(sys.size(), [&](std::size_t i) {
-            ax.p[i] = ax.z[i] + beta * ax.p[i];
-        });
-        ax.rho = rhoNext;
-        return true;
-    };
-
-    Axis ax;
-    Axis ay;
-    start(ax, sysX, x);
-    start(ay, sysY, y);
-    const auto live = [&](const Axis &a) {
-        return a.active && a.resid > tolerance;
-    };
-    for (std::size_t it = 0; it < maxIterations && (live(ax) || live(ay)); ++it) {
-        const bool stepX = live(ax);
-        const bool stepY = live(ay);
-        tbb::parallel_invoke(
-            [&] {
-                if (stepX && !step(ax)) {
-                    ax.active = false;
-                }
-            },
-            [&] {
-                if (stepY && !step(ay)) {
-                    ay.active = false;
-                }
-            });
-        if (observe) {
-            observe(it + 1, Residuals(ax.resid, ay.resid), !live(ax) && !live(ay));
-        }
-    }
-    return Residuals(ax.resid, ay.resid);
 }
 
 }  // namespace ktplace::simpl

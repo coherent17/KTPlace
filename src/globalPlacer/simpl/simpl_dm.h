@@ -1,12 +1,11 @@
 #pragma once
 
+#include "datamodel/kt_placementAlgorithm.h"
+#include "datamodel/kt_workingCopy.h"
 #include "geometry/kt_geometry.h"
 #include "globalPlacer/simpl/simpl_grid.h"
 #include "globalPlacer/simpl/simpl_lss.h"
 #include "globalPlacer/simpl/simpl_options.h"
-#include "stage/kt_stage.h"
-#include "stage/kt_stageLayout.h"
-#include "stage/kt_stageModel.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -68,7 +67,7 @@ struct Design {
     std::size_t numFixed = 0;
     std::vector<double> x;
     std::vector<double> y;
-    std::vector<layout::Row> rows;
+    std::vector<workingcopy::Row> rows;
     BBox die;
     Fences fences;
     FrameHook onFrame;
@@ -77,9 +76,9 @@ struct Design {
     [[nodiscard]] std::vector<Point> getPositions() const;
 };
 
-class simplDM final : public StageModel<Design, SimplOptions> {
+class simplDM final : public PlacementAlgorithmBase<Design, SimplOptions> {
 public:
-    using StageModel::StageModel;
+    using PlacementAlgorithmBase::PlacementAlgorithmBase;
 
     void run() override;
     void setBoundsHook(BoundsHook hook) override {

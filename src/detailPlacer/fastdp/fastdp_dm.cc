@@ -1,8 +1,8 @@
 #include "detailPlacer/fastdp/fastdp_dm.h"
 
 #include "datamodel/kt_dm.h"
+#include "datamodel/kt_placementAlgorithm.h"
 #include "detailPlacer/fastdp/fastdp_placer.h"
-#include "stage/kt_stageReport.h"
 
 #include <algorithm>
 #include <cmath>
@@ -59,12 +59,12 @@ void fastdpDM::run() {
 
 fastdpDM buildFastdpDM(const ktDM &db) {
     Design design;
-    design.rows = layout::copyFencedRows(db);
+    design.rows = workingcopy::copyFencedRows(db);
     const std::size_t placeable = copyCells(db.getGraph(), db.getMacroHeight(), design);
-    design.nets = layout::packSlotNets(db.getGraph(), design);
+    design.nets = workingcopy::packMovableCellNets(db.getGraph(), design);
     design.die = db.getPlacementDieBox();
 
-    return makeStageModel<fastdpDM>(db, std::move(design), placeable);
+    return makeAlgorithm<fastdpDM>(db, std::move(design), placeable);
 }
 
 }  // namespace ktplace::fastdp

@@ -1,7 +1,9 @@
 #include "legalizer/ripplelg/ripplelg_legalizer.h"
 
 #include "datamodel/kt_hpwl.h"
-#include "legalizer/ripplelg/ripplelg_flow.h"
+#include "legalizer/kt_rowSpace.h"
+#include "solver/kt_assignment.h"
+#include "solver/kt_networkSimplex.h"
 #include "util/kt_log.h"
 #include "util/kt_packedLists.h"
 #include "util/kt_reportTable.h"
@@ -57,58 +59,6 @@ double getPhi(double delta, double tolerated) {
     }
     const double ratio = delta / tolerated;
     return delta * ratio * ratio * ratio * ratio;
-}
-
-std::vector<std::size_t> solveAssignment(const std::vector<double> &cost, std::size_t n) {
-    std::vector<double> u(n + 1, 0.0);
-    std::vector<double> v(n + 1, 0.0);
-    std::vector<std::size_t> column(n + 1, 0);
-    std::vector<std::size_t> way(n + 1, 0);
-    for (std::size_t row = 1; row <= n; ++row) {
-        column[0] = row;
-        std::size_t j0 = 0;
-        std::vector<double> least(n + 1, inf);
-        std::vector<char> used(n + 1, 0);
-        do {
-            used[j0] = 1;
-            const std::size_t i0 = column[j0];
-            double delta = inf;
-            std::size_t j1 = 0;
-            for (std::size_t j = 1; j <= n; ++j) {
-                if (used[j] != 0) {
-                    continue;
-                }
-                const double reduced = cost[(i0 - 1) * n + (j - 1)] - u[i0] - v[j];
-                if (reduced < least[j]) {
-                    least[j] = reduced;
-                    way[j] = j0;
-                }
-                if (least[j] < delta) {
-                    delta = least[j];
-                    j1 = j;
-                }
-            }
-            for (std::size_t j = 0; j <= n; ++j) {
-                if (used[j] != 0) {
-                    u[column[j]] += delta;
-                    v[j] -= delta;
-                } else {
-                    least[j] -= delta;
-                }
-            }
-            j0 = j1;
-        } while (column[j0] != 0);
-        do {
-            const std::size_t j1 = way[j0];
-            column[j0] = column[j1];
-            j0 = j1;
-        } while (j0 != 0);
-    }
-    std::vector<std::size_t> assigned(n, 0);
-    for (std::size_t j = 1; j <= n; ++j) {
-        assigned[column[j] - 1] = j - 1;
-    }
-    return assigned;
 }
 
 void report(const Stats &s) {
@@ -220,7 +170,7 @@ double RippleLegalizer::Impl::snapDown(double x, std::size_t row) const {
 void RippleLegalizer::Impl::buildPieces() {
     pieces.clear();
     for (const Row &row : design.rows) {
-        pieces.push_back(layout::getFreeSubrows(row, blocked, eps));
+        pieces.push_back(rowspace::getFreeSubrows(row, blocked, eps));
     }
 }
 
@@ -229,7 +179,7 @@ std::vector<Interval> RippleLegalizer::Impl::getFreeBlockX(std::size_t bottomRow
     const Cell &cell = design.cells[v];
     const double y = design.rows[bottomRow].coordinate;
     const std::vector<Interval> covers =
-        layout::getBlockedX(Interval(y, y + cell.height), blocked, eps);
+        rowspace::getBlockedX(Interval(y, y + cell.height), blocked, eps);
     std::vector<Interval> free{Interval(-inf, inf)};
     for (std::size_t k = bottomRow; k < bottomRow + spanOf[v]; ++k) {
         std::vector<Interval> open;
@@ -257,7 +207,7 @@ void RippleLegalizer::Impl::placeTallCells(std::vector<std::uint32_t> tall) {
         BBox best = BBox(Point(0.0, 0.0), Point(0.0, 0.0));
         for (std::size_t r = 0; r < rows.size(); ++r) {
             const double dy = rows[r].coordinate - gy[v];
-            if (std::abs(dy) >= bestCost || !layout::isStacked(rows, r, spanOf[v])) {
+            if (std::abs(dy) >= bestCost || !rowspace::isStacked(rows, r, spanOf[v])) {
                 continue;
             }
             for (const Interval &a : getFreeBlockX(r, v)) {
@@ -529,7 +479,7 @@ void RippleLegalizer::Impl::Window::limitPositions() {
 
 bool RippleLegalizer::Impl::Window::isAllowed(std::size_t bottom) const {
     const bool offRail = legalizer.opts.powerRailAlignment && span % 2 == 0 && bottom % 2 != 0;
-    return !offRail && layout::isStacked(legalizer.design.rows, bottom, span);
+    return !offRail && rowspace::isStacked(legalizer.design.rows, bottom, span);
 }
 
 double RippleLegalizer::Impl::Window::getRowDistance(std::size_t bottom) const {
@@ -901,7 +851,7 @@ std::size_t RippleLegalizer::Impl::matchDisplacement() {
                         getPhi(getDelta(members[i], members[j]), opts.toleratedDisplacement);
                 }
             }
-            const std::vector<std::size_t> assignment = solveAssignment(cost, k);
+            const std::vector<std::size_t> assignment = solver::solveAssignment(cost, k);
             double before = 0.0;
             double after = 0.0;
             for (std::size_t i = 0; i < k; ++i) {
@@ -957,7 +907,7 @@ bool RippleLegalizer::Impl::refineFixedOrder() {
     if (cellOf.size() < 2) {
         return true;
     }
-    NetworkSimplex flow(cellOf.size());
+    solver::NetworkSimplex flow(cellOf.size());
     std::vector<std::pair<std::uint32_t, std::uint32_t>> neighbours;
     std::vector<std::tuple<std::uint32_t, double, double>> ranges;
     for (std::size_t node = 1; node < cellOf.size(); ++node) {
@@ -987,14 +937,14 @@ bool RippleLegalizer::Impl::refineFixedOrder() {
             const double hi = snapDown(piece.x.end - width, k);
             ranges.emplace_back(c, lo, hi);
             if (first) {
-                flow.addArc(0, nodeOf[c], unlimited, -lo);
+                flow.addArc(0, nodeOf[c], solver::unlimited, -lo);
             } else {
                 const std::uint32_t left = list[m - 1];
                 neighbours.emplace_back(left, c);
-                flow.addArc(nodeOf[left], nodeOf[c], unlimited, -design.cells[left].width);
+                flow.addArc(nodeOf[left], nodeOf[c], solver::unlimited, -design.cells[left].width);
             }
             if (last) {
-                flow.addArc(nodeOf[c], 0, unlimited, hi);
+                flow.addArc(nodeOf[c], 0, solver::unlimited, hi);
             }
         }
     }

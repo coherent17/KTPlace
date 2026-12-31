@@ -86,25 +86,22 @@ public:
 void Runner::Impl::openSession() {
     session = std::make_unique<FlowMgr>();
     geometry.reset();
-    session->observe({.committed =
-                          [this](std::string_view stage, const ktDM &db) {
-                              if (!geometry || stage == "load") {
-                                  geometry = LayoutGeometry::of(db);
-                              }
-                              deliver(LayoutFrame::getCommitted(geometry, db, std::string(stage)),
-                                      false);
-                              if (stopRequested) {
-                                  throw StopRequested{};
-                              }
-                          },
-                      .frame =
-                          [this](std::string_view stage, const std::vector<float> &x,
+    session->setCommitHook([this](std::string_view stage, const ktDM &db) {
+        if (!geometry || stage == "load") {
+            geometry = LayoutGeometry::of(db);
+        }
+        deliver(LayoutFrame::getCommitted(geometry, db, std::string(stage)), false);
+        if (stopRequested) {
+            throw StopRequested{};
+        }
+    });
+    session->setFrameHook([this](std::string_view stage, const std::vector<float> &x,
                                  const std::vector<float> &y, double hpwl) {
-                              if (stopRequested) {
-                                  throw StopRequested{};
-                              }
-                              deliver({geometry, x, y, hpwl, std::string(stage)}, true);
-                          }});
+        if (stopRequested) {
+            throw StopRequested{};
+        }
+        deliver({geometry, x, y, hpwl, std::string(stage)}, true);
+    });
 }
 
 RunResult Runner::Impl::place(const RunRequest &request) {

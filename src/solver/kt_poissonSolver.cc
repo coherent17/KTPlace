@@ -1,12 +1,13 @@
-#include "globalPlacer/kraftwerk2/kraftwerk2_potential.h"
+#include "solver/kt_poissonSolver.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <numbers>
 #include <oneapi/tbb/blocked_range.h>
 #include <oneapi/tbb/parallel_for.h>
 
-namespace ktplace::kraftwerk2 {
+namespace ktplace::solver {
 
 namespace {
 
@@ -119,17 +120,9 @@ void synthesizeColumns(std::size_t n, const std::vector<double> &in,
 
 }  // namespace
 
-std::size_t getPowerOfTwoAtLeast(std::size_t value) {
-    std::size_t power = 1;
-    while (power < value) {
-        power *= 2;
-    }
-    return power;
-}
-
-Potential::Potential(const BBox &region, std::size_t bins)
+PoissonSolver::PoissonSolver(const BBox &region, std::size_t bins)
     : area(region),
-      n(getPowerOfTwoAtLeast(std::max<std::size_t>(bins, 2))),
+      n(std::bit_ceil(std::max<std::size_t>(bins, 2))),
       binWidth(region.getWidth() / static_cast<double>(n)),
       binHeight(region.getHeight() / static_cast<double>(n)),
       cosBasis(n * n),
@@ -146,7 +139,7 @@ Potential::Potential(const BBox &region, std::size_t bins)
     }
 }
 
-void Potential::solve(const std::vector<double> &charge) {
+void PoissonSolver::solve(const std::vector<double> &charge) {
     std::vector<double> scratch(n * n);
     std::vector<double> coefficients(n * n);
     analyzeRows(n, charge, cosBasis, scratch);
@@ -179,7 +172,7 @@ void Potential::solve(const std::vector<double> &charge) {
     synthesizeRows(n, scratch, cosBasis, gradY);
 }
 
-Point Potential::getGradient(const Point &p) const {
+Point PoissonSolver::getGradient(const Point &p) const {
     const double last = static_cast<double>(n - 1);
     const double fx = std::clamp((p.x - area.lowerLeft.x) / binWidth - 0.5, 0.0, last);
     const double fy = std::clamp((p.y - area.lowerLeft.y) / binHeight - 0.5, 0.0, last);
@@ -197,4 +190,4 @@ Point Potential::getGradient(const Point &p) const {
     return Point(blend(gradX), blend(gradY));
 }
 
-}  // namespace ktplace::kraftwerk2
+}  // namespace ktplace::solver

@@ -1,7 +1,8 @@
 #include "legalizer/abacus/abacus_legalizer.h"
 
 #include "datamodel/kt_hpwl.h"
-#include "stage/kt_rowSearch.h"
+#include "datamodel/kt_workingCopy.h"
+#include "legalizer/kt_rowSpace.h"
 #include "util/kt_log.h"
 #include "util/kt_reportTable.h"
 #include "util/kt_scopedTimer.h"
@@ -190,7 +191,7 @@ std::vector<RowTrack> AbacusLegalizer::Impl::buildTracks(bool mirrored) const {
                        .siteWidth = row.getPitch() > 0.0 ? row.getPitch() : 1.0,
                        .subrows = {}};
         const double narrowest = track.siteWidth * static_cast<double>(opts.minSubrowSites);
-        for (const Subrow &open : layout::getFreeSubrows(row, design.fixedBoxes, 1e-9)) {
+        for (const Subrow &open : rowspace::getFreeSubrows(row, design.fixedBoxes, 1e-9)) {
             if (open.x.getLength() >= narrowest) {
                 track.subrows.push_back(
                     {.x = mirrored ? Interval(-open.x.end, -open.x.start) : open.x,
@@ -292,8 +293,8 @@ Choice AbacusLegalizer::Impl::RowPass::findChoice(std::size_t cell) const {
         const std::size_t lowest = above > reach ? above - reach : 0;
         const std::size_t end = reach < rows.size() - above ? above + reach : rows.size();
         Choice best;
-        layout::visitNearestRows(
-            end - lowest, above - lowest, layout::TieBreak::Above,
+        rowspace::visitNearestRows(
+            end - lowest, above - lowest, rowspace::TieBreak::Above,
             [&](std::size_t r) {
                 return std::abs(rows[lowest + r].y - y);
             },
@@ -470,8 +471,8 @@ void AbacusLegalizer::Impl::checkFixed(Stats &res) const {
         if (cells.y[i] != blockedY || cells.height[i] != blockedHeight) {
             blockedY = cells.y[i];
             blockedHeight = cells.height[i];
-            blocked = layout::getBlockedX(Interval(blockedY, blockedY + blockedHeight),
-                                          design.fixedBoxes, tolerance);
+            blocked = rowspace::getBlockedX(Interval(blockedY, blockedY + blockedHeight),
+                                            design.fixedBoxes, tolerance);
         }
         const double left = cells.x[i] + tolerance;
         const double right = cells.x[i] + cells.width[i] - tolerance;

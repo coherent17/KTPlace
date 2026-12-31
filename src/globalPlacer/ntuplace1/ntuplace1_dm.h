@@ -1,10 +1,9 @@
 #pragma once
 
 #include "datamodel/kt_constraintMgr.h"
+#include "datamodel/kt_placementAlgorithm.h"
 #include "geometry/kt_geometry.h"
 #include "globalPlacer/ntuplace1/ntuplace1_options.h"
-#include "stage/kt_stage.h"
-#include "stage/kt_stageModel.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -53,9 +52,9 @@ struct Design {
     [[nodiscard]] std::vector<Point> getPositions() const;
 };
 
-class ntuplace1DM final : public StageModel<Design, Ntuplace1Options> {
+class ntuplace1DM final : public PlacementAlgorithmBase<Design, Ntuplace1Options> {
 public:
-    using StageModel::StageModel;
+    using PlacementAlgorithmBase::PlacementAlgorithmBase;
 
     void run() override;
 };

@@ -3,6 +3,7 @@
 #include "globalPlacer/simpl/simpl_grid.h"
 #include "globalPlacer/simpl/simpl_lal.h"
 #include "globalPlacer/simpl/simpl_lss.h"
+#include "solver/kt_conjugateGradient.h"
 #include "util/kt_log.h"
 #include "util/kt_parallel.h"
 #include "util/kt_reportTable.h"
@@ -198,13 +199,13 @@ void simplPlacer::Impl::buildGrid(std::size_t perAxis) {
 
     std::vector<FreeSpace::Row> rows;
     double smallestSite = std::numeric_limits<double>::max();
-    for (const layout::Row &row : design.rows) {
+    for (const workingcopy::Row &row : design.rows) {
         if (!(row.height > 0.0) || !(row.getPitch() > 0.0)) {
             continue;
         }
         smallestSite = std::min(smallestSite, row.getPitch() * row.height);
         FreeSpace::Row r{.y = Interval(row.coordinate, row.coordinate + row.height), .spans = {}};
-        for (const layout::Subrow &sub : row.subrows) {
+        for (const workingcopy::Subrow &sub : row.subrows) {
             r.spans.push_back(sub.x);
         }
         rows.push_back(std::move(r));
@@ -239,7 +240,7 @@ void simplPlacer::Impl::seedUniform(std::vector<double> &x, std::vector<double> 
 void simplPlacer::Impl::solve(std::vector<double> &x, std::vector<double> &y,
                               const std::string &tag, const std::string &label,
                               std::size_t frameEvery) {
-    const auto observe = [&](std::size_t iterate, const Residuals &residuals, bool last) {
+    const auto observe = [&](std::size_t iterate, const solver::Residuals &residuals, bool last) {
         if (frameEvery > 0 && (iterate % frameEvery == 0 || last)) {
             writeFrame("cg_" + tag, x, y,
                        std::format("{} - CG iterate {}, residual {:.1e}", label, iterate,
@@ -247,8 +248,8 @@ void simplPlacer::Impl::solve(std::vector<double> &x, std::vector<double> &y,
                        iterate, opts.cgMaxIter);
         }
     };
-    const Residuals residuals =
-        solveBothAxes(sysX, x, sysY, y, opts.cgTol, opts.cgMaxIter, observe);
+    const solver::Residuals residuals =
+        solver::solveBothAxes(sysX, x, sysY, y, opts.cgTol, opts.cgMaxIter, observe);
     ktlog.trace("  cg {}: residual x {:.3e} y {:.3e}", tag, residuals.x, residuals.y);
 }
 

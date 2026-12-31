@@ -1,8 +1,22 @@
 #pragma once
 
-#include <cstddef>
+#include "datamodel/kt_workingCopy.h"
+#include "geometry/kt_geometry.h"
 
-namespace ktplace::layout {
+#include <cstddef>
+#include <span>
+#include <vector>
+
+namespace ktplace::rowspace {
+
+using workingcopy::Row;
+using workingcopy::Subrow;
+
+[[nodiscard]] bool isStacked(std::span<const Row> rows, std::size_t bottom, std::size_t count);
+[[nodiscard]] std::vector<Interval> getBlockedX(const Interval &band, std::span<const BBox> boxes,
+                                                double tolerance);
+[[nodiscard]] std::vector<Subrow> getFreeSubrows(const Row &row, std::span<const BBox> blockages,
+                                                 double tolerance);
 
 enum class TieBreak { Above, Below };
 
@@ -26,4 +40,4 @@ void visitNearestRows(std::size_t numRows, std::size_t firstAbove, TieBreak tieB
     }
 }
 
-}  // namespace ktplace::layout
+}  // namespace ktplace::rowspace

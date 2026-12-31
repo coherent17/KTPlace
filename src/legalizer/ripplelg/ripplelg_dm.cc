@@ -1,8 +1,8 @@
 #include "legalizer/ripplelg/ripplelg_dm.h"
 
 #include "datamodel/kt_dm.h"
+#include "datamodel/kt_placementAlgorithm.h"
 #include "legalizer/ripplelg/ripplelg_legalizer.h"
-#include "stage/kt_stageReport.h"
 
 #include <utility>
 
@@ -14,9 +14,9 @@ void ripplelgDM::run() {
 }
 
 ripplelgDM buildRipplelgDM(const ktDM &db) {
-    Design design = layout::copyCellLayout(db);
+    Design design = workingcopy::copyAllCellDesign(db);
     const std::size_t movable = design.getNumMovable();
-    return makeStageModel<ripplelgDM>(db, std::move(design), movable);
+    return makeAlgorithm<ripplelgDM>(db, std::move(design), movable);
 }
 
 }  // namespace ktplace::ripplelg

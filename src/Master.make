@@ -82,11 +82,10 @@ BUNDLED_LIBS := $(TBB_LIB) $(ZLIB_LIB)
 LIBS := $(STATIC_LDFLAGS) $(BUNDLED_LIBS) -pthread
 
 # Subdirectories
-SUBDIRS := datamodel stage adaptor globalPlacer legalizer detailPlacer visualization util tcl geometry
+SUBDIRS := datamodel solver adaptor globalPlacer legalizer detailPlacer visualization util tcl geometry
 
 # Source files in current directory
-LOCAL_SRCS := kt_batch.cc kt_flowMgr.cc kt_stageCatalog.cc kt_plotRecorder.cc kt_runSummary.cc \
-              kt_tclCmd.cc kt_place.cc kt_option.cc kt_shell.cc
+LOCAL_SRCS := kt_place.cc kt_option.cc kt_flowMgr.cc kt_batch.cc kt_shell.cc kt_tclCmd.cc
 
 GUI ?= 0
 ifeq ($(GUI)$(STATIC),11)
@@ -241,7 +240,7 @@ TEST_LIBS := -lboost_unit_test_framework
 TEST_SRCS := datamodel/test/test_datamodel.cc datamodel/test/test_constraint.cc adaptor/test/test_adaptor.cc \
              test/test_flow.cc test/test_option.cc util/test/test_util.cc visualization/test/test_viz.cc \
              detailPlacer/test/test_detail.cc globalPlacer/ntuplace1/test/test_ntuplace1.cc \
-             globalPlacer/simpl/test/test_simpl.cc globalPlacer/kraftwerk2/test/test_kraftwerk2.cc geometry/test/test_geometry.cc tcl/test/test_tcl.cc \
+             globalPlacer/simpl/test/test_simpl.cc globalPlacer/kraftwerk2/test/test_kraftwerk2.cc geometry/test/test_geometry.cc solver/test/test_solver.cc tcl/test/test_tcl.cc \
              legalizer/abacus/test/test_abacus.cc legalizer/tetris/test/test_tetris.cc \
              legalizer/ripplelg/test/test_ripplelg.cc legalizer/multirow/test/test_multirow.cc
 TEST_BINS := $(patsubst %.cc,$(BIN_DIR)/%,$(notdir $(TEST_SRCS)))
