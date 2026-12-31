@@ -18,10 +18,10 @@ override INCLUDES := -I.. $(THIRD_PARTY_INCLUDES)
 OBJ_DIR ?= ../../build/obj/globalPlacer
 
 # Source files in this directory
-SRCS := simpl/simpl_placer.cc simpl/simpl_dm.cc simpl/simpl_flowMgr.cc \
+SRCS := simpl/simpl_placer.cc simpl/simpl_dm.cc \
         simpl/simpl_lal.cc simpl/simpl_lss.cc \
         ntuplace1/ntuplace1_placer.cc \
-        ntuplace1/ntuplace1_dm.cc ntuplace1/ntuplace1_flowMgr.cc
+        ntuplace1/ntuplace1_dm.cc
 
 # Only include files that exist
 EXISTING_SRCS := $(foreach src,$(SRCS),$(if $(wildcard $(src)),$(src),))

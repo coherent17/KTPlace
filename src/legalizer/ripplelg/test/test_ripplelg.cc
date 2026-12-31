@@ -7,7 +7,6 @@
 #include "datamodel/kt_optionDb.h"
 #include "legalizer/ripplelg/ripplelg_dm.h"
 #include "legalizer/ripplelg/ripplelg_flow.h"
-#include "legalizer/ripplelg/ripplelg_flowMgr.h"
 
 #include <boost/test/unit_test.hpp>
 #include <cmath>
@@ -48,9 +47,9 @@ void makeMixedClump(ktDM &db) {
 }
 
 void legalize(ktDM &db) {
-    ripplelg::flowMgr flow(db);
+    auto flow = ripplelg::buildRipplelgDM(db);
     flow.run();
-    db.setRipplelgSolution(flow.getSolution());
+    db.setSolution(flow.getSolution());
 }
 
 std::size_t getOverlaps(const ktDM &db) {
@@ -137,10 +136,10 @@ BOOST_AUTO_TEST_CASE(every_stage_offers_a_frame) {
     ripplelg::ripplelgDM dm = ripplelg::buildRipplelgDM(db);
     dm.getOptions().frames = 0;
     std::size_t frames = 0;
-    dm.setFrameHook([&frames](const std::vector<float> &, const std::vector<float> &,
-                              const ripplelg::FrameInfo &) {
-        ++frames;
-    });
+    dm.setFrameHook(
+        [&frames](const std::vector<float> &, const std::vector<float> &, const FrameInfo &) {
+            ++frames;
+        });
     dm.run();
     BOOST_TEST(frames == 4u);
 }

@@ -6,7 +6,7 @@
 #include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_graph.h"
 #include "datamodel/kt_hpwl.h"
-#include "datamodel/kt_solutionMgr.h"
+#include "datamodel/kt_solution.h"
 #include "util/kt_log.h"
 #include "util/kt_reportTable.h"
 #include "util/kt_scopedTimer.h"
@@ -430,50 +430,11 @@ std::vector<ktDM::Defect> ktDM::getDefects() const {
 }
 
 
-namespace {
-/// Every stage's solution is the same shape: positions indexed by cell id. One
-/// writer, so a stage cannot commit a placement the others would have written
-/// differently.
-template <typename Solution>
-void commitCells(Graph &graph, const Solution &solution) {
+void ktDM::setSolution(const Solution &solution) {
     const std::size_t n = std::min(solution.positions.size(), graph.getNumCells());
     for (std::size_t v = 0; v < n; ++v) {
         graph.getCell(v).position = solution.positions[v];
     }
-}
-}  // namespace
-
-void ktDM::setSimplSolution(const simplSolution &solution) {
-    commitCells(graph, solution);
-}
-
-void ktDM::setNtuplace1Solution(const ntuplace1Solution &solution) {
-    commitCells(graph, solution);
-}
-
-void ktDM::setAbacusSolution(const abacusSolution &solution) {
-    commitCells(graph, solution);
-    checkPlacement();
-}
-
-void ktDM::setMultiRowSolution(const multiRowSolution &solution) {
-    commitCells(graph, solution);
-    checkPlacement();
-}
-
-void ktDM::setTetrisSolution(const tetrisSolution &solution) {
-    commitCells(graph, solution);
-    checkPlacement();
-}
-
-void ktDM::setRipplelgSolution(const ripplelgSolution &solution) {
-    commitCells(graph, solution);
-    checkPlacement();
-}
-
-void ktDM::setFastdpSolution(const fastdpSolution &solution) {
-    commitCells(graph, solution);
-    checkPlacement();
 }
 
 double ktDM::getHpwl() const {

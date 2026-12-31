@@ -7,7 +7,7 @@
 #include "datamodel/kt_die.h"
 #include "datamodel/kt_graph.h"
 #include "datamodel/kt_rowFence.h"
-#include "datamodel/kt_solutionMgr.h"
+#include "datamodel/kt_solution.h"
 #include "geometry/kt_geometry.h"
 
 #include <cstddef>
@@ -47,17 +47,7 @@ public:
 
     void setConstraints(constraintMgr fences);
 
-    void setSimplSolution(const simplSolution &solution);
-    void setNtuplace1Solution(const ntuplace1Solution &solution);
-
-    /// The same, for a legalization stage. Kept as its own name so a reader can
-    /// tell which stage produced the placement.
-    void setAbacusSolution(const abacusSolution &solution);
-    void setMultiRowSolution(const multiRowSolution &solution);
-    void setTetrisSolution(const tetrisSolution &solution);
-    void setRipplelgSolution(const ripplelgSolution &solution);
-    void setFastdpSolution(const fastdpSolution &solution);
-
+    void setSolution(const Solution &solution);
 
     // Cell management
     void markIoPin(const std::string &name);

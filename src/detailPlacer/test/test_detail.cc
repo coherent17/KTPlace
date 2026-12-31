@@ -8,7 +8,6 @@
 #include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
 #include "detailPlacer/fastdp/fastdp_dm.h"
-#include "detailPlacer/fastdp/fastdp_flowMgr.h"
 #include "detailPlacer/fastdp/fastdp_placer.h"
 
 #include <boost/test/unit_test.hpp>
@@ -29,10 +28,10 @@ static Run runAndCommit(ktplace::ktDM &db, const ktplace::FastdpOptions &params 
         before.push_back(db.getCellPosition(i));
     }
     Run run{.hpwlBefore = db.getHpwl()};
-    ktplace::fastdp::flowMgr flow(db);
-    flow.getDm().getOptions() = params;
+    auto flow = ktplace::fastdp::buildFastdpDM(db);
+    flow.getOptions() = params;
     flow.run();
-    db.setFastdpSolution(flow.getSolution());
+    db.setSolution(flow.getSolution());
     run.hpwlAfter = db.getHpwl();
     for (std::size_t i = 0; i < db.getNumCells(); ++i) {
         run.moved += db.getCellPosition(i) != before[i] ? 1 : 0;
@@ -843,7 +842,7 @@ BOOST_AUTO_TEST_CASE(a_vertical_swap_does_not_carry_cells_across_a_fence) {
     fastdp::FastDetailedPlacer dp(design);
     (void)dp.place(only(1));
     (void)dp.place(only(1));
-    db.setFastdpSolution(fastdp::fastdpDM(std::move(design), only(1)).getSolution());
+    db.setSolution(fastdp::fastdpDM(std::move(design), only(1)).getSolution());
 
     const auto [mx, my] = db.getCellPosition("m0");
     BOOST_TEST((my == 10.0 && mx >= 0.0 && mx + 1.0 <= 30.0 + 1e-9),

@@ -15,7 +15,6 @@
 #include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
 #include "globalPlacer/ntuplace1/ntuplace1_dm.h"
-#include "globalPlacer/ntuplace1/ntuplace1_flowMgr.h"
 
 #include <boost/test/unit_test.hpp>
 #include <string>
@@ -63,7 +62,7 @@ void addNet(ktDM &db, const std::string &net, const std::vector<std::string> &ce
 }
 
 struct Placed {
-    ntuplace1Solution solution;
+    Solution solution;
 
     [[nodiscard]] Point at(std::size_t id) const {
         return solution.positions[id];
@@ -71,8 +70,8 @@ struct Placed {
 };
 
 Placed place(const ktDM &db, const Ntuplace1Options &params) {
-    ntuplace1::flowMgr flow(db);
-    flow.getDm().getOptions() = params;
+    auto flow = ntuplace1::buildNtuplace1DM(db);
+    flow.getOptions() = params;
     Placed out;
     flow.run();
     out.solution = flow.getSolution();
@@ -254,18 +253,18 @@ BOOST_AUTO_TEST_CASE(frame_hook_sees_every_cut_and_does_not_change_the_placement
     }
     const Placed plain = place(db, getSmallLeaves());
 
-    ntuplace1::flowMgr flow(db);
+    auto flow = ntuplace1::buildNtuplace1DM(db);
     std::size_t frames = 0;
     bool wholeDesign = true;
     bool depthInRange = true;
-    flow.getDm().setFrameHook([&](const std::vector<float> &xs, const std::vector<float> &ys,
-                                  const ntuplace1::FrameInfo &info) {
-        ++frames;
-        wholeDesign =
-            wholeDesign && xs.size() == db.getGraph().getNumCells() && ys.size() == xs.size();
-        depthInRange = depthInRange && info.step <= info.numSteps && !info.note.empty();
-    });
-    flow.getDm().getOptions() = getSmallLeaves();
+    flow.setFrameHook(
+        [&](const std::vector<float> &xs, const std::vector<float> &ys, const FrameInfo &info) {
+            ++frames;
+            wholeDesign =
+                wholeDesign && xs.size() == db.getGraph().getNumCells() && ys.size() == xs.size();
+            depthInRange = depthInRange && info.step <= info.numSteps && !info.note.empty();
+        });
+    flow.getOptions() = getSmallLeaves();
     flow.run();
 
     BOOST_TEST(frames > 0u);

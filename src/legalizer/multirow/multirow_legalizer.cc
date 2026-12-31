@@ -171,7 +171,7 @@ private:
     Design &design;
     double hpwlInput = 0.0;
     double rowHeight = 0.0;
-    const std::vector<RowInfo> &rows = design.rows;
+    const std::vector<Row> &rows = design.rows;
     std::vector<BBox> blocked = design.blockages;
     std::vector<Lane> lanes;
     std::vector<std::vector<std::uint32_t>> lanesOfRow;
@@ -381,7 +381,7 @@ void MultiRowLegalizer::Impl::legalizeMacros(const std::vector<std::uint32_t> &m
 void MultiRowLegalizer::Impl::buildLanes() {
     lanesOfRow.assign(rows.size(), {});
     for (std::size_t r = 0; r < rows.size(); ++r) {
-        const RowInfo &row = rows[r];
+        const Row &row = rows[r];
         const double y0 = row.coordinate;
         const double y1 = y0 + row.height;
         std::vector<std::tuple<double, double, int>> pieces;
@@ -658,7 +658,7 @@ Stats MultiRowLegalizer::Impl::run(const MultiRowOptions &params) {
     Stats res;
 
     rowHeight = std::numeric_limits<double>::max();
-    for (const RowInfo &r : rows) {
+    for (const Row &r : rows) {
         if (r.height > 0.0 && !r.subrows.empty()) {
             rowHeight = std::min(rowHeight, r.height);
         }
@@ -867,8 +867,6 @@ void MultiRowLegalizer::Impl::writeFrame(const std::vector<double> &px,
     if (!design.onFrame) {
         return;
     }
-    const std::vector<float> fx(px.begin(), px.end());
-    const std::vector<float> fy(py.begin(), py.end());
     FrameInfo info;
     info.note = note;
     info.step = step;
@@ -876,7 +874,7 @@ void MultiRowLegalizer::Impl::writeFrame(const std::vector<double> &px,
     info.hpwl = getHpwlOf(px, py);
     info.hpwlInitial = hpwlInput;
     info.mandatory = true;
-    design.onFrame(fx, fy, info);
+    design.offerFrame(px, py, info);
 }
 
 double MultiRowLegalizer::Impl::getHpwlOf(const std::vector<double> &px,

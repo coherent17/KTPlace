@@ -1,26 +1,28 @@
 #include "globalPlacer/simpl/simpl_dm.h"
 
 #include "datamodel/kt_dm.h"
-#include "datamodel/kt_stageReport.h"
 #include "globalPlacer/simpl/simpl_placer.h"
+#include "stage/kt_stageReport.h"
+#include "util/kt_log.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <limits>
 #include <numeric>
+#include <utility>
 
 namespace ktplace::simpl {
 namespace {
 
-void collectCells(const ktplace::Graph &graph, Design &design) {
+void collectCells(const Graph &graph, Design &design) {
     Netlist &netlist = design.netlist;
     const std::size_t numCells = graph.getNumCells();
     netlist.varOfVertex.assign(numCells, noVar);
     netlist.fixedX.assign(numCells, 0.0);
     netlist.fixedY.assign(numCells, 0.0);
     for (std::size_t v = 0; v < numCells; ++v) {
-        const ktplace::Vertex &cell = graph.getCell(v);
+        const Vertex &cell = graph.getCell(v);
         netlist.fixedX[v] = cell.position.x;
         netlist.fixedY[v] = cell.position.y;
         if (cell.isFixed || cell.isTerminal) {
@@ -42,7 +44,7 @@ void collectCells(const ktplace::Graph &graph, Design &design) {
     }
 }
 
-void collectNets(const ktplace::Graph &graph, Netlist &netlist) {
+void collectNets(const Graph &graph, Netlist &netlist) {
     netlist.nets.resize(graph.getNumNets());
     for (std::size_t n = 0; n < netlist.nets.size(); ++n) {
         const std::vector<std::size_t> &pins = graph.getNetPins(n);
@@ -53,7 +55,7 @@ void collectNets(const ktplace::Graph &graph, Netlist &netlist) {
         NetPins &net = netlist.nets[n];
         net.weight = graph.getNet(n).weight;
         for (const std::size_t pinId : order) {
-            const ktplace::Pin &pin = graph.getPin(pinId);
+            const Pin &pin = graph.getPin(pinId);
             if (!net.cells.empty() && net.cells.back() == pin.cellId) {
                 continue;
             }
@@ -84,25 +86,7 @@ void collectNets(const ktplace::Graph &graph, Netlist &netlist) {
     }
 }
 
-std::vector<RowInfo> copyRows(const std::vector<ktplace::RowInfo> &rows) {
-    std::vector<RowInfo> out;
-    out.reserve(rows.size());
-    for (const ktplace::RowInfo &row : rows) {
-        RowInfo info{.coordinate = row.coordinate,
-                     .height = row.height,
-                     .sitePitch = row.getPitch(),
-                     .subrows = {}};
-        info.subrows.reserve(row.subrows.size());
-        for (const ktplace::SubrowInfo &subrow : row.subrows) {
-            info.subrows.push_back(
-                Subrow{.x = Interval(subrow.getXlo(), subrow.getXhi(row.getPitch()))});
-        }
-        out.push_back(std::move(info));
-    }
-    return out;
-}
-
-Fences copyFences(const ktplace::constraintMgr &constraints) {
+Fences copyFences(const constraintMgr &constraints) {
     Fences out;
     for (int id = 0; id < static_cast<int>(constraints.getNumRegions()); ++id) {
         const ktplace::Region *source = constraints.getRegion(id);
@@ -239,42 +223,37 @@ std::size_t Fences::countViolations(const std::vector<Point> &positions,
     return bad;
 }
 
-simplDM::simplDM(Design design, SimplOptions options)
-    : d(std::move(design)), opts(std::move(options)) {}
-
-void simplDM::run() {
-    simplPlacer placer(d);
-    placer.place(opts);
+std::vector<Point> Design::getPositions() const {
+    std::vector<Point> positions;
+    positions.reserve(netlist.fixedX.size());
+    for (std::size_t v = 0; v < netlist.fixedX.size(); ++v) {
+        positions.emplace_back(netlist.fixedX[v], netlist.fixedY[v]);
+    }
+    for (std::size_t i = 0; i < netlist.numMovable; ++i) {
+        positions[netlist.movVertex[i]] = Point(x[i], y[i]);
+    }
+    return positions;
 }
 
-simplSolution simplDM::getSolution() const {
-    simplSolution out;
-    out.positions.reserve(d.netlist.fixedX.size());
-    for (std::size_t v = 0; v < d.netlist.fixedX.size(); ++v) {
-        out.positions.push_back(Point(d.netlist.fixedX[v], d.netlist.fixedY[v]));
-    }
-    for (std::size_t i = 0; i < d.netlist.numMovable; ++i) {
-        out.positions[d.netlist.movVertex[i]] = Point(d.x[i], d.y[i]);
-    }
-    return out;
+void simplDM::run() {
+    simplPlacer placer(design);
+    placer.place(options);
 }
 
 simplDM buildSimplDM(const ktDM &db) {
-    const ktplace::Graph &graph = db.getGraph();
     Design design;
-    collectCells(graph, design);
-    collectNets(graph, design.netlist);
-    design.rows = copyRows(db.getRows());
+    collectCells(db.getGraph(), design);
+    collectNets(db.getGraph(), design.netlist);
+    design.rows = layout::copyRows(db.getRows());
     design.fences = copyFences(db.getConstraints());
-    design.die = getPlacementDieBox(db.getDie(), db.getGraph());
+    design.die = db.getPlacementDieBox();
+    const std::size_t movable = design.netlist.numMovable;
 
-    const StageCounts counts{.cells = graph.getNumCells(),
-                             .movable = design.netlist.numMovable,
-                             .nets = graph.getNumNets(),
-                             .pins = graph.getNumPins(),
-                             .rows = design.rows.size()};
     simplDM dm(std::move(design), loadOptions<SimplOptions>());
-    reportStageBuild(counts, db.getChecksum(), dm.getOptions());
+    reportStageBuild(db, movable, dm.getOptions());
+    if (!dm.getOptions().fences) {
+        ktlog.echo("SimPL: fence enforcement disabled by 'add_option simpl fences 0'");
+    }
     return dm;
 }
 

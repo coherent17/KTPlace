@@ -196,8 +196,8 @@ std::size_t RippleLegalizer::Impl::getSpan(double height) const {
 }
 
 std::size_t RippleLegalizer::Impl::getNearestRow(double y) const {
-    const std::vector<RowInfo> &rows = design.rows;
-    const auto above = std::ranges::lower_bound(rows, y, {}, &RowInfo::coordinate);
+    const std::vector<Row> &rows = design.rows;
+    const auto above = std::ranges::lower_bound(rows, y, {}, &Row::coordinate);
     const auto k = static_cast<std::size_t>(above - rows.begin());
     if (k == rows.size()) {
         return rows.size() - 1;
@@ -209,7 +209,7 @@ std::size_t RippleLegalizer::Impl::getNearestRow(double y) const {
 }
 
 bool RippleLegalizer::Impl::isStacked(std::size_t bottomRow, std::size_t rowsSpanned) const {
-    const std::vector<RowInfo> &rows = design.rows;
+    const std::vector<Row> &rows = design.rows;
     if (bottomRow + rowsSpanned > rows.size()) {
         return false;
     }
@@ -232,7 +232,7 @@ double RippleLegalizer::Impl::snapDown(double x, std::size_t row) const {
 }
 
 void RippleLegalizer::Impl::buildPieces() {
-    const std::vector<RowInfo> &rows = design.rows;
+    const std::vector<Row> &rows = design.rows;
     pieces.assign(rows.size(), {});
     for (std::size_t k = 0; k < rows.size(); ++k) {
         const double y0 = rows[k].coordinate;
@@ -267,7 +267,7 @@ void RippleLegalizer::Impl::buildPieces() {
 }
 
 void RippleLegalizer::Impl::placeTallCells(std::vector<std::uint32_t> tall) {
-    const std::vector<RowInfo> &rows = design.rows;
+    const std::vector<Row> &rows = design.rows;
     std::ranges::stable_sort(tall, [&](std::uint32_t a, std::uint32_t b) {
         const Cell &ca = design.cells[a];
         const Cell &cb = design.cells[b];
@@ -349,7 +349,7 @@ void RippleLegalizer::Impl::placeTallCells(std::vector<std::uint32_t> tall) {
 RippleLegalizer::Impl::Insertion RippleLegalizer::Impl::findInsertion(std::uint32_t t,
                                                                       double halfWidth,
                                                                       std::size_t halfRows) const {
-    const std::vector<RowInfo> &rows = design.rows;
+    const std::vector<Row> &rows = design.rows;
     const Cell &target = design.cells[t];
     const double w = target.width;
     const std::size_t h = spanOf[t];
@@ -967,28 +967,22 @@ void RippleLegalizer::Impl::writeFrame(const std::string &note, std::size_t step
     if (!design.onFrame) {
         return;
     }
-    std::vector<float> fx(xs.size());
-    std::vector<float> fy(ys.size());
-    for (std::size_t c = 0; c < xs.size(); ++c) {
-        fx[c] = static_cast<float>(xs[c]);
-        fy[c] = static_cast<float>(ys[c]);
-    }
     FrameInfo info;
     info.note = note;
     info.step = step;
     info.numSteps = xs.size();
     info.hpwl = getHpwl();
     info.mandatory = true;
-    design.onFrame(fx, fy, info);
+    design.offerFrame(xs, ys, info);
 }
 
 Stats RippleLegalizer::Impl::run(const RipplelgOptions &options) {
     ScopedTimer timer("ripplelg");
     opts = options;
     Stats stats;
-    const std::vector<RowInfo> &rows = design.rows;
+    const std::vector<Row> &rows = design.rows;
     rowHeight = inf;
-    for (const RowInfo &row : rows) {
+    for (const Row &row : rows) {
         if (row.height > 0.0 && !row.subrows.empty()) {
             rowHeight = std::min(rowHeight, row.height);
         }

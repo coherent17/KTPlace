@@ -1,15 +1,15 @@
 #pragma once
 
-#include "datamodel/kt_solutionMgr.h"
 #include "geometry/kt_geometry.h"
 #include "globalPlacer/simpl/simpl_grid.h"
 #include "globalPlacer/simpl/simpl_lss.h"
 #include "globalPlacer/simpl/simpl_options.h"
+#include "stage/kt_stage.h"
+#include "stage/kt_stageLayout.h"
+#include "stage/kt_stageModel.h"
 
 #include <algorithm>
 #include <cstddef>
-#include <functional>
-#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -58,42 +58,6 @@ private:
     std::vector<Region> regions;
 };
 
-struct Subrow {
-    Interval x;
-};
-
-struct RowInfo {
-    double coordinate = 0.0;
-    double height = 0.0;
-    double sitePitch = 0.0;
-
-    [[nodiscard]] double getPitch() const noexcept {
-        return sitePitch;
-    }
-    std::vector<Subrow> subrows;
-};
-
-struct FrameInfo {
-    std::string note;
-    std::string series;
-    std::size_t step = 0;
-    std::size_t numSteps = 0;
-    double hpwl = 0.0;
-    double hpwlInitial = 0.0;
-    double overflow = 0.0;
-    bool mandatory = false;
-};
-
-using FrameHook = std::function<void(const std::vector<float> &xs, const std::vector<float> &ys,
-                                     const FrameInfo &info)>;
-
-struct BoundsPoint {
-    double upper = 0.0;
-    double lower = 0.0;
-};
-
-using BoundsHook = std::function<void(std::span<const BoundsPoint> curve)>;
-
 struct Design {
     Netlist netlist;
     std::vector<double> width;
@@ -104,41 +68,23 @@ struct Design {
     std::size_t numFixed = 0;
     std::vector<double> x;
     std::vector<double> y;
-    std::vector<RowInfo> rows;
+    std::vector<layout::Row> rows;
     BBox die;
     Fences fences;
     FrameHook onFrame;
     BoundsHook onBounds;
+
+    [[nodiscard]] std::vector<Point> getPositions() const;
 };
 
-
-class simplDM {
+class simplDM final : public StageModel<Design, SimplOptions> {
 public:
-    simplDM(Design design, SimplOptions options);
+    using StageModel::StageModel;
 
-    [[nodiscard]] const SimplOptions &getOptions() const noexcept {
-        return opts;
+    void run() override;
+    void setBoundsHook(BoundsHook hook) override {
+        design.onBounds = std::move(hook);
     }
-    [[nodiscard]] SimplOptions &getOptions() noexcept {
-        return opts;
-    }
-    [[nodiscard]] const Design &getDesign() const noexcept {
-        return d;
-    }
-
-    void setFrameHook(FrameHook hook) {
-        d.onFrame = std::move(hook);
-    }
-    void setBoundsHook(BoundsHook hook) {
-        d.onBounds = std::move(hook);
-    }
-
-    void run();
-    [[nodiscard]] simplSolution getSolution() const;
-
-private:
-    Design d;
-    SimplOptions opts;
 };
 
 [[nodiscard]] simplDM buildSimplDM(const ktDM &db);

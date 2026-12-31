@@ -17,7 +17,6 @@
 #include "datamodel/kt_dm.h"
 #include "datamodel/kt_optionDb.h"
 #include "globalPlacer/simpl/simpl_dm.h"
-#include "globalPlacer/simpl/simpl_flowMgr.h"
 #include "globalPlacer/simpl/simpl_placer.h"
 
 #include <boost/test/unit_test.hpp>
@@ -105,19 +104,19 @@ Built buildDesign(ktDM &db, bool withFence, bool pullOthersIn = false) {
 }
 
 double place(ktDM &db, bool useFences) {
-    simpl::flowMgr flow(db);
-    flow.getDm().getOptions() = SimplOptions{};
-    flow.getDm().getOptions().maxIters = 30;
-    flow.getDm().getOptions().fences = useFences;
+    auto flow = simpl::buildSimplDM(db);
+    flow.getOptions() = SimplOptions{};
+    flow.getOptions().maxIters = 30;
+    flow.getOptions().fences = useFences;
     double warmUpHpwl = 0.0;
-    flow.getDm().setFrameHook([&warmUpHpwl](const std::vector<float> &, const std::vector<float> &,
-                                            const simpl::FrameInfo &info) {
+    flow.setFrameHook([&warmUpHpwl](const std::vector<float> &, const std::vector<float> &,
+                                    const FrameInfo &info) {
         if (info.series.starts_with("LSS_init")) {
             warmUpHpwl = info.hpwl;
         }
     });
     flow.run();
-    db.setSimplSolution(flow.getSolution());
+    db.setSolution(flow.getSolution());
     return warmUpHpwl;
 }
 
@@ -149,10 +148,10 @@ Offered getOffered() {
     simpl::simplDM dm = simpl::buildSimplDM(db);
     Offered n;
     dm.setFrameHook(
-        [&n](const std::vector<float> &, const std::vector<float> &, const simpl::FrameInfo &info) {
+        [&n](const std::vector<float> &, const std::vector<float> &, const FrameInfo &info) {
             n.lss += info.series == "LSS" ? 1u : 0u;
         });
-    dm.setBoundsHook([&n](std::span<const simpl::BoundsPoint> curve) {
+    dm.setBoundsHook([&n](std::span<const BoundsPoint> curve) {
         n.bounds = curve.size();
     });
     dm.getOptions().maxIters = 30;

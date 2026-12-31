@@ -111,7 +111,7 @@ private:
 
 std::vector<RowTrack> TetrisLegalizer::Impl::buildRows() const {
     std::vector<RowTrack> out;
-    for (const RowInfo &info : design.rows) {
+    for (const Row &info : design.rows) {
         RowTrack track;
         track.y = info.coordinate;
         track.height = info.height;
@@ -310,16 +310,6 @@ double TetrisLegalizer::Impl::getHpwlOf(const std::vector<double> &xs,
 void TetrisLegalizer::Impl::writeFrame(const std::vector<double> &xs, const std::vector<double> &ys,
                                        const std::string &note, std::size_t step) const {
     const Cells &cells = design.cells;
-    std::vector<float> fx(design.vertexX.size());
-    std::vector<float> fy(design.vertexY.size());
-    for (std::size_t v = 0; v < fx.size(); ++v) {
-        fx[v] = static_cast<float>(design.vertexX[v]);
-        fy[v] = static_cast<float>(design.vertexY[v]);
-    }
-    for (std::size_t i = 0; i < cells.size(); ++i) {
-        fx[cells.id[i]] = static_cast<float>(xs[i]);
-        fy[cells.id[i]] = static_cast<float>(ys[i]);
-    }
     FrameInfo info;
     info.note = note;
     info.step = step;
@@ -327,7 +317,7 @@ void TetrisLegalizer::Impl::writeFrame(const std::vector<double> &xs, const std:
     info.hpwl = getHpwlOf(xs, ys);
     info.hpwlInitial = getHpwlOf(cells.x, cells.y);
     info.mandatory = true;
-    design.onFrame(fx, fy, info);
+    design.offerFrame(xs, ys, info);
 }
 
 Stats TetrisLegalizer::Impl::run(const TetrisOptions &options) {

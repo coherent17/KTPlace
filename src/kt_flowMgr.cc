@@ -1,131 +1,27 @@
 #include "kt_flowMgr.h"
 
 #include "kt_option.h"
+#include "kt_plotRecorder.h"
+#include "kt_runSummary.h"
+#include "kt_stageCatalog.h"
 #include "kt_tclCmd.h"
 
 #include "adaptor/kt_inputReader.h"
+#include "adaptor/kt_placementWriter.h"
 #include "datamodel/kt_dm.h"
-#include "datamodel/kt_optionDb.h"
-#include "detailPlacer/fastdp/fastdp_dm.h"
-#include "detailPlacer/fastdp/fastdp_flowMgr.h"
-#include "globalPlacer/ntuplace1/ntuplace1_dm.h"
-#include "globalPlacer/ntuplace1/ntuplace1_flowMgr.h"
-#include "globalPlacer/simpl/simpl_dm.h"
-#include "globalPlacer/simpl/simpl_flowMgr.h"
-#include "legalizer/abacus/abacus_dm.h"
-#include "legalizer/abacus/abacus_flowMgr.h"
-#include "legalizer/multirow/multirow_dm.h"
-#include "legalizer/multirow/multirow_flowMgr.h"
-#include "legalizer/ripplelg/ripplelg_dm.h"
-#include "legalizer/ripplelg/ripplelg_flowMgr.h"
-#include "legalizer/tetris/tetris_dm.h"
-#include "legalizer/tetris/tetris_flowMgr.h"
 #include "tcl/kt_tclMgr.h"
 #include "util/kt_log.h"
-#include "util/kt_reportTable.h"
 #include "util/kt_scopedTimer.h"
-#include "visualization/kt_snapshots.h"
-#include "visualization/kt_visualizer.h"
 
-#include <cstdint>
+#include <cstddef>
 #include <filesystem>
-#include <format>
-#include <fstream>
-#include <iomanip>
 #include <memory>
-#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <vector>
+#include <utility>
 
 namespace ktplace {
-
-namespace {
-
-enum class GlobalPlacer { Simpl, Ntuplace1 };
-enum class Legalizer { Abacus, Tetris, RippleLg };
-
-std::string getSnapshotFile(const std::string &plotDir) {
-    return (std::filesystem::path(plotDir) / "snapshots.ktsnap").string();
-}
-
-GlobalPlacer getChosenGlobalPlacer() {
-    const std::string algorithm = OptionDb::getInstance()
-                                      .getComponentOption(Component::Flow)
-                                      .get<std::string>("algorithm")
-                                      .value_or("simpl");
-    if (algorithm == "simpl") {
-        return GlobalPlacer::Simpl;
-    }
-    if (algorithm == "ntuplace1") {
-        return GlobalPlacer::Ntuplace1;
-    }
-    ktlog.fatal("unknown placer '{}'; expected simpl or ntuplace1", algorithm);
-}
-
-Legalizer getChosenLegalizer() {
-    const std::string legalizer = OptionDb::getInstance()
-                                      .getComponentOption(Component::Flow)
-                                      .get<std::string>("legalizer")
-                                      .value_or("abacus");
-    if (legalizer == "abacus") {
-        return Legalizer::Abacus;
-    }
-    if (legalizer == "tetris") {
-        return Legalizer::Tetris;
-    }
-    if (legalizer == "ripplelg") {
-        return Legalizer::RippleLg;
-    }
-    ktlog.fatal("unknown legalizer '{}'; expected abacus, tetris or ripplelg", legalizer);
-}
-
-std::vector<float> getCellCoordinates(const Graph &graph, double Point::*axis) {
-    std::vector<float> out(graph.getNumCells());
-    for (std::size_t v = 0; v < out.size(); ++v) {
-        out[v] = static_cast<float>(graph.getCell(v).position.*axis);
-    }
-    return out;
-}
-
-bool recordStage(auto &dm, SnapshotWriter *snapshots, const FlowObserver &observer,
-                 const StageVisual &stage) {
-    if (snapshots == nullptr && !observer.frame) {
-        return false;
-    }
-    if (snapshots != nullptr) {
-        snapshots->beginStage(stage);
-    }
-    dm.setFrameHook(
-        [snapshots, frame = observer.frame, name = stage.stage, die = dm.getDesign().die](
-            const std::vector<float> &xs, const std::vector<float> &ys, const auto &info) {
-            if (snapshots != nullptr) {
-                snapshots->frame(
-                    xs, ys, die, true,
-                    VisualFrame{info.series, info.step, info.numSteps, info.note, info.hpwl,
-                                info.hpwlInitial, info.overflow, info.mandatory});
-            }
-            if (frame) {
-                frame(name, xs, ys, info.hpwl);
-            }
-        });
-    return snapshots != nullptr;
-}
-
-void recordSimplBounds(simpl::simplDM &dm, SnapshotWriter &snapshots) {
-    dm.setBoundsHook([&snapshots](std::span<const simpl::BoundsPoint> curve) {
-        std::vector<BoundsSample> samples;
-        samples.reserve(curve.size());
-        for (const simpl::BoundsPoint &point : curve) {
-            samples.push_back({.upper = point.upper, .lower = point.lower});
-        }
-        snapshots.boundsCurve("simpl_convergence",
-                              "SimPL convergence: HPWL of the lower and upper bounds", samples);
-    });
-}
-
-}  // namespace
 
 class FlowMgr::Impl {
 public:
@@ -149,37 +45,23 @@ public:
     void reportDesign() const;
 
 private:
-    struct Committed {
-        std::string stage;
-        std::string step;
-        double hpwl = 0.0;
-        std::uint32_t checksum = 0;
-    };
-
-    PlotOptions plot;
     std::string loadedDesign;
     std::string sessionLog;
-    std::unique_ptr<SnapshotWriter> snapshots;
-    std::vector<Committed> committed;
-    bool plotsReady = false;
+    PlotRecorder plots;
+    RunSummary summary;
     bool stepsRun = false;
     bool placementWritten = false;
 
     void startStep();
     void loadDesign(const std::string &dirPath);
     void runScript();
-    void preparePlots();
     void runGlobalPlacement();
     void runLegalization();
     void runDetailedPlacement();
-    void writeBookshelf(const std::string &outputPath) const;
+    void runStage(Stage &stage, const StageEntry &entry);
+    void savePlacement(const std::string &outputPath) const;
     void drawPictures();
-    void finishAnimation();
-    void commit(std::string_view stage);
-    void reportSummary() const;
-
-    template <class Stage, class Solution>
-    void runStage(Stage &stage, void (ktDM::*apply)(const Solution &), std::string_view name);
+    void commit(std::string_view stageName);
 };
 
 FlowMgr::FlowMgr() : pImpl(std::make_unique<Impl>()) {
@@ -289,7 +171,7 @@ void FlowMgr::Impl::run(const kt_option &runOptions) {
         runGlobalPlacement();
         runLegalization();
         runDetailedPlacement();
-        writeBookshelf(options.getOutputPath());
+        savePlacement(options.getOutputPath());
     }
     finish();
 }
@@ -303,23 +185,22 @@ void FlowMgr::Impl::finish() {
         ktlog.warning("the placement was not written; call write_placement to save it");
     }
     drawPictures();
-    if (!committed.empty()) {
+    if (!summary.empty()) {
         ktlog.beginStep("summary");
         TimerRegistry::getInstance().report();
-        reportSummary();
+        summary.report();
     }
 }
 
 bool FlowMgr::Impl::isFreshlyLoaded(const std::string &dirPath) const {
-    return db && !dirPath.empty() && dirPath == loadedDesign && !stepsRun && committed.size() == 1;
+    return db && !dirPath.empty() && dirPath == loadedDesign && !stepsRun && summary.size() == 1;
 }
 
 void FlowMgr::Impl::readDesign(const std::string &dirPath) {
     options.inputPath = dirPath;
     loadedDesign = dirPath;
-    snapshots.reset();
-    plotsReady = false;
-    committed.clear();
+    plots.discard();
+    summary.clear();
     loadDesign(dirPath);
 }
 
@@ -341,7 +222,7 @@ void FlowMgr::Impl::detailPlace() {
 std::string FlowMgr::Impl::writePlacement(const std::string &path) {
     startStep();
     const std::string target = path.empty() ? options.getOutputPath() : path;
-    writeBookshelf(target);
+    savePlacement(target);
     placementWritten = true;
     return target;
 }
@@ -404,198 +285,70 @@ void FlowMgr::Impl::runScript() {
     }
 }
 
-void FlowMgr::Impl::preparePlots() {
-    if (plotsReady) {
-        return;
-    }
-    plotsReady = true;
-    plot = PlotOptions::fromOptions(options.getPlotDir());
-    Visualizer::getInstance().configure(plot.dir, plot);
-    if (plot.isEnabled()) {
-        snapshots = std::make_unique<SnapshotWriter>(getSnapshotFile(plot.dir));
-        snapshots->holdBack(plot.frameBudget * 2 / 5);
-    }
-}
-
-template <class Stage, class Solution>
-void FlowMgr::Impl::runStage(Stage &stage, void (ktDM::*apply)(const Solution &),
-                             std::string_view name) {
-    (void)stage.run();
-    ((*db).*apply)(stage.getSolution());
-    commit(name);
+void FlowMgr::Impl::runStage(Stage &stage, const StageEntry &entry) {
+    plots.watch(stage, entry, *db, observer);
+    stage.run();
+    db->setSolution(stage.getSolution());
 }
 
 void FlowMgr::Impl::runGlobalPlacement() {
-    ScopedTimer timer("global placement", true);
-    const GlobalPlacer placer = getChosenGlobalPlacer();
-    preparePlots();
-
-    switch (placer) {
-        case GlobalPlacer::Simpl: {
-            simpl::flowMgr stage(*db);
-            if (recordStage(stage.getDm(), snapshots.get(), observer,
-                            {.stage = "simpl", .subdir = "simpl", .cadence = 0})) {
-                recordSimplBounds(stage.getDm(), *snapshots);
-            }
-            if (!stage.getDm().getOptions().fences) {
-                ktlog.echo("SimPL: fence enforcement disabled by 'add_option simpl fences 0'");
-            }
-            runStage(stage, &ktDM::setSimplSolution, "global placement");
-            break;
-        }
-        case GlobalPlacer::Ntuplace1: {
-            ntuplace1::flowMgr stage(*db);
-            runStage(stage, &ktDM::setNtuplace1Solution, "global placement");
-            break;
-        }
-    }
+    const ScopedTimer timer("global placement", true);
+    const StageEntry &placer = getChosenGlobalPlacer();
+    plots.prepare(options.getPlotDir());
+    runStage(*placer.build(*db), placer);
+    commit("global placement");
 }
 
 void FlowMgr::Impl::runLegalization() {
-    ScopedTimer timer("legalization", true);
-    preparePlots();
-    if (snapshots) {
-        snapshots->holdBack(0);
-    }
-    const Legalizer legalizer = getChosenLegalizer();
-    if (legalizer == Legalizer::RippleLg) {
-        ripplelg::flowMgr stage(*db);
-        recordStage(stage.getDm(), snapshots.get(), observer,
-                    {.stage = "legalize_ripple", .subdir = "", .cadence = 0});
-        runStage(stage, &ktDM::setRipplelgSolution, "legalization");
-        return;
-    }
-
-    if (const std::size_t tall = db->getMultiRowCells(); tall > 0) {
-        multirow::flowMgr stage(*db);
-        ktlog.echo("multi-row legalization ({} cell(s) taller than a row)", tall);
-        if (legalizer == Legalizer::Tetris) {
+    const ScopedTimer timer("legalization", true);
+    plots.prepare(options.getPlotDir());
+    plots.releaseHeldFrames();
+    const StageEntry &chosen = getChosenLegalizer();
+    const std::size_t tallCells = chosen.placesTallCells ? 0 : db->getMultiRowCells();
+    const StageEntry &legalizer = tallCells > 0 ? getMultiRowLegalizer() : chosen;
+    const std::unique_ptr<Stage> stage = legalizer.build(*db);
+    if (tallCells > 0) {
+        ktlog.echo("multi-row legalization ({} cell(s) taller than a row)", tallCells);
+        if (chosen.name == "tetris") {
             ktlog.echo("Tetris places cells of one row height only; using the multi-row legalizer");
         }
-        recordStage(stage.getDm(), snapshots.get(), observer,
-                    {.stage = "legalize_multi", .subdir = "", .cadence = 0});
-        runStage(stage, &ktDM::setMultiRowSolution, "legalization");
-        return;
     }
-
-    switch (legalizer) {
-        case Legalizer::Abacus: {
-            abacus::flowMgr stage(*db);
-            recordStage(stage.getDm(), snapshots.get(), observer,
-                        {.stage = "legalize", .subdir = "", .cadence = 0});
-            runStage(stage, &ktDM::setAbacusSolution, "legalization");
-            break;
-        }
-        case Legalizer::RippleLg:
-            break;
-        case Legalizer::Tetris: {
-            tetris::flowMgr stage(*db);
-            recordStage(stage.getDm(), snapshots.get(), observer,
-                        {.stage = "legalize_tetris", .subdir = "", .cadence = 0});
-            runStage(stage, &ktDM::setTetrisSolution, "legalization");
-            break;
-        }
-    }
+    runStage(*stage, legalizer);
+    db->checkPlacement();
+    commit("legalization");
 }
 
 void FlowMgr::Impl::runDetailedPlacement() {
-    ScopedTimer timer("detailed placement", true);
-    preparePlots();
-    fastdp::flowMgr stage(*db);
-    recordStage(stage.getDm(), snapshots.get(), observer,
-                {.stage = "detailplace", .subdir = "", .cadence = 0});
-    runStage(stage, &ktDM::setFastdpSolution, "detailed placement");
+    const ScopedTimer timer("detailed placement", true);
+    plots.prepare(options.getPlotDir());
+    const StageEntry &placer = getDetailedPlacer();
+    runStage(*placer.build(*db), placer);
+    db->checkPlacement();
+    commit("detailed placement");
 }
 
-void FlowMgr::Impl::writeBookshelf(const std::string &outputPath) const {
+void FlowMgr::Impl::savePlacement(const std::string &outputPath) const {
     ktlog.beginStep("write");
-    ScopedTimer timer("write", true);
-    std::ofstream out(outputPath);
-    if (!out.is_open()) {
-        ktlog.fatal("Cannot open output file: {}", outputPath);
-    }
-    out << std::setprecision(10);
-    const Graph &graph = db->getGraph();
-    for (std::size_t v = 0; v < graph.getNumCells(); ++v) {
-        const Vertex &cell = graph.getCell(v);
-        out << cell.name << '\t' << cell.position.x << '\t' << cell.position.y
-            << "\t: " << (cell.isFixed ? "N /FIXED" : "N") << '\n';
-    }
+    const ScopedTimer timer("write", true);
+    writeBookshelfPlacement(*db, outputPath);
 }
 
 void FlowMgr::Impl::drawPictures() {
-    if (!snapshots || !db) {
-        return;
-    }
-    ktlog.beginStep("draw");
-    ScopedTimer timer("draw", true);
-    snapshots->close();
-    ktlog.echo("replaying {} recorded snapshot(s)", snapshots->getFrameCount());
-    (void)replaySnapshots(snapshots->getPath(), Visualizer::getInstance(), db->getGraph(),
-                          &db->getConstraints());
-    Visualizer::getInstance().finalImage(db->getGraph(), &db->getConstraints(), db->getHpwl());
-    finishAnimation();
-    if (plot.keepSnapshots) {
-        ktlog.echo("Kept the recorded snapshots: {}", snapshots->getPath());
-    } else {
-        std::error_code ec;
-        std::filesystem::remove(snapshots->getPath(), ec);
-    }
-    snapshots.reset();
-    plotsReady = false;
-}
-
-void FlowMgr::Impl::finishAnimation() {
-    const Graph &graph = db->getGraph();
-    Visualizer &viz = Visualizer::getInstance();
-    const bool written = viz.finish(graph, getCellCoordinates(graph, &Point::x),
-                                    getCellCoordinates(graph, &Point::y), db->getPlacementDieBox(),
-                                    &db->getConstraints(), db->getHpwl());
-    if (written) {
-        ktlog.echo(
-            "animation: {} frames -> {}/placement.gif (global placement, then "
-            "legalization, then detailed placement)",
-            viz.getFrameCount(), viz.getDirectory());
-    } else {
-        ktlog.echo(
-            "animation: {} frame(s) recorded, no GIF written (one animation needs at "
-            "least two frames)",
-            viz.getFrameCount());
+    if (db) {
+        plots.draw(*db);
     }
 }
 
-void FlowMgr::Impl::commit(std::string_view stage) {
-    committed.push_back({.stage = std::string(stage),
-                         .step = ktlog.getCurrentStep(),
-                         .hpwl = db->getHpwl(),
-                         .checksum = db->getChecksum()});
-    const Committed &entry = committed.back();
+void FlowMgr::Impl::commit(std::string_view stageName) {
+    const CommittedStage entry{.stage = std::string(stageName),
+                               .step = ktlog.getCurrentStep(),
+                               .hpwl = db->getHpwl(),
+                               .checksum = db->getChecksum()};
     ktlog.echo("committed to ktDM: HPWL {:.6e}, checksum {:08x}", entry.hpwl, entry.checksum);
+    summary.add(entry);
     if (observer.committed) {
-        observer.committed(stage, *db);
+        observer.committed(stageName, *db);
     }
-}
-
-void FlowMgr::Impl::reportSummary() const {
-    const auto optionalSeconds = [](const TimerStats *time, double TimerStats::*field) {
-        return time != nullptr ? std::format("{:.3f}s", time->*field) : std::string();
-    };
-    ktReportTable table("Run summary");
-    table.setHeaders({"stage", "HPWL", "change", "wall", "cpu", "ktDM"});
-    for (std::size_t i = 0; i < committed.size(); ++i) {
-        const Committed &entry = committed[i];
-        const TimerStats *time = TimerRegistry::getInstance().find(entry.stage);
-        const double before = i > 0 ? committed[i - 1].hpwl : 0.0;
-        table.addRow({entry.step == entry.stage ? entry.stage
-                                                : std::format("{} ({})", entry.stage, entry.step),
-                      std::format("{:.6e}", entry.hpwl),
-                      before > 0.0 ? std::format("{:+.2f}%", 100.0 * (entry.hpwl / before - 1.0))
-                                   : std::string(),
-                      optionalSeconds(time, &TimerStats::wallSeconds),
-                      optionalSeconds(time, &TimerStats::cpuSeconds),
-                      std::format("{:08x}", entry.checksum)});
-    }
-    table.emit();
 }
 
 }  // namespace ktplace

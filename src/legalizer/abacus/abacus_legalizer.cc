@@ -171,7 +171,7 @@ private:
 
 std::vector<RowTrack> AbacusLegalizer::Impl::buildRows(bool mirrored) const {
     std::vector<RowTrack> rows;
-    for (const RowInfo &ri : design.rows) {
+    for (const Row &ri : design.rows) {
         RowTrack r;
         r.y = ri.coordinate;
         r.height = ri.height;
@@ -327,26 +327,14 @@ double AbacusLegalizer::Impl::getHpwlOf(const std::vector<double> &x,
 void AbacusLegalizer::Impl::writeFrame(const std::vector<double> &xs, const std::vector<double> &ys,
                                        const std::string &note, std::size_t step,
                                        std::size_t total) const {
-    const std::size_t nv = design.vertexX.size();
-    std::vector<float> fx(nv), fy(nv);
-    for (std::size_t v = 0; v < nv; ++v) {
-        fx[v] = static_cast<float>(design.vertexX[v]);
-        fy[v] = static_cast<float>(design.vertexY[v]);
-    }
-    for (std::size_t i = 0; i < mov.size(); ++i) {
-        fx[mov[i]] = static_cast<float>(xs[i]);
-        fy[mov[i]] = static_cast<float>(ys[i]);
-    }
-    if (design.onFrame) {
-        FrameInfo info;
-        info.note = note;
-        info.step = step;
-        info.numSteps = total;
-        info.hpwl = getHpwlOf(xs, ys);
-        info.hpwlInitial = getHpwlOf(targetX, targetY);
-        info.mandatory = true;
-        design.onFrame(fx, fy, info);
-    }
+    FrameInfo info;
+    info.note = note;
+    info.step = step;
+    info.numSteps = total;
+    info.hpwl = getHpwlOf(xs, ys);
+    info.hpwlInitial = getHpwlOf(targetX, targetY);
+    info.mandatory = true;
+    design.offerFrame(xs, ys, info);
 }
 
 void AbacusLegalizer::Impl::selfCheck(Stats &res) const {

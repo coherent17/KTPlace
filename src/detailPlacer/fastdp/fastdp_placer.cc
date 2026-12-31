@@ -296,16 +296,16 @@ private:
 };
 
 void FastDetailedPlacer::Impl::buildSpans() {
-    const std::vector<RowInfo> &rows = design.rows;
+    const std::vector<Row> &rows = design.rows;
     rowY.clear();
-    for (const RowInfo &ri : rows) {
+    for (const Row &ri : rows) {
         rowY.push_back(ri.coordinate);
     }
     stranded.assign(mov.size(), 0);
     for (int attempt = 0; attempt < 2; ++attempt) {
         std::vector<std::vector<Interval>> blocked(rows.size());
         const auto block = [&](const BBox &b) {
-            auto r = std::ranges::upper_bound(rows, b.lowerLeft.y + eps, {}, [](const RowInfo &ri) {
+            auto r = std::ranges::upper_bound(rows, b.lowerLeft.y + eps, {}, [](const Row &ri) {
                 return ri.coordinate + ri.height;
             });
             for (; r != rows.end() && r->coordinate < b.upperRight.y - eps; ++r) {
@@ -324,7 +324,7 @@ void FastDetailedPlacer::Impl::buildSpans() {
         spans.clear();
         spansInRow.assign(rows.size(), {});
         for (std::size_t r = 0; r < rows.size(); ++r) {
-            const RowInfo &ri = rows[r];
+            const Row &ri = rows[r];
             std::vector<Interval> &obs = blocked[r];
             std::ranges::stable_sort(obs);
             for (const Subrow &sub : ri.subrows) {
@@ -395,7 +395,7 @@ void FastDetailedPlacer::Impl::assignCells() {
 
 void FastDetailedPlacer::Impl::indexFixed() {
     bandY0 = rowY.empty() ? 0.0 : rowY.front();
-    for (const RowInfo &ri : design.rows) {
+    for (const Row &ri : design.rows) {
         if (ri.height > 0.0) {
             bandY = std::min(bandY, ri.height);
         }
@@ -1458,24 +1458,13 @@ void FastDetailedPlacer::Impl::writeFrame(const std::string &note, std::size_t s
     if (!design.onFrame) {
         return;
     }
-    const std::size_t nv = design.vertexX.size();
-    std::vector<float> fx(nv);
-    std::vector<float> fy(nv);
-    for (std::size_t v = 0; v < nv; ++v) {
-        fx[v] = static_cast<float>(design.vertexX[v]);
-        fy[v] = static_cast<float>(design.vertexY[v]);
-    }
-    for (std::size_t i = 0; i < mov.size(); ++i) {
-        fx[mov[i]] = static_cast<float>(cellX[i]);
-        fy[mov[i]] = static_cast<float>(cellY[i]);
-    }
     FrameInfo info;
     info.note = note;
     info.step = step;
     info.hpwl = getHpwl();
     info.hpwlInitial = hpwlInput;
     info.mandatory = true;
-    design.onFrame(fx, fy, info);
+    design.offerFrame(cellX, cellY, info);
 }
 
 void FastDetailedPlacer::Impl::selfCheck(Stats &res) const {

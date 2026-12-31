@@ -88,10 +88,11 @@ BUNDLED_LIBS := $(TBB_LIB) $(ZLIB_LIB)
 LIBS := $(STATIC_LDFLAGS) $(BUNDLED_LIBS) -pthread
 
 # Subdirectories
-SUBDIRS := datamodel adaptor globalPlacer legalizer detailPlacer visualization util tcl geometry
+SUBDIRS := datamodel stage adaptor globalPlacer legalizer detailPlacer visualization util tcl geometry
 
 # Source files in current directory
-LOCAL_SRCS := kt_batch.cc kt_flowMgr.cc kt_tclCmd.cc kt_place.cc kt_option.cc kt_shell.cc
+LOCAL_SRCS := kt_batch.cc kt_flowMgr.cc kt_stageCatalog.cc kt_plotRecorder.cc kt_runSummary.cc \
+              kt_tclCmd.cc kt_place.cc kt_option.cc kt_shell.cc
 
 GUI ?= 0
 ifeq ($(GUI)$(STATIC),11)
