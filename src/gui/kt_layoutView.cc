@@ -45,6 +45,7 @@ constexpr double pickSlackPx = 3.0;
 constexpr double pinMarkPx = 4.0;
 constexpr double minZoomCells = 20.0;
 constexpr int edgeDarkening = 140;
+constexpr int outlinedCellAlpha = 170;
 constexpr int fenceFillAlpha = 0x26;
 constexpr int boxFillAlpha = 0x1c;
 constexpr int boxEdgeAlpha = 0x70;
@@ -59,6 +60,22 @@ QRgb getHeatColor(float value) {
 QColor withAlpha(QColor color, int alpha) {
     color.setAlpha(alpha);
     return color;
+}
+
+bool isTouching(const BBox &a, const BBox &b) {
+    return a.lowerLeft.x <= b.upperRight.x && a.upperRight.x >= b.lowerLeft.x &&
+           a.lowerLeft.y <= b.upperRight.y && a.upperRight.y >= b.lowerLeft.y;
+}
+
+QRectF getEnlargedIfSmall(const QRectF &rect, double smallest, double size) {
+    if (rect.width() >= smallest && rect.height() >= smallest) {
+        return rect;
+    }
+    return {rect.center() - QPointF(size / 2, size / 2), QSizeF(size, size)};
+}
+
+void drawRects(QPainter &painter, const std::vector<QRectF> &rects) {
+    painter.drawRects(rects.data(), static_cast<int>(rects.size()));
 }
 
 class OverlayLayer : public QWidget {
@@ -143,7 +160,24 @@ public:
         return centroid / static_cast<double>(lastPin - firstPin);
     }
 
+    struct VisibleCells {
+        std::vector<QRectF> movable;
+        std::vector<QRectF> macros;
+        std::vector<QRectF> movableMacros;
+        std::vector<QRectF> pads;
+        std::vector<float> density;
+    };
+
     void render();
+    [[nodiscard]] BBox getVisibleWorld() const;
+    [[nodiscard]] VisibleCells getVisibleCells() const;
+    void addDensity(std::vector<float> &density, const QRectF &rect) const;
+    [[nodiscard]] QImage getDensityImage(const std::vector<float> &density,
+                                         const QColor &fill) const;
+    void paintRows(QPainter &painter) const;
+    void paintMacros(QPainter &painter, const VisibleCells &cells) const;
+    void paintMovableCells(QPainter &painter, const VisibleCells &cells) const;
+    void paintPadsAndDie(QPainter &painter, const VisibleCells &cells) const;
     void refreshOverlay() const;
     void applyStyle(const DisplayStyle &newStyle, bool announce);
     [[nodiscard]] std::optional<std::uint32_t> pick(QPointF screen) const;
@@ -329,27 +363,19 @@ void LayoutView::Impl::paintSelection(QPainter &painter) const {
         return;
     }
     painter.setRenderHint(QPainter::Antialiasing, cells.size() <= thinOutlineCells);
-    const QPointF lo = view.getScreenToWorld({0.0, static_cast<double>(view.height())});
-    const QPointF hi = view.getScreenToWorld({static_cast<double>(view.width()), 0.0});
+    const BBox world = getVisibleWorld();
     std::vector<QRectF> outlines;
     outlines.reserve(std::min(cells.size(), outlinedMacroLimit));
     for (const std::uint32_t cell : cells) {
         const BBox box = frame.getCellBounds(cell);
-        if (box.lowerLeft.x > hi.x() || box.upperRight.x < lo.x() || box.lowerLeft.y > hi.y() ||
-            box.upperRight.y < lo.y()) {
-            continue;
+        if (isTouching(box, world)) {
+            outlines.push_back(getEnlargedIfSmall(getRectOf(box), pinMarkPx, 2 * pinMarkPx));
         }
-        QRectF outline = getRectOf(box);
-        if (outline.width() < pinMarkPx || outline.height() < pinMarkPx) {
-            outline = QRectF(outline.center() - QPointF(pinMarkPx, pinMarkPx),
-                             QSizeF(2 * pinMarkPx, 2 * pinMarkPx));
-        }
-        outlines.push_back(outline);
     }
     painter.setPen(
         QPen(style[DisplayLayer::Selection].color, cells.size() <= thinOutlineCells ? 2.0 : 1.0));
     painter.setBrush(Qt::NoBrush);
-    painter.drawRects(outlines.data(), static_cast<int>(outlines.size()));
+    drawRects(painter, outlines);
 }
 
 void LayoutView::Impl::paintRubberBand(QPainter &painter) const {
@@ -429,122 +455,148 @@ void LayoutView::Impl::render() {
     if (!frame.isDrawable()) {
         return;
     }
-    const LayoutGeometry &geometry = *frame.geometry;
-    const QColor movableFill = style[DisplayLayer::MovableCells].color;
-    const QColor macroFill = style[DisplayLayer::Macros].color;
-
+    const VisibleCells cells = getVisibleCells();
     QPainter painter(&cache);
+    paintRows(painter);
+    paintMacros(painter, cells);
+    paintMovableCells(painter, cells);
+    paintPadsAndDie(painter, cells);
+}
+
+BBox LayoutView::Impl::getVisibleWorld() const {
     const QPointF lo = view.getScreenToWorld({0.0, static_cast<double>(view.height())});
     const QPointF hi = view.getScreenToWorld({static_cast<double>(view.width()), 0.0});
+    return BBox(Point(lo.x(), lo.y()), Point(hi.x(), hi.y()));
+}
 
-    if (style.isShown(DisplayLayer::Rows) && !geometry.rows.empty() &&
-        geometry.rows.front().height * scale >= visibleRow) {
-        painter.setPen(QPen(style[DisplayLayer::Rows].color, 0));
-        for (const LayoutGeometry::Row &row : geometry.rows) {
-            if (row.y > hi.y() || row.y + row.height < lo.y()) {
-                continue;
-            }
+LayoutView::Impl::VisibleCells LayoutView::Impl::getVisibleCells() const {
+    const LayoutGeometry &geometry = *frame.geometry;
+    const BBox world = getVisibleWorld();
+    VisibleCells cells;
+    for (std::uint32_t v = 0; v < frame.x.size(); ++v) {
+        const BBox box = frame.getCellBounds(v);
+        if (!isTouching(box, world)) {
+            continue;
+        }
+        const double w = geometry.width[v];
+        const double h = geometry.height[v];
+        const QRectF rect = getRectOf(frame.x[v], frame.y[v], w, h);
+        switch (geometry.kind[v]) {
+            case CellKind::Pad:
+                cells.pads.push_back(getEnlargedIfSmall(rect, minPad, minPad));
+                break;
+            case CellKind::Macro:
+                cells.macros.push_back(rect);
+                break;
+            case CellKind::MovableMacro:
+                cells.movableMacros.push_back(rect);
+                break;
+            default:
+                if (w * scale < subPixelCell && h * scale < subPixelCell) {
+                    addDensity(cells.density, rect);
+                } else {
+                    cells.movable.push_back(rect);
+                }
+        }
+    }
+    return cells;
+}
+
+void LayoutView::Impl::addDensity(std::vector<float> &density, const QRectF &rect) const {
+    const auto width = static_cast<std::size_t>(cache.width());
+    const auto height = static_cast<std::size_t>(cache.height());
+    if (density.empty()) {
+        density.assign(width * height, 0.0F);
+    }
+    const double dpr = cache.devicePixelRatio();
+    const QPointF at = rect.center() * dpr;
+    if (at.x() < 0.0 || at.y() < 0.0) {
+        return;
+    }
+    const auto x = static_cast<std::size_t>(at.x());
+    const auto y = static_cast<std::size_t>(at.y());
+    if (x < width && y < height) {
+        density[y * width + x] += static_cast<float>(rect.width() * rect.height() * dpr * dpr);
+    }
+}
+
+void LayoutView::Impl::paintRows(QPainter &painter) const {
+    const std::vector<LayoutGeometry::Row> &rows = frame.geometry->rows;
+    if (!style.isShown(DisplayLayer::Rows) || rows.empty() ||
+        rows.front().height * scale < visibleRow) {
+        return;
+    }
+    const BBox world = getVisibleWorld();
+    painter.setPen(QPen(style[DisplayLayer::Rows].color, 0));
+    for (const LayoutGeometry::Row &row : rows) {
+        if (row.y <= world.upperRight.y && row.y + row.height >= world.lowerLeft.y) {
             const QRectF r = getRectOf(row.xlo, row.y, row.xhi - row.xlo, row.height);
             painter.drawLine(r.bottomLeft(), r.bottomRight());
         }
     }
+}
 
-    const int pw = cache.width();
-    const int ph = cache.height();
-    const double pixelArea = scale * scale * dpr * dpr;
-    std::vector<float> density;
-    std::vector<QRectF> movable;
-    std::vector<QRectF> macros;
-    std::vector<QRectF> blocks;
-    std::vector<QRectF> pads;
-    for (std::size_t v = 0; v < frame.x.size(); ++v) {
-        const double x = frame.x[v];
-        const double y = frame.y[v];
-        const double w = geometry.width[v];
-        const double h = geometry.height[v];
-        if (x > hi.x() || x + w < lo.x() || y > hi.y() || y + h < lo.y()) {
-            continue;
-        }
-        const CellKind kind = geometry.kind[v];
-        if (kind == CellKind::Pad) {
-            QRectF r = getRectOf(x, y, w, h);
-            if (r.width() < minPad || r.height() < minPad) {
-                r = QRectF(r.center() - QPointF(minPad / 2, minPad / 2), QSizeF(minPad, minPad));
-            }
-            pads.push_back(r);
-            continue;
-        }
-        if (kind == CellKind::Movable && w * scale < subPixelCell && h * scale < subPixelCell) {
-            if (density.empty()) {
-                density.assign(static_cast<std::size_t>(pw) * static_cast<std::size_t>(ph), 0.0F);
-            }
-            const QPointF s = view.getWorldToScreen({x + w / 2.0, y + h / 2.0}) * dpr;
-            const int ix = static_cast<int>(s.x());
-            const int iy = static_cast<int>(s.y());
-            if (ix >= 0 && iy >= 0 && ix < pw && iy < ph) {
-                density[static_cast<std::size_t>(iy) * static_cast<std::size_t>(pw) +
-                        static_cast<std::size_t>(ix)] += static_cast<float>(w * h * pixelArea);
-            }
-            continue;
-        }
-        (kind == CellKind::Macro          ? macros
-         : kind == CellKind::MovableMacro ? blocks
-                                          : movable)
-            .push_back(getRectOf(x, y, w, h));
-    }
-
+void LayoutView::Impl::paintMacros(QPainter &painter, const VisibleCells &cells) const {
     if (style.isShown(DisplayLayer::Macros)) {
-        painter.setPen(macros.size() < outlinedMacroLimit ? QPen(macroFill.darker(edgeDarkening), 0)
-                                                          : QPen(Qt::NoPen));
-        painter.setBrush(macroFill);
-        painter.drawRects(macros.data(), static_cast<int>(macros.size()));
+        const QColor fill = style[DisplayLayer::Macros].color;
+        const QColor edge = fill.darker(edgeDarkening);
+        painter.setPen(cells.macros.size() < outlinedMacroLimit ? QPen(edge, 0) : QPen(Qt::NoPen));
+        painter.setBrush(fill);
+        drawRects(painter, cells.macros);
         painter.setPen(Qt::NoPen);
-        painter.setBrush(QBrush(macroFill.darker(edgeDarkening), Qt::BDiagPattern));
-        painter.drawRects(macros.data(), static_cast<int>(macros.size()));
+        painter.setBrush(QBrush(edge, Qt::BDiagPattern));
+        drawRects(painter, cells.macros);
     }
-
     if (style.isShown(DisplayLayer::MovableMacros)) {
-        const QColor blockFill = style[DisplayLayer::MovableMacros].color;
-        painter.setPen(QPen(blockFill.darker(edgeDarkening), 0));
-        painter.setBrush(blockFill);
-        painter.drawRects(blocks.data(), static_cast<int>(blocks.size()));
+        const QColor fill = style[DisplayLayer::MovableMacros].color;
+        painter.setPen(QPen(fill.darker(edgeDarkening), 0));
+        painter.setBrush(fill);
+        drawRects(painter, cells.movableMacros);
     }
+}
 
-    if (style.isShown(DisplayLayer::MovableCells)) {
-        if (!density.empty()) {
-            QImage overlay(pw, ph, QImage::Format_ARGB32_Premultiplied);
-            overlay.fill(Qt::transparent);
-            for (int py = 0; py < ph; ++py) {
-                auto *line = reinterpret_cast<QRgb *>(overlay.scanLine(py));
-                const float *sums = density.data() + static_cast<std::size_t>(py) * pw;
-                for (int px = 0; px < pw; ++px) {
-                    if (sums[px] > 0.0F) {
-                        const int alpha =
-                            static_cast<int>(std::min(1.0F, 0.25F + sums[px]) * 255.0F);
-                        line[px] = qPremultiply(qRgba(movableFill.red(), movableFill.green(),
-                                                      movableFill.blue(), alpha));
-                    }
-                }
+void LayoutView::Impl::paintMovableCells(QPainter &painter, const VisibleCells &cells) const {
+    if (!style.isShown(DisplayLayer::MovableCells)) {
+        return;
+    }
+    const QColor fill = style[DisplayLayer::MovableCells].color;
+    if (!cells.density.empty()) {
+        painter.drawImage(QPointF(0.0, 0.0), getDensityImage(cells.density, fill));
+    }
+    const bool outline = frame.geometry->typicalWidth * scale >= outlinedCell;
+    painter.setPen(outline ? QPen(fill.darker(edgeDarkening), 0) : QPen(Qt::NoPen));
+    painter.setBrush(outline ? withAlpha(fill, outlinedCellAlpha) : fill);
+    drawRects(painter, cells.movable);
+}
+
+QImage LayoutView::Impl::getDensityImage(const std::vector<float> &density,
+                                         const QColor &fill) const {
+    QImage image(cache.size(), QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    const float *covered = density.data();
+    for (int y = 0; y < image.height(); ++y) {
+        auto *line = reinterpret_cast<QRgb *>(image.scanLine(y));
+        for (int x = 0; x < image.width(); ++x, ++covered) {
+            if (*covered > 0.0F) {
+                const int alpha = static_cast<int>(std::min(1.0F, 0.25F + *covered) * 255.0F);
+                line[x] = qPremultiply(qRgba(fill.red(), fill.green(), fill.blue(), alpha));
             }
-            overlay.setDevicePixelRatio(dpr);
-            painter.drawImage(QPointF(0.0, 0.0), overlay);
         }
-        const bool outline = geometry.typicalWidth * scale >= outlinedCell;
-        painter.setPen(outline ? QPen(movableFill.darker(edgeDarkening), 0) : QPen(Qt::NoPen));
-        painter.setBrush(outline ? withAlpha(movableFill, 170) : movableFill);
-        painter.drawRects(movable.data(), static_cast<int>(movable.size()));
     }
+    image.setDevicePixelRatio(cache.devicePixelRatio());
+    return image;
+}
 
+void LayoutView::Impl::paintPadsAndDie(QPainter &painter, const VisibleCells &cells) const {
     if (style.isShown(DisplayLayer::Pads)) {
         painter.setPen(Qt::NoPen);
         painter.setBrush(style[DisplayLayer::Pads].color);
-        painter.drawRects(pads.data(), static_cast<int>(pads.size()));
+        drawRects(painter, cells.pads);
     }
-
     if (style.isShown(DisplayLayer::Die)) {
         painter.setPen(QPen(style[DisplayLayer::Die].color, 0));
         painter.setBrush(Qt::NoBrush);
-        painter.drawRect(getRectOf(geometry.die));
+        painter.drawRect(getRectOf(frame.geometry->die));
     }
 }
 

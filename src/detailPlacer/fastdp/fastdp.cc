@@ -340,6 +340,13 @@ void report(const Stats &r) {
     }
 }
 
+std::size_t getTimed(double &seconds, auto &&technique) {
+    const auto start = std::chrono::steady_clock::now();
+    const std::size_t moves = technique();
+    seconds += getSecondsSince(start);
+    return moves;
+}
+
 }  // namespace
 
 class FastDetailedPlacer {
@@ -462,7 +469,17 @@ private:
     [[nodiscard]] Snapshot getSnapshot() const;
     void restore(Snapshot saved);
     void writeFrame(const std::string &note, std::size_t step = 0) const;
-    double hpwlInput = 0.0;
+    [[nodiscard]] bool rollBackIfLonger(Snapshot saved, double before, std::string_view what);
+    [[nodiscard]] bool isWeakGain(double before) const;
+    void runClustering();
+    void runPass(std::size_t pass);
+    void repeatPasses();
+    void repeatClustering();
+
+    Stats result;
+    std::size_t frameStep = 0;
+    bool batchGlobal = true;
+    bool batchVertical = true;
 
     FastdpOptions opts;
     const std::vector<double> &cellW = design.cells.width;
@@ -1678,7 +1695,7 @@ void FastDetailedPlacer::writeFrame(const std::string &note, std::size_t step) c
     info.note = note;
     info.step = step;
     info.hpwl = getHpwl();
-    info.hpwlInitial = hpwlInput;
+    info.hpwlInitial = result.hpwlBefore;
     info.mandatory = true;
     std::vector<float> frameX;
     std::vector<float> frameY;
@@ -1755,113 +1772,102 @@ void FastDetailedPlacer::restore(Snapshot saved) {
     used = std::move(saved.used);
 }
 
+bool FastDetailedPlacer::rollBackIfLonger(Snapshot saved, double before, std::string_view what) {
+    if (getHpwl() <= before) {
+        return false;
+    }
+    restore(std::move(saved));
+    ++result.rolledBack;
+    ktlog.echo("{} raised HPWL; rolled back to {:.6e}", what, before);
+    return true;
+}
+
+bool FastDetailedPlacer::isWeakGain(double before) const {
+    return before <= 0.0 || (before - getHpwl()) / before < opts.minImprovement;
+}
+
+void FastDetailedPlacer::runClustering() {
+    if (opts.clustering) {
+        result.clusterMoves += getTimed(result.clusterSeconds, [&] {
+            return clusterSegments();
+        });
+    }
+}
+
+void FastDetailedPlacer::runPass(std::size_t pass) {
+    if (opts.globalSwap) {
+        result.globalSwaps += getTimed(result.globalSeconds, [&] {
+            return keepShorter(&FastDetailedPlacer::globalSwap, batchGlobal);
+        });
+        writeFrame(std::format("Global swap - pass {}", pass), ++frameStep);
+    }
+    if (opts.verticalSwap) {
+        result.verticalSwaps += getTimed(result.verticalSeconds, [&] {
+            return keepShorter(&FastDetailedPlacer::verticalSwap, batchVertical);
+        });
+        writeFrame(std::format("Vertical swap - pass {}", pass), ++frameStep);
+    }
+    if (opts.localReorder) {
+        result.reorderMoves += getTimed(result.reorderSeconds, [&] {
+            return localReorder();
+        });
+        writeFrame(std::format("Local reordering - pass {}", pass), ++frameStep);
+    }
+    runClustering();
+}
+
+void FastDetailedPlacer::repeatPasses() {
+    std::size_t weakPasses = 0;
+    for (std::size_t pass = 1; pass <= opts.maxIterations; ++pass) {
+        const double before = getHpwl();
+        Snapshot saved = getSnapshot();
+        runPass(pass);
+        if (rollBackIfLonger(std::move(saved), before, std::format("pass {}", pass))) {
+            return;
+        }
+        weakPasses = isWeakGain(before) ? weakPasses + 1 : 0;
+        if (weakPasses == opts.weakPassLimit) {
+            return;
+        }
+    }
+}
+
+void FastDetailedPlacer::repeatClustering() {
+    for (std::size_t round = 1; opts.clustering && round <= opts.maxIterations; ++round) {
+        const double before = getHpwl();
+        Snapshot saved = getSnapshot();
+        runClustering();
+        writeFrame(std::format("Single-segment clustering - round {}", round), ++frameStep);
+        if (rollBackIfLonger(std::move(saved), before, std::format("clustering round {}", round)) ||
+            isWeakGain(before)) {
+            return;
+        }
+    }
+}
+
 Stats FastDetailedPlacer::place(const FastdpOptions &params) {
-    Stats res;
     ScopedTimer timer("fastdp");
     opts = params;
-    bandY = inf;
     if (mov.empty()) {
-        return res;
+        return result;
     }
     buildSpans();
     indexFixed();
     buildNetlist();
-    res.hpwlBefore = getHpwl();
-    hpwlInput = res.hpwlBefore;
+    result.hpwlBefore = getHpwl();
     writeFrame("Input - legal placement");
 
-    double globalSeconds = 0.0;
-    double verticalSeconds = 0.0;
-    double reorderSeconds = 0.0;
-    double clusterSeconds = 0.0;
-    const auto timed = [](double &total, auto &&technique) {
-        const auto start = std::chrono::steady_clock::now();
-        const std::size_t moves = technique();
-        total += getSecondsSince(start);
-        return moves;
-    };
-    const auto improvedEnough = [&](double before) {
-        return before > 0.0 && (before - getHpwl()) / before >= opts.minImprovement;
-    };
-    const auto cluster = [&] {
-        res.clusterMoves += timed(clusterSeconds, [&] {
-            return clusterSegments();
-        });
-    };
-    const auto keptBetter = [&](Snapshot saved, double before, std::string_view what) {
-        if (getHpwl() <= before) {
-            return true;
-        }
-        restore(std::move(saved));
-        ++res.rolledBack;
-        ktlog.echo("{} raised HPWL; rolled back to {:.6e}", what, before);
-        return false;
-    };
+    runClustering();
+    repeatPasses();
+    repeatClustering();
 
-    std::size_t step = 0;
-    if (opts.clustering) {
-        cluster();
-    }
-    std::size_t weakPasses = 0;
-    bool batchGlobal = true;
-    bool batchVertical = true;
-    for (std::size_t iteration = 0; iteration < opts.maxIterations; ++iteration) {
-        const double before = getHpwl();
-        Snapshot saved = getSnapshot();
-        if (opts.globalSwap) {
-            res.globalSwaps += timed(globalSeconds, [&] {
-                return keepShorter(&FastDetailedPlacer::globalSwap, batchGlobal);
-            });
-            writeFrame(std::format("Global swap - pass {}", iteration + 1), ++step);
-        }
-        if (opts.verticalSwap) {
-            res.verticalSwaps += timed(verticalSeconds, [&] {
-                return keepShorter(&FastDetailedPlacer::verticalSwap, batchVertical);
-            });
-            writeFrame(std::format("Vertical swap - pass {}", iteration + 1), ++step);
-        }
-        if (opts.localReorder) {
-            res.reorderMoves += timed(reorderSeconds, [&] {
-                return localReorder();
-            });
-            writeFrame(std::format("Local reordering - pass {}", iteration + 1), ++step);
-        }
-        if (opts.clustering) {
-            cluster();
-        }
-        if (!keptBetter(std::move(saved), before, std::format("pass {}", iteration + 1))) {
-            break;
-        }
-        weakPasses = improvedEnough(before) ? 0 : weakPasses + 1;
-        if (weakPasses == opts.weakPassLimit) {
-            break;
-        }
-    }
-    if (opts.clustering) {
-        for (std::size_t iteration = 0; iteration < opts.maxIterations; ++iteration) {
-            const double before = getHpwl();
-            Snapshot saved = getSnapshot();
-            cluster();
-            writeFrame(std::format("Single-segment clustering - round {}", iteration + 1), ++step);
-            if (!keptBetter(std::move(saved), before,
-                            std::format("clustering round {}", iteration + 1)) ||
-                !improvedEnough(before)) {
-                break;
-            }
-        }
-    }
-    res.globalSeconds = globalSeconds;
-    res.verticalSeconds = verticalSeconds;
-    res.reorderSeconds = reorderSeconds;
-    res.clusterSeconds = clusterSeconds;
-
-    res.hpwlAfter = getHpwl();
-    selfCheck(res);
-    res.seconds = timer.getElapsedSeconds();
+    result.hpwlAfter = getHpwl();
+    selfCheck(result);
+    result.seconds = timer.getElapsedSeconds();
     if (design.tallCells > 0) {
         ktlog.echo("left {} multi-row cell(s) where legalization put them", design.tallCells);
     }
-    return res;
+    return result;
 }
 
 Solution runFastdp(const ktDM &db, const FastdpOptions &options, const ProgressHooks &hooks) {

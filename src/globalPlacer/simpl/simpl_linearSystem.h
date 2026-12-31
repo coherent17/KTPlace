@@ -50,9 +50,9 @@ struct LinearSystems {
 
 private:
     void buildB2BAxis(SparseSystem &sys, const std::vector<double> &pos, double lengthFloor,
-                      double alpha, const std::vector<double> &anchor, bool vertical) const;
+                      double alpha, const std::vector<double> &anchor, bool horizontal) const;
     void buildStarAxis(SparseSystem &sys, const std::vector<std::uint32_t> &starOf,
-                       std::size_t size, bool vertical) const;
+                       std::size_t size, bool horizontal) const;
 };
 
 }  // namespace ktplace::simpl
