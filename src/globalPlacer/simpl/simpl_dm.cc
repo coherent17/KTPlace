@@ -45,31 +45,25 @@ void collectCells(const Graph &graph, Design &design) {
 }
 
 void collectNets(const Graph &graph, Netlist &netlist) {
-    netlist.nets.resize(graph.getNumNets());
-    for (std::size_t n = 0; n < netlist.nets.size(); ++n) {
-        const std::vector<std::size_t> &pins = graph.getNetPins(n);
-        std::vector<std::size_t> order(pins.begin(), pins.end());
-        std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
-            return graph.getPin(a).cellId < graph.getPin(b).cellId;
-        });
-        NetPins &net = netlist.nets[n];
-        net.weight = graph.getNet(n).weight;
-        for (const std::size_t pinId : order) {
-            const Pin &pin = graph.getPin(pinId);
-            if (!net.cells.empty() && net.cells.back() == pin.cellId) {
-                continue;
-            }
-            net.cells.push_back(static_cast<std::uint32_t>(pin.cellId));
-            net.offX.push_back(pin.offset.x);
-            net.offY.push_back(pin.offset.y);
+    std::vector<NetPin> net;
+    for (std::size_t n = 0; n < graph.getNumNets(); ++n) {
+        net.clear();
+        for (const std::size_t id : graph.getNetPins(n)) {
+            const Pin &pin = graph.getPin(id);
+            net.push_back({.cell = static_cast<std::uint32_t>(pin.cellId), .offset = pin.offset});
         }
+        std::ranges::stable_sort(net, {}, &NetPin::cell);
+        const auto repeated = std::ranges::unique(net, {}, &NetPin::cell);
+        net.erase(repeated.begin(), repeated.end());
+        netlist.nets.add(net);
+        netlist.netWeight.push_back(graph.getNet(n).weight);
     }
 
     netlist.pinStart.assign(netlist.numMovable + 1, 0);
-    for (const NetPins &net : netlist.nets) {
-        for (const std::uint32_t c : net.cells) {
-            if (netlist.varOfVertex[c] != noVar) {
-                ++netlist.pinStart[netlist.varOfVertex[c] + 1];
+    for (std::size_t n = 0; n < netlist.nets.size(); ++n) {
+        for (const NetPin &pin : netlist.nets[n]) {
+            if (netlist.varOfVertex[pin.cell] != noVar) {
+                ++netlist.pinStart[netlist.varOfVertex[pin.cell] + 1];
             }
         }
     }
@@ -77,8 +71,8 @@ void collectNets(const Graph &graph, Netlist &netlist) {
     netlist.pinsOfCell.resize(netlist.pinStart.back());
     std::vector<std::size_t> cursor(netlist.pinStart.begin(), netlist.pinStart.end() - 1);
     for (std::uint32_t n = 0; n < netlist.nets.size(); ++n) {
-        for (std::uint32_t q = 0; q < netlist.nets[n].cells.size(); ++q) {
-            const std::uint32_t v = netlist.varOfVertex[netlist.nets[n].cells[q]];
+        for (std::uint32_t q = 0; q < netlist.nets[n].size(); ++q) {
+            const std::uint32_t v = netlist.varOfVertex[netlist.nets[n][q].cell];
             if (v != noVar) {
                 netlist.pinsOfCell[cursor[v]++] = {.net = n, .pin = q};
             }
@@ -109,8 +103,6 @@ bool Fences::clampToRegion(int id, Point &p) const {
     if (r.contains(p)) {
         return false;
     }
-    // Snap into the rectangle that is nearest, measured as the distance still
-    // to travel along each axis.
     const BBox *best = nullptr;
     double bestDist = std::numeric_limits<double>::max();
     for (const BBox &cand : r.rects) {
@@ -151,12 +143,6 @@ double getEscapeEpsilon(const std::vector<Region> &regions) {
 }  // namespace
 
 bool Fences::pushOutOfRegions(Point &p, const BBox &die) const {
-    // Escaping is planned against the *union* of the fences, not one rectangle
-    // at a time. Fences are often rings or combs of abutting rectangles, so
-    // stepping to the nearest edge of the rectangle that caught the point can
-    // drop it into the neighbour and ping-pong forever. Each pass therefore picks
-    // the nearest of the four exits that actually lands outside every region,
-    // which makes progress monotone.
     const std::size_t maxPasses = 4 * (regions.size() + 1) + 8;
     for (std::size_t pass = 0; pass < maxPasses; ++pass) {
         const BBox *host = nullptr;
@@ -171,13 +157,9 @@ bool Fences::pushOutOfRegions(Point &p, const BBox &die) const {
             }
         }
         if (host == nullptr) {
-            return pass > 0;  // clear of every fence
+            return pass > 0;
         }
 
-        // The step has to survive the placement being written out and read back,
-        // so it is scaled to the overall geometry rather than to the rectangle
-        // that caught the point: a per-rectangle epsilon can fall below the
-        // output resolution, and the cell then lands back on the boundary.
         const double eps = getEscapeEpsilon(regions);
         const Point exits[4] = {
             Point(host->lowerLeft.x - eps, p.y), Point(host->upperRight.x + eps, p.y),
@@ -197,9 +179,6 @@ bool Fences::pushOutOfRegions(Point &p, const BBox &die) const {
             }
         }
         if (best < 0) {
-            // No side leads to legal die area (every side abuts another fence, or
-            // the rest of the fence is off-die): take the shortest way out and
-            // let the next pass continue from there.
             best = static_cast<int>(std::min_element(dists, dists + 4) - dists);
         }
         p = exits[best];

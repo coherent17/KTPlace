@@ -1,13 +1,15 @@
 #include "globalPlacer/simpl/simpl_lal.h"
 
-#include "globalPlacer/simpl/simpl_parallel.h"
-
+#include <algorithm>
 #include <array>
+#include <compare>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <numeric>
 #include <oneapi/tbb/parallel_for.h>
 #include <oneapi/tbb/parallel_invoke.h>
+#include <oneapi/tbb/parallel_sort.h>
 
 namespace ktplace::simpl {
 
@@ -16,15 +18,49 @@ struct Block {
     std::size_t level = 1;
     bool vertical = true;
     std::vector<std::uint32_t> cells;
+    std::vector<BBox> obstacles;
     double regionRoom = 0.0;
+};
+
+struct KeyedCell {
+    double centre = 0.0;
+    std::uint32_t id = 0;
+
+    [[nodiscard]] auto operator<=>(const KeyedCell &) const = default;
 };
 
 struct Stripe {
     Interval span;
     double capacity = 0.0;
-    double used = 0.0;
-    std::vector<std::uint32_t> cells;
 };
+
+namespace {
+
+Interval getSpan(const BBox &box, bool vertical) {
+    return vertical ? box.getX() : box.getY();
+}
+
+std::vector<BBox> getOverlapping(const std::vector<BBox> &boxes, const BBox &area) {
+    std::vector<BBox> out;
+    std::ranges::copy_if(boxes, std::back_inserter(out), [&](const BBox &box) {
+        return box.upperRight.x > area.lowerLeft.x && box.lowerLeft.x < area.upperRight.x &&
+               box.upperRight.y > area.lowerLeft.y && box.lowerLeft.y < area.upperRight.y;
+    });
+    return out;
+}
+
+void reverseKeepingTies(std::vector<KeyedCell> &cells) {
+    std::ranges::reverse(cells);
+    for (auto first = cells.begin(); first != cells.end();) {
+        const auto last = std::find_if(first, cells.end(), [first](const KeyedCell &cell) {
+            return cell.centre != first->centre;
+        });
+        std::reverse(first, last);
+        first = last;
+    }
+}
+
+}  // namespace
 
 double LookAheadLegalizer::getCentre(const std::vector<double> &pos, std::uint32_t i,
                                      bool vertical) const {
@@ -72,6 +108,7 @@ void LookAheadLegalizer::legalize(std::vector<double> &x, std::vector<double> &y
                   .level = 1,
                   .vertical = true,
                   .cells = {},
+                  .obstacles = getOverlapping(obstacles, grid.getBox(t.bins)),
                   .regionRoom = grid.sum(grid.avail, t.bins)};
         for (std::size_t iy = t.bins.y0; iy <= t.bins.y1; ++iy) {
             for (std::size_t ix = t.bins.x0; ix <= t.bins.x1; ++ix) {
@@ -125,8 +162,14 @@ void LookAheadLegalizer::legalize(std::vector<double> &x, std::vector<double> &y
 
 void LookAheadLegalizer::legalizeBlock(Block &block, std::vector<double> &x,
                                        std::vector<double> &y) const {
+    constexpr std::size_t smallestParallelBlock = 512;
     auto halves = split(block, x, y);
     if (!halves) {
+        return;
+    }
+    if (block.cells.size() < smallestParallelBlock) {
+        legalizeBlock(halves->first, x, y);
+        legalizeBlock(halves->second, x, y);
         return;
     }
     tbb::parallel_invoke(
@@ -210,154 +253,132 @@ BinRect LookAheadLegalizer::getGrown(BinRect r, const std::vector<double> &occ) 
     return r;
 }
 
-std::optional<std::pair<Block, Block>> LookAheadLegalizer::split(Block &region,
-                                                                 std::vector<double> &x,
-                                                                 std::vector<double> &y) const {
-    if (region.level >= opts.maxLevel || region.cells.size() <= opts.minCellsToSplit) {
-        return std::nullopt;
+std::vector<KeyedCell> LookAheadLegalizer::getSorted(const std::vector<std::uint32_t> &cells,
+                                                     const std::vector<double> &pos,
+                                                     bool vertical) const {
+    std::vector<KeyedCell> sorted;
+    sorted.reserve(cells.size());
+    for (const std::uint32_t i : cells) {
+        sorted.push_back({.centre = getCentre(pos, i, vertical), .id = i});
     }
-    const bool vertical = region.vertical;
-    std::vector<double> &pos = vertical ? x : y;
-
-    std::vector<std::uint32_t> &cells = region.cells;
-    sortCells(cells, [&](std::uint32_t i) {
-        return getCentre(pos, i, vertical);
-    });
-    const double cellArea =
-        std::accumulate(cells.begin(), cells.end(), 0.0, [&](double s, std::uint32_t i) {
-            return s + area[i];
-        });
-    std::size_t m = 0;
-    double lowArea = 0.0;
-    while (m + 1 < cells.size() && (m == 0 || lowArea < 0.5 * cellArea)) {
-        lowArea += area[cells[m++]];
-    }
-    std::vector<std::uint32_t> low(cells.begin(), cells.begin() + static_cast<long>(m));
-    std::vector<std::uint32_t> high(cells.begin() + static_cast<long>(m), cells.end());
-
-    const BBox &box = region.box;
-    const double lo = vertical ? box.lowerLeft.x : box.lowerLeft.y;
-    const double hi = vertical ? box.upperRight.x : box.upperRight.y;
-    const AxisProfile room = freeSpace.getProfile(box, vertical);
-    const double share = cellArea > 0.0 ? lowArea / cellArea : 0.5;
-    const double cutline = room.getTotal() > 0.0 ? room.getCoordinateAt(share * room.getTotal())
-                                                 : lo + share * (hi - lo);
-
-    BBox lowBox = box;
-    BBox highBox = box;
-    (vertical ? lowBox.upperRight.x : lowBox.upperRight.y) = cutline;
-    (vertical ? highBox.lowerLeft.x : highBox.lowerLeft.y) = cutline;
-
-    nonlinearScale(low, lowBox, vertical, cutline, true, pos, region.regionRoom);
-    nonlinearScale(high, highBox, vertical, cutline, false, pos, region.regionRoom);
-
-    return std::pair{Block{.box = lowBox,
-                           .level = region.level + 1,
-                           .vertical = !vertical,
-                           .cells = std::move(low),
-                           .regionRoom = region.regionRoom},
-                     Block{.box = highBox,
-                           .level = region.level + 1,
-                           .vertical = !vertical,
-                           .cells = std::move(high),
-                           .regionRoom = region.regionRoom}};
+    tbb::parallel_sort(sorted.begin(), sorted.end(), std::ranges::less{});
+    return sorted;
 }
 
-std::vector<Stripe> LookAheadLegalizer::getStripes(const BBox &box, bool vertical, double cellArea,
-                                                   double regionRoom) const {
-    const double lo = vertical ? box.lowerLeft.x : box.lowerLeft.y;
-    const double hi = vertical ? box.upperRight.x : box.upperRight.y;
-    const AxisProfile room = freeSpace.getProfile(box, vertical);
+std::optional<std::pair<Block, Block>> LookAheadLegalizer::split(const Block &block,
+                                                                 std::vector<double> &x,
+                                                                 std::vector<double> &y) const {
+    if (block.level >= opts.maxLevel || block.cells.size() <= opts.minCellsToSplit) {
+        return std::nullopt;
+    }
+    const std::vector<KeyedCell> sorted =
+        getSorted(block.cells, block.vertical ? x : y, block.vertical);
+    const auto getArea = [this](double sum, const KeyedCell &cell) {
+        return sum + area[cell.id];
+    };
+    const double cellArea = std::accumulate(sorted.begin(), sorted.end(), 0.0, getArea);
+    auto middle = sorted.begin();
+    double lowArea = 0.0;
+    while (middle + 1 != sorted.end() && (middle == sorted.begin() || lowArea < 0.5 * cellArea)) {
+        lowArea += area[(middle++)->id];
+    }
 
-    std::vector<double> cuts{lo, hi};
-    for (const BBox &o : obstacles) {
-        if (o.upperRight.x <= box.lowerLeft.x || o.lowerLeft.x >= box.upperRight.x ||
-            o.upperRight.y <= box.lowerLeft.y || o.lowerLeft.y >= box.upperRight.y) {
-            continue;
+    const Interval span = getSpan(block.box, block.vertical);
+    const AxisProfile room = freeSpace.getProfile(block.box, block.vertical);
+    const double share = cellArea > 0.0 ? lowArea / cellArea : 0.5;
+    const double cutline = room.getTotal() > 0.0 ? room.getCoordinateAt(share * room.getTotal())
+                                                 : span.start + share * span.getLength();
+    const auto getHalf = [&](auto first, auto last, bool isLow) {
+        std::vector<KeyedCell> cells(first, last);
+        Block half{.box = block.box,
+                   .level = block.level + 1,
+                   .vertical = block.vertical,
+                   .cells = {},
+                   .obstacles = {},
+                   .regionRoom = block.regionRoom};
+        Point &corner = isLow ? half.box.upperRight : half.box.lowerLeft;
+        (block.vertical ? corner.x : corner.y) = cutline;
+        half.obstacles = getOverlapping(block.obstacles, half.box);
+        for (const KeyedCell &cell : cells) {
+            half.cells.push_back(cell.id);
         }
-        for (const double edge : {vertical ? o.lowerLeft.x : o.lowerLeft.y,
-                                  vertical ? o.upperRight.x : o.upperRight.y}) {
-            if (edge > lo && edge < hi) {
+        const double halfArea = std::accumulate(first, last, 0.0, getArea);
+        if (!isLow) {
+            reverseKeepingTies(cells);
+        }
+        scaleIntoStripes(cells, halfArea, half, !isLow, block.vertical ? x : y);
+        half.vertical = !block.vertical;
+        return half;
+    };
+    Block low = getHalf(sorted.begin(), middle, true);
+    Block high = getHalf(middle, sorted.end(), false);
+    return std::pair(std::move(low), std::move(high));
+}
+
+std::vector<Stripe> LookAheadLegalizer::getStripes(const Block &block, double cellArea) const {
+    const Interval span = getSpan(block.box, block.vertical);
+    const AxisProfile room = freeSpace.getProfile(block.box, block.vertical);
+
+    std::vector<double> cuts{span.start, span.end};
+    for (const BBox &obstacle : block.obstacles) {
+        const Interval edges = getSpan(obstacle, block.vertical);
+        for (const double edge : {edges.start, edges.end}) {
+            if (edge > span.start && edge < span.end) {
                 cuts.push_back(edge);
             }
         }
     }
-    std::stable_sort(cuts.begin(), cuts.end());
+    std::ranges::stable_sort(cuts);
     cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
 
     const double limit =
-        opts.stripeAreaFraction * (regionRoom > 0.0 ? regionRoom : room.getTotal());
+        opts.stripeAreaFraction * (block.regionRoom > 0.0 ? block.regionRoom : room.getTotal());
     const double fill =
         room.getTotal() > 0.0 ? std::min(densityLimit, cellArea / room.getTotal()) : densityLimit;
     for (std::size_t s = 0; s + 1 < cuts.size();) {
-        const double a = cuts[s];
-        const double b = cuts[s + 1];
-        const double here = room.getBetween(a, b);
-        const double mid = room.getCoordinateAt(room.getBefore(a) + 0.5 * here);
-        if (here > limit && mid > a && mid < b) {
-            cuts.insert(cuts.begin() + static_cast<long>(s) + 1, mid);
+        const double here = room.getBetween(cuts[s], cuts[s + 1]);
+        const double middle = room.getCoordinateAt(room.getBefore(cuts[s]) + 0.5 * here);
+        if (here > limit && middle > cuts[s] && middle < cuts[s + 1]) {
+            cuts.insert(cuts.begin() + static_cast<long>(s) + 1, middle);
         } else {
             ++s;
         }
     }
 
-    std::vector<Stripe> out;
+    std::vector<Stripe> stripes;
     for (std::size_t s = 0; s + 1 < cuts.size(); ++s) {
-        out.push_back({.span = Interval(cuts[s], cuts[s + 1]),
-                       .capacity = fill * room.getBetween(cuts[s], cuts[s + 1]),
-                       .used = 0.0,
-                       .cells = {}});
+        stripes.push_back({.span = Interval(cuts[s], cuts[s + 1]),
+                           .capacity = fill * room.getBetween(cuts[s], cuts[s + 1])});
     }
-    return out;
+    return stripes;
 }
 
-void LookAheadLegalizer::nonlinearScale(const std::vector<std::uint32_t> &cells, const BBox &box,
-                                        bool vertical, double cutline, bool belowCut,
-                                        std::vector<double> &pos, double regionRoom) const {
-    if (cells.empty()) {
-        return;
+void LookAheadLegalizer::scaleIntoStripes(std::span<const KeyedCell> cells, double cellArea,
+                                          const Block &block, bool fromTheEnd,
+                                          std::vector<double> &pos) const {
+    std::vector<Stripe> stripes = getStripes(block, cellArea);
+    if (fromTheEnd) {
+        std::ranges::reverse(stripes);
     }
-    const double cellArea =
-        std::accumulate(cells.begin(), cells.end(), 0.0, [&](double sum, std::uint32_t i) {
-            return sum + area[i];
-        });
-    std::vector<Stripe> strips = getStripes(box, vertical, cellArea, regionRoom);
-    const auto fromCut = [&](double c) {
-        return belowCut ? cutline - c : c - cutline;
-    };
-    std::stable_sort(strips.begin(), strips.end(), [&](const Stripe &a, const Stripe &b) {
-        return fromCut(a.span.getCenter()) > fromCut(b.span.getCenter());
-    });
-
-    std::vector<std::uint32_t> order = cells;
-    sortCells(order, [&](std::uint32_t i) {
-        return -fromCut(getCentre(pos, i, vertical));
-    });
-    std::size_t s = 0;
-    for (const std::uint32_t i : order) {
-        while (s + 1 < strips.size() && strips[s].used >= strips[s].capacity) {
-            ++s;
+    for (std::size_t s = 0; s < stripes.size() && !cells.empty(); ++s) {
+        const Stripe &stripe = stripes[s];
+        const bool isLast = s + 1 == stripes.size();
+        std::size_t count = isLast ? cells.size() : 0;
+        for (double used = 0.0; count < cells.size() && used < stripe.capacity; ++count) {
+            used += area[cells[count].id];
         }
-        strips[s].cells.push_back(i);
-        strips[s].used += area[i];
-    }
-
-    for (const Stripe &strip : strips) {
-        if (strip.cells.empty()) {
+        const std::span<const KeyedCell> members = cells.first(count);
+        cells = cells.subspan(count);
+        if (members.empty()) {
             continue;
         }
-        double lo = std::numeric_limits<double>::max();
-        double hi = -lo;
-        for (const std::uint32_t i : strip.cells) {
-            lo = std::min(lo, getCentre(pos, i, vertical));
-            hi = std::max(hi, getCentre(pos, i, vertical));
-        }
-        for (const std::uint32_t i : strip.cells) {
-            const double t = hi > lo ? (getCentre(pos, i, vertical) - lo) / (hi - lo) : 0.5;
-            const double size = vertical ? width[i] : height[i];
-            const double c = strip.span.start + t * (strip.span.getLength());
-            pos[i] = std::clamp(c - 0.5 * size, strip.span.start,
-                                std::max(strip.span.start, strip.span.end - size));
+        const auto [lo, hi] = std::minmax(members.front().centre, members.back().centre);
+        for (const KeyedCell &cell : members) {
+            const double t = hi > lo ? (cell.centre - lo) / (hi - lo) : 0.5;
+            const double size = block.vertical ? width[cell.id] : height[cell.id];
+            const double centre = stripe.span.start + t * stripe.span.getLength();
+            pos[cell.id] = std::clamp(centre - 0.5 * size, stripe.span.start,
+                                      std::max(stripe.span.start, stripe.span.end - size));
         }
     }
 }

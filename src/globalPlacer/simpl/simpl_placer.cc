@@ -236,7 +236,6 @@ void simplPlacer::Impl::seedUniform(std::vector<double> &x, std::vector<double> 
     }
 }
 
-
 void simplPlacer::Impl::solve(std::vector<double> &x, std::vector<double> &y,
                               const std::string &tag, const std::string &label,
                               std::size_t frameEvery) {
@@ -262,13 +261,13 @@ double simplPlacer::Impl::getHpwl(const std::vector<double> &x,
         py[netlist.movVertex[i]] = y[i];
     }
     return getDeterministicSum(netlist.nets.size(), [&](std::size_t n) {
-        const NetPins &net = netlist.nets[n];
-        if (net.cells.size() < 2) {
+        const std::span<const NetPin> net = netlist.nets[n];
+        if (net.size() < 2) {
             return 0.0;
         }
         BBox box = BBox::getEmpty();
-        for (std::size_t q = 0; q < net.cells.size(); ++q) {
-            box.extend(px[net.cells[q]] + net.offX[q], py[net.cells[q]] + net.offY[q]);
+        for (const NetPin &pin : net) {
+            box.extend(px[pin.cell] + pin.offset.x, py[pin.cell] + pin.offset.y);
         }
         return box.getHalfPerimeter();
     });

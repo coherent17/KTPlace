@@ -7,12 +7,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
 namespace ktplace::simpl {
 
 struct Block;
+struct KeyedCell;
 struct Stripe;
 
 struct LookAheadLegalizer {
@@ -38,14 +40,15 @@ private:
     [[nodiscard]] std::vector<BinRect> getOverfilledClusters(const std::vector<double> &occ) const;
     [[nodiscard]] BinRect getGrown(BinRect r, const std::vector<double> &occ) const;
     void legalizeBlock(Block &block, std::vector<double> &x, std::vector<double> &y) const;
-    [[nodiscard]] std::optional<std::pair<Block, Block>> split(Block &region,
+    [[nodiscard]] std::vector<KeyedCell> getSorted(const std::vector<std::uint32_t> &cells,
+                                                   const std::vector<double> &pos,
+                                                   bool vertical) const;
+    [[nodiscard]] std::optional<std::pair<Block, Block>> split(const Block &block,
                                                                std::vector<double> &x,
                                                                std::vector<double> &y) const;
-    void nonlinearScale(const std::vector<std::uint32_t> &cells, const BBox &box, bool vertical,
-                        double cutline, bool belowCut, std::vector<double> &pos,
-                        double regionRoom) const;
-    [[nodiscard]] std::vector<Stripe> getStripes(const BBox &box, bool vertical, double cellArea,
-                                                 double regionRoom) const;
+    [[nodiscard]] std::vector<Stripe> getStripes(const Block &block, double cellArea) const;
+    void scaleIntoStripes(std::span<const KeyedCell> cells, double cellArea, const Block &block,
+                          bool fromTheEnd, std::vector<double> &pos) const;
     void clampToDie(std::vector<double> &x, std::vector<double> &y) const;
 };
 

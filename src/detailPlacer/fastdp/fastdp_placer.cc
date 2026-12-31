@@ -4,6 +4,7 @@
 #include "detailPlacer/fastdp/fastdp_options.h"
 #include "geometry/kt_geometry.h"
 #include "util/kt_log.h"
+#include "util/kt_packedLists.h"
 #include "util/kt_reportTable.h"
 #include "util/kt_scopedTimer.h"
 
@@ -13,12 +14,14 @@
 #include <cmath>
 #include <cstdint>
 #include <format>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <numeric>
 #include <oneapi/tbb/blocked_range.h>
 #include <oneapi/tbb/enumerable_thread_specific.h>
 #include <oneapi/tbb/parallel_for.h>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -71,13 +74,59 @@ struct NetBox {
 };
 
 struct NetChange {
+    std::size_t net = 0;
     BBox moved = BBox::getEmpty();
     std::uint32_t fromXlo = 0;
     std::uint32_t fromXhi = 0;
     std::uint32_t fromYlo = 0;
     std::uint32_t fromYhi = 0;
     bool stale = false;
-    bool counted = false;
+
+    void countEdges(const BBox &box, const Point &pin) {
+        fromXlo += pin.x == box.lowerLeft.x ? 1 : 0;
+        fromXhi += pin.x == box.upperRight.x ? 1 : 0;
+        fromYlo += pin.y == box.lowerLeft.y ? 1 : 0;
+        fromYhi += pin.y == box.upperRight.y ? 1 : 0;
+    }
+};
+
+class NetsOfCell {
+public:
+    explicit NetsOfCell(std::span<const CellPin> pinsOfCell) : pins(pinsOfCell) {}
+
+    struct Iterator {
+        std::span<const CellPin> rest;
+
+        [[nodiscard]] std::span<const CellPin> operator*() const {
+            const auto end = std::ranges::find_if(rest, [this](const CellPin &pin) {
+                return pin.net != rest.front().net;
+            });
+            return {rest.begin(), end};
+        }
+        Iterator &operator++() {
+            rest = rest.subspan((**this).size());
+            return *this;
+        }
+        [[nodiscard]] bool operator==(std::default_sentinel_t) const {
+            return rest.empty();
+        }
+    };
+
+    [[nodiscard]] Iterator begin() const {
+        return {pins};
+    }
+    [[nodiscard]] static std::default_sentinel_t end() {
+        return {};
+    }
+
+private:
+    std::span<const CellPin> pins;
+};
+
+struct WindowPin {
+    std::size_t net = 0;
+    std::size_t order = 0;
+    double x = 0.0;
 };
 
 Interval getMedianInterval(std::vector<double> &values) {
@@ -120,6 +169,7 @@ struct Stats {
     double hpwlAfter = 0.0;
     std::size_t overlappingPairs = 0;
     std::size_t offRow = 0;
+    std::size_t leftInPlace = 0;
     std::size_t offSite = 0;
     std::size_t overFixed = 0;
     double seconds = 0.0;
@@ -145,6 +195,7 @@ void report(const Stats &r) {
     t.addRow({"seconds", std::format("{:.3f}", r.seconds)});
     t.addRow({"overlapping pairs", std::format("{}", r.overlappingPairs)});
     t.addRow({"cells off row", std::format("{}", r.offRow)});
+    t.addRow({"cells left in place", std::format("{}", r.leftInPlace)});
     t.addRow({"cells off site", std::format("{}", r.offSite)});
     t.addRow({"cells over macro", std::format("{}", r.overFixed)});
     t.emit();
@@ -211,6 +262,7 @@ private:
     [[nodiscard]] NetBox measure(std::size_t n) const;
     void refreshBoxes() const;
     void moveCell(std::size_t c, const Point &to);
+    [[nodiscard]] BBox getBoxWithout(std::size_t c, std::span<const CellPin> pins) const;
     [[nodiscard]] OptimalRegion getOptimalRegion(std::size_t c) const;
 
     [[nodiscard]] std::size_t getIndexIn(std::size_t s, std::size_t c) const;
@@ -248,6 +300,10 @@ private:
     std::size_t localReorder();
     std::size_t clusterSegments();
     std::size_t clusterWindow(const Window &w);
+    [[nodiscard]] std::vector<WindowPin> getWidePins(const Window &w) const;
+    [[nodiscard]] std::optional<Interval> getWideReach(std::size_t net, std::size_t own,
+                                                       const Window &w,
+                                                       std::span<const WindowPin> widePins) const;
     [[nodiscard]] std::vector<Move> clusterProposal(const Window &w,
                                                     std::vector<std::size_t> &order) const;
     std::size_t commitCluster(const Window &w, const std::vector<Move> &placed);
@@ -279,8 +335,7 @@ private:
     std::vector<std::vector<std::size_t>> spansInRow;
     std::vector<double> rowY;
     const Nets &netPins = design.nets;
-    std::vector<std::vector<std::size_t>> cellNets;
-    std::vector<std::vector<CellPin>> cellPins;
+    PackedLists<CellPin> cellPins;
     mutable std::vector<NetBox> netBox;
     mutable std::vector<char> netStale;
     mutable std::vector<std::size_t> staleNets;
@@ -417,21 +472,17 @@ void FastDetailedPlacer::Impl::indexFixed() {
 }
 
 void FastDetailedPlacer::Impl::buildNetlist() {
-    cellNets.assign(mov.size(), {});
-    for (std::size_t n = 0; n < netPins.size(); ++n) {
-        for (const NetPin &p : netPins[n]) {
-            if (p.slot != noSlot && (cellNets[p.slot].empty() || cellNets[p.slot].back() != n)) {
-                cellNets[p.slot].push_back(n);
-            }
-        }
-    }
-    cellPins.assign(mov.size(), {});
+    std::vector<std::vector<CellPin>> pinsOfCell(mov.size());
     for (std::size_t n = 0; n < netPins.size(); ++n) {
         for (const NetPin &p : netPins[n]) {
             if (p.slot != noSlot) {
-                cellPins[p.slot].push_back({.net = n, .offset = p.offset});
+                pinsOfCell[p.slot].push_back({.net = n, .offset = p.offset});
             }
         }
+    }
+    cellPins = {};
+    for (const std::vector<CellPin> &pins : pinsOfCell) {
+        cellPins.add(pins);
     }
     netBox.assign(netPins.size(), {});
     netStale.assign(netPins.size(), 1);
@@ -592,7 +643,7 @@ double FastDetailedPlacer::Impl::getWirelengthDelta(std::span<const Move> moves,
             if (sc.netStamp[n] != stamp) {
                 sc.netStamp[n] = stamp;
                 sc.netChange[n] = static_cast<std::uint32_t>(sc.changes.size());
-                sc.changes.emplace_back();
+                sc.changes.push_back({.net = n});
                 if (serial && netStale[n] != 0) {
                     netBox[n] = measure(n);
                     netStale[n] = 0;
@@ -604,37 +655,26 @@ double FastDetailedPlacer::Impl::getWirelengthDelta(std::span<const Move> moves,
                 continue;
             }
             const NetBox &b = netBox[n];
-            const double ox = cellX[m.cell] + pin.offset.x;
-            const double oy = cellY[m.cell] + pin.offset.y;
-            change.fromXlo += ox == b.box.lowerLeft.x ? 1 : 0;
-            change.fromXhi += ox == b.box.upperRight.x ? 1 : 0;
-            change.fromYlo += oy == b.box.lowerLeft.y ? 1 : 0;
-            change.fromYhi += oy == b.box.upperRight.y ? 1 : 0;
+            change.countEdges(b.box,
+                              Point(cellX[m.cell] + pin.offset.x, cellY[m.cell] + pin.offset.y));
             change.moved.extend(m.position.x + pin.offset.x, m.position.y + pin.offset.y);
         }
     }
     double delta = 0.0;
-    for (const Move &m : moves) {
-        for (const std::size_t n : cellNets[m.cell]) {
-            NetChange &change = sc.changes[sc.netChange[n]];
-            if (change.counted) {
-                continue;
-            }
-            change.counted = true;
-            const NetBox &b = netBox[n];
-            if (change.stale ||
-                (change.fromXlo == b.atXlo && change.moved.lowerLeft.x > b.box.lowerLeft.x) ||
-                (change.fromXhi == b.atXhi && change.moved.upperRight.x < b.box.upperRight.x) ||
-                (change.fromYlo == b.atYlo && change.moved.lowerLeft.y > b.box.lowerLeft.y) ||
-                (change.fromYhi == b.atYhi && change.moved.upperRight.y < b.box.upperRight.y)) {
-                delta += getNetDelta(n, moves, sc.moveOf);
-                continue;
-            }
-            BBox after = b.box;
-            after.extend(change.moved.lowerLeft);
-            after.extend(change.moved.upperRight);
-            delta += after.getHalfPerimeter() - b.box.getHalfPerimeter();
+    for (const NetChange &change : sc.changes) {
+        const NetBox &b = netBox[change.net];
+        if (change.stale ||
+            (change.fromXlo == b.atXlo && change.moved.lowerLeft.x > b.box.lowerLeft.x) ||
+            (change.fromXhi == b.atXhi && change.moved.upperRight.x < b.box.upperRight.x) ||
+            (change.fromYlo == b.atYlo && change.moved.lowerLeft.y > b.box.lowerLeft.y) ||
+            (change.fromYhi == b.atYhi && change.moved.upperRight.y < b.box.upperRight.y)) {
+            delta += getNetDelta(change.net, moves, sc.moveOf);
+            continue;
         }
+        BBox after = b.box;
+        after.extend(change.moved.lowerLeft);
+        after.extend(change.moved.upperRight);
+        delta += after.getHalfPerimeter() - b.box.getHalfPerimeter();
     }
     for (const Move &m : moves) {
         sc.moveOf[m.cell] = noSlot;
@@ -642,28 +682,40 @@ double FastDetailedPlacer::Impl::getWirelengthDelta(std::span<const Move> moves,
     return delta;
 }
 
+BBox FastDetailedPlacer::Impl::getBoxWithout(std::size_t c, std::span<const CellPin> pins) const {
+    const std::size_t n = pins.front().net;
+    if (const NetBox &b = netBox[n]; netStale[n] == 0) {
+        NetChange own;
+        for (const CellPin &pin : pins) {
+            own.countEdges(b.box, Point(cellX[c] + pin.offset.x, cellY[c] + pin.offset.y));
+        }
+        if (own.fromXlo < b.atXlo && own.fromXhi < b.atXhi && own.fromYlo < b.atYlo &&
+            own.fromYhi < b.atYhi) {
+            return b.box;
+        }
+    }
+    BBox others = BBox::getEmpty();
+    for (const NetPin &p : netPins[n]) {
+        if (p.slot == noSlot) {
+            others.extend(p.fixedPosition);
+        } else if (p.slot != c) {
+            others.extend(cellX[p.slot] + p.offset.x, cellY[p.slot] + p.offset.y);
+        }
+    }
+    return others;
+}
+
 OptimalRegion FastDetailedPlacer::Impl::getOptimalRegion(std::size_t c) const {
     std::vector<double> xs;
     std::vector<double> ys;
-    for (const std::size_t n : cellNets[c]) {
-        BBox others = BBox::getEmpty();
-        const NetPin *own = nullptr;
-        for (const NetPin &p : netPins[n]) {
-            if (p.slot == c) {
-                own = own != nullptr ? own : &p;
-            } else if (p.slot == noSlot) {
-                others.extend(p.fixedPosition);
-            } else {
-                others.extend(cellX[p.slot] + p.offset.x, cellY[p.slot] + p.offset.y);
-            }
-        }
-        if (own == nullptr || others.isEmpty()) {
+    for (const std::span<const CellPin> pins : NetsOfCell(cellPins[c])) {
+        const BBox others = getBoxWithout(c, pins);
+        if (others.isEmpty()) {
             continue;
         }
-        xs.insert(xs.end(),
-                  {others.lowerLeft.x - own->offset.x, others.upperRight.x - own->offset.x});
-        ys.insert(ys.end(),
-                  {others.lowerLeft.y - own->offset.y, others.upperRight.y - own->offset.y});
+        const Point own = pins.front().offset;
+        xs.insert(xs.end(), {others.lowerLeft.x - own.x, others.upperRight.x - own.x});
+        ys.insert(ys.end(), {others.lowerLeft.y - own.y, others.upperRight.y - own.y});
     }
     if (xs.empty()) {
         return {.x = Interval(cellX[c], cellX[c]), .y = Interval(cellY[c], cellY[c])};
@@ -1346,6 +1398,42 @@ std::size_t FastDetailedPlacer::Impl::clusterWindow(const Window &w) {
     return commitCluster(w, clusterProposal(w, orderOf));
 }
 
+std::vector<WindowPin> FastDetailedPlacer::Impl::getWidePins(const Window &w) const {
+    constexpr std::size_t wide = 16;
+    std::vector<WindowPin> pins;
+    for (std::size_t k = w.first; k < w.last; ++k) {
+        const std::size_t c = spans[w.span].cells[k];
+        for (const CellPin &pin : cellPins[c]) {
+            if (netPins[pin.net].size() > wide && netStale[pin.net] == 0) {
+                pins.push_back({.net = pin.net, .order = k, .x = cellX[c] + pin.offset.x});
+            }
+        }
+    }
+    std::ranges::stable_sort(pins, {}, &WindowPin::net);
+    return pins;
+}
+
+std::optional<Interval> FastDetailedPlacer::Impl::getWideReach(
+    std::size_t net, std::size_t own, const Window &w, std::span<const WindowPin> widePins) const {
+    const NetBox &b = netBox[net];
+    Interval reach = b.box.getX();
+    std::uint32_t atLow = 0;
+    std::uint32_t atHigh = 0;
+    const auto pins = std::ranges::equal_range(widePins, net, {}, &WindowPin::net);
+    for (const WindowPin &pin : pins) {
+        atLow += pin.x == b.box.lowerLeft.x ? 1 : 0;
+        atHigh += pin.x == b.box.upperRight.x ? 1 : 0;
+        if (pin.order != own) {
+            const double x = pin.order < own ? w.lo : w.hi;
+            reach = Interval(std::min(reach.start, x), std::max(reach.end, x));
+        }
+    }
+    if (pins.empty() || atLow == b.atXlo || atHigh == b.atXhi) {
+        return std::nullopt;
+    }
+    return reach;
+}
+
 std::vector<Move> FastDetailedPlacer::Impl::clusterProposal(const Window &w,
                                                             std::vector<std::size_t> &order) const {
     struct Cluster {
@@ -1364,15 +1452,20 @@ std::vector<Move> FastDetailedPlacer::Impl::clusterProposal(const Window &w,
     for (std::size_t k = w.first; k < w.last; ++k) {
         order[cells[k]] = k;
     }
+    const std::vector<WindowPin> widePins = getWidePins(w);
     const auto boundsOf = [&](std::size_t c) {
         std::vector<double> bounds;
-        for (const std::size_t n : cellNets[c]) {
+        for (const std::span<const CellPin> pins : NetsOfCell(cellPins[c])) {
+            const std::size_t n = pins.front().net;
+            const double own = pins.front().offset.x;
+            if (const auto reach = getWideReach(n, order[c], w, widePins)) {
+                bounds.insert(bounds.end(), {reach->start - own, reach->end - own});
+                continue;
+            }
             double lo = inf;
             double hi = -inf;
-            const NetPin *own = nullptr;
             for (const NetPin &p : netPins[n]) {
                 if (p.slot == c) {
-                    own = own != nullptr ? own : &p;
                     continue;
                 }
                 double px = p.fixedPosition.x;
@@ -1384,8 +1477,8 @@ std::vector<Move> FastDetailedPlacer::Impl::clusterProposal(const Window &w,
                 lo = std::min(lo, px);
                 hi = std::max(hi, px);
             }
-            if (own != nullptr && lo <= hi) {
-                bounds.insert(bounds.end(), {lo - own->offset.x, hi - own->offset.x});
+            if (lo <= hi) {
+                bounds.insert(bounds.end(), {lo - own, hi - own});
             }
         }
         keepCentral(bounds, opts.clusterBounds);
@@ -1470,11 +1563,12 @@ void FastDetailedPlacer::Impl::writeFrame(const std::string &note, std::size_t s
 void FastDetailedPlacer::Impl::selfCheck(Stats &res) const {
     res.overlappingPairs = 0;
     res.offRow = 0;
+    res.leftInPlace = 0;
     res.offSite = 0;
     res.overFixed = 0;
     for (std::size_t i = 0; i < mov.size(); ++i) {
         if (spanOf[i] == noSlot) {
-            ++res.offRow;
+            ++res.leftInPlace;
             continue;
         }
         const Span &sp = spans[spanOf[i]];

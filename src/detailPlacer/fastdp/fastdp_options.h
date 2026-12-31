@@ -1,6 +1,3 @@
-// @file fastdp_options.h
-// FastDP detailed placement options
-
 #pragma once
 
 #include "datamodel/kt_optionDb.h"

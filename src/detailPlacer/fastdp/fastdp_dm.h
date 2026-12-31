@@ -11,7 +11,7 @@
 
 namespace ktplace {
 class ktDM;
-}  // namespace ktplace
+}
 
 namespace ktplace::fastdp {
 
