@@ -36,7 +36,15 @@ void LinearSystems::buildB2BAxis(SparseSystem &sys, const std::vector<double> &p
     const auto pinAt = [&](std::span<const NetPin> net, std::size_t q) {
         return pos[net[q].cell] + getOffset(net[q]);
     };
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> extremes(netlist.nets.size());
+    const auto isMovable = [&](const NetPin &pin) {
+        return netlist.varOfVertex[pin.cell] != noVar;
+    };
+    struct Extremes {
+        std::uint32_t lo = 0;
+        std::uint32_t hi = 0;
+        std::uint32_t movable = 0;
+    };
+    std::vector<Extremes> extremes(netlist.nets.size());
     parallelFor(netlist.nets.size(), [&](std::size_t n) {
         const std::span<const NetPin> net = netlist.nets[n];
         std::uint32_t lo = 0;
@@ -45,14 +53,17 @@ void LinearSystems::buildB2BAxis(SparseSystem &sys, const std::vector<double> &p
             lo = pinAt(net, q) < pinAt(net, lo) ? q : lo;
             hi = pinAt(net, q) > pinAt(net, hi) ? q : hi;
         }
-        extremes[n] = {lo, hi};
+        extremes[n] = {
+            .lo = lo,
+            .hi = hi,
+            .movable = static_cast<std::uint32_t>(std::ranges::count_if(net, isMovable))};
     });
 
     const auto forEachEdge = [&](std::size_t i, auto &&visit) {
         for (std::size_t e = netlist.pinStart[i]; e < netlist.pinStart[i + 1]; ++e) {
             const auto [n, q] = netlist.pinsOfCell[e];
             const std::span<const NetPin> net = netlist.nets[n];
-            const auto [lo, hi] = extremes[n];
+            const auto [lo, hi, movable] = extremes[n];
             if (lo == hi) {
                 continue;
             }
@@ -79,9 +90,16 @@ void LinearSystems::buildB2BAxis(SparseSystem &sys, const std::vector<double> &p
     sys.rowPtr.assign(netlist.numMovable + 1, 0);
     parallelFor(netlist.numMovable, [&](std::size_t i) {
         std::size_t count = 0;
-        forEachEdge(i, [&](std::uint32_t cell, double, double, double) {
-            count += netlist.varOfVertex[cell] != noVar ? 1 : 0;
-        });
+        for (std::size_t e = netlist.pinStart[i]; e < netlist.pinStart[i + 1]; ++e) {
+            const auto [n, q] = netlist.pinsOfCell[e];
+            const auto [lo, hi, movable] = extremes[n];
+            if (lo != hi) {
+                const std::span<const NetPin> net = netlist.nets[n];
+                count += q == lo || q == hi
+                             ? movable - 1
+                             : (isMovable(net[lo]) ? 1 : 0) + (isMovable(net[hi]) ? 1 : 0);
+            }
+        }
         sys.rowPtr[i + 1] = count;
     });
     std::partial_sum(sys.rowPtr.begin(), sys.rowPtr.end(), sys.rowPtr.begin());

@@ -1,6 +1,5 @@
 # KTPlace Master.make - Hierarchical build system for C++23
-# Root makefile that coordinates all subdirectories (named Master.make for
-# consistency with the per-component Master.make files)
+# Each component's Master.make lists its sources in SRCS; everything is built here.
 
 # ============================================================================
 # Configuration
@@ -31,10 +30,8 @@ ifeq ($(and $(wildcard $(TBB_DIR)/include/oneapi/tbb.h),$(wildcard $(ZLIB_DIR)/z
   $(error third_party/ is incomplete: run 'git submodule update --init --recursive')
 endif
 
-# All quoted includes are project-root-relative (e.g. "datamodel/kt_dm.h"). The
-# subdirectory makefiles set their own -I.. and append THIRD_PARTY_INCLUDES.
-THIRD_PARTY_INCLUDES := -isystem $(TBB_DIR)/include -isystem $(ZLIB_DIR) -isystem $(CIMG_DIR)
-INCLUDES := -I. $(THIRD_PARTY_INCLUDES)
+# All quoted includes are project-root-relative (e.g. "datamodel/kt_dm.h").
+INCLUDES := -I. -isystem $(TBB_DIR)/include -isystem $(ZLIB_DIR) -isystem $(CIMG_DIR)
 
 # `make STATIC=1` also links the C++ runtime and glibc statically.
 ifeq ($(STATIC),1)
@@ -117,22 +114,14 @@ TEST_gui := gui/test/test_gui.cc
 # Derived variables
 # ============================================================================
 
-# Object files for current directory
-LOCAL_OBJS := $(LOCAL_SRCS:%.cc=$(OBJ_DIR)/%.o)
+SUBDIR_SRCS :=
+define addComponent
+include $(1)/Master.make
+SUBDIR_SRCS += $$(SRCS:%=$(1)/%)
+endef
+$(foreach dir,$(SUBDIRS),$(eval $(call addComponent,$(dir))))
 
-# Get object files from subdirectories via their Master.make files
-# MAKEFLAGS is cleared for these. $(MAKE) inside $(shell ...) is not handed the
-# jobserver, so every one of them announced "jobserver unavailable: using -j1"
-# -- once per subdirectory, on every build. The target only echoes a list of
-# paths, so dropping -j along with the warning costs nothing. The objects
-# themselves are compiled by the $(OBJ_DIR)/%.o rule below, which does get the
-# jobserver.
-SUBDIR_OBJS := $(foreach dir,$(SUBDIRS),$(shell MAKEFLAGS= $(MAKE) -s -C $(dir) -f Master.make objlist OBJ_DIR=$(OBJ_DIR)/$(dir)))
-
-# All object files
-ALL_OBJS := $(LOCAL_OBJS) $(SUBDIR_OBJS)
-
-# Dependency files
+ALL_OBJS := $(patsubst %.cc,$(OBJ_DIR)/%.o,$(LOCAL_SRCS) $(SUBDIR_SRCS))
 DEPS := $(ALL_OBJS:.o=.d)
 
 # Final targets
@@ -158,17 +147,11 @@ endif
 # Phony targets
 # ============================================================================
 
-.PHONY: all clean rebuild lib test test-build check dirs help print-subdirs
+.PHONY: all clean rebuild lib test test-build check dirs help
 
 .DEFAULT_GOAL := all
 
 # Default target
-# Print the subdirectory list, one per line. The top-level Makefile asks for it
-# when building compile_commands.json, so the database lists the same directories
-# the build recurses into rather than a second copy of the list that can drift.
-print-subdirs:
-	@for d in $(SUBDIRS); do echo $$d; done
-
 all: dirs $(TARGET) env
 
 # Static library
@@ -177,7 +160,6 @@ lib: dirs $(STATIC_LIB)
 # Create necessary directories
 dirs:
 	@mkdir -p $(OBJ_DIR) $(BIN_DIR) $(LIB_DIR)
-	@mkdir -p $(foreach dir,$(SUBDIRS),$(OBJ_DIR)/$(dir))
 
 # Main executable
 $(TARGET): $(LIB_OBJS) $(OBJ_DIR)/kt_place.o $(FRONT_OBJS) $(BUNDLED_LIBS) $(GUI_STAMP) | dirs
@@ -264,39 +246,13 @@ ifeq ($(shell uname -s),Darwin)
   TEST_LIBS := $(if $(HOMEBREW),-L$(HOMEBREW)/lib) $(TEST_LIBS)
 endif
 
-TEST_datamodel := datamodel/test/test_datamodel.cc
-TEST_adaptor := adaptor/test/test_adaptor.cc
-TEST_flow := test/test_flow.cc
-TEST_util := util/test/test_util.cc
-TEST_constraint := datamodel/test/test_constraint.cc
-TEST_option := test/test_option.cc
-TEST_viz := visualization/test/test_viz.cc
-TEST_detail := detailPlacer/test/test_detail.cc
-TEST_ntuplace1 := globalPlacer/ntuplace1/test/test_ntuplace1.cc
-TEST_abacus := legalizer/abacus/test/test_abacus.cc
-TEST_tcl := tcl/test/test_tcl.cc
-
-TEST_BINS := $(BIN_DIR)/test_datamodel $(BIN_DIR)/test_adaptor $(BIN_DIR)/test_flow \
-             $(BIN_DIR)/test_util $(BIN_DIR)/test_constraint $(BIN_DIR)/test_option $(BIN_DIR)/test_viz \
-             $(BIN_DIR)/test_detail $(BIN_DIR)/test_ntuplace1 $(BIN_DIR)/test_abacus \
-             $(BIN_DIR)/test_tcl
-
-# SimPL's suite, appended rather than listed above so the line other suites add
-# themselves to stays untouched.
-TEST_simpl := globalPlacer/simpl/test/test_simpl.cc
-TEST_BINS += $(BIN_DIR)/test_simpl
-
-TEST_geometry := geometry/test/test_geometry.cc
-TEST_BINS += $(BIN_DIR)/test_geometry
-
-TEST_tetris := legalizer/tetris/test/test_tetris.cc
-TEST_BINS += $(BIN_DIR)/test_tetris
-
-TEST_ripplelg := legalizer/ripplelg/test/test_ripplelg.cc
-TEST_BINS += $(BIN_DIR)/test_ripplelg
-
-TEST_multirow := legalizer/multirow/test/test_multirow.cc
-TEST_BINS += $(BIN_DIR)/test_multirow
+TEST_SRCS := datamodel/test/test_datamodel.cc datamodel/test/test_constraint.cc adaptor/test/test_adaptor.cc \
+             test/test_flow.cc test/test_option.cc util/test/test_util.cc visualization/test/test_viz.cc \
+             detailPlacer/test/test_detail.cc globalPlacer/ntuplace1/test/test_ntuplace1.cc \
+             globalPlacer/simpl/test/test_simpl.cc geometry/test/test_geometry.cc tcl/test/test_tcl.cc \
+             legalizer/abacus/test/test_abacus.cc legalizer/tetris/test/test_tetris.cc \
+             legalizer/ripplelg/test/test_ripplelg.cc legalizer/multirow/test/test_multirow.cc
+TEST_BINS := $(patsubst %.cc,$(BIN_DIR)/%,$(notdir $(TEST_SRCS)))
 
 # Builds the test binaries without running them. `make coverage` needs this:
 # the coverage driver wants to run the binaries itself, once, under the
@@ -314,74 +270,17 @@ test check: $(TEST_BINS)
 	if [ $$fail -ne 0 ]; then echo "TESTS FAILED"; exit 1; fi; \
 	echo "All unit tests passed."
 
-# Each test binary: its own source plus the engine objects (no main()).
-$(BIN_DIR)/test_simpl: $(TEST_simpl) $(LIB_OBJS) $(BUNDLED_LIBS) | dirs
-	@echo "  Building test_simpl..."
-	@$(CXX) $(CXXFLAGS) $(INCLUDES) $(TEST_INCLUDES) -o $@ $(TEST_simpl) $(LIB_OBJS) $(LIBS) $(COVERAGE_LDFLAGS) $(TEST_LIBS)
+# Each test binary: its own source plus the engine objects (no main()). The Tcl
+# tests read the example scripts next to them, so they get the source tree's path.
+$(BIN_DIR)/test_tcl: TEST_DEFINES := -DKTPLACE_SOURCE_ROOT='"$(abspath $(CURDIR))"'
 
-$(BIN_DIR)/test_geometry: $(TEST_geometry) $(LIB_OBJS) $(BUNDLED_LIBS) | dirs
-	@echo "  Building test_geometry..."
-	@$(CXX) $(CXXFLAGS) $(INCLUDES) $(TEST_INCLUDES) -o $@ $(TEST_geometry) $(LIB_OBJS) $(LIBS) $(COVERAGE_LDFLAGS) $(TEST_LIBS)
-
-$(BIN_DIR)/test_datamodel: $(TEST_datamodel) $(LIB_OBJS) $(BUNDLED_LIBS) | dirs
-	@echo "  Building test_datamodel..."
-	@$(CXX) $(CXXFLAGS) $(INCLUDES) $(TEST_INCLUDES) -o $@ $(TEST_datamodel) $(LIB_OBJS) $(LIBS) $(COVERAGE_LDFLAGS) $(TEST_LIBS)
-
-$(BIN_DIR)/test_adaptor: $(TEST_adaptor) $(LIB_OBJS) $(BUNDLED_LIBS) | dirs
-	@echo "  Building test_adaptor..."
-	@$(CXX) $(CXXFLAGS) $(INCLUDES) $(TEST_INCLUDES) -o $@ $(TEST_adaptor) $(LIB_OBJS) $(LIBS) $(COVERAGE_LDFLAGS) $(TEST_LIBS)
-
-$(BIN_DIR)/test_flow: $(TEST_flow) $(LIB_OBJS) $(BUNDLED_LIBS) | dirs
-	@echo "  Building test_flow..."
-	@$(CXX) $(CXXFLAGS) $(INCLUDES) $(TEST_INCLUDES) -o $@ $(TEST_flow) $(LIB_OBJS) $(LIBS) $(COVERAGE_LDFLAGS) $(TEST_LIBS)
-
-$(BIN_DIR)/test_util: $(TEST_util) $(LIB_OBJS) $(BUNDLED_LIBS) | dirs
-	@echo "  Building test_util..."
-	@$(CXX) $(CXXFLAGS) $(INCLUDES) $(TEST_INCLUDES) -o $@ $(TEST_util) $(LIB_OBJS) $(LIBS) $(COVERAGE_LDFLAGS) $(TEST_LIBS)
-
-$(BIN_DIR)/test_constraint: $(TEST_constraint) $(LIB_OBJS) $(BUNDLED_LIBS) | dirs
-	@echo "  Building test_constraint..."
-	@$(CXX) $(CXXFLAGS) $(INCLUDES) $(TEST_INCLUDES) -o $@ $(TEST_constraint) $(LIB_OBJS) $(LIBS) $(COVERAGE_LDFLAGS) $(TEST_LIBS)
-
-$(BIN_DIR)/test_option: $(TEST_option) $(LIB_OBJS) $(BUNDLED_LIBS) | dirs
-	@echo "  Building test_option..."
-	@$(CXX) $(CXXFLAGS) $(INCLUDES) $(TEST_INCLUDES) -o $@ $(TEST_option) $(LIB_OBJS) $(LIBS) $(COVERAGE_LDFLAGS) $(TEST_LIBS)
-
-$(BIN_DIR)/test_viz: $(TEST_viz) $(LIB_OBJS) $(BUNDLED_LIBS) | dirs
-	@echo "  Building test_viz..."
-	@$(CXX) $(CXXFLAGS) $(INCLUDES) $(TEST_INCLUDES) -o $@ $(TEST_viz) $(LIB_OBJS) $(LIBS) $(COVERAGE_LDFLAGS) $(TEST_LIBS)
-
-$(BIN_DIR)/test_detail: $(TEST_detail) $(LIB_OBJS) $(BUNDLED_LIBS) | dirs
-	@echo "  Building test_detail..."
-	@$(CXX) $(CXXFLAGS) $(INCLUDES) $(TEST_INCLUDES) -o $@ $(TEST_detail) $(LIB_OBJS) $(LIBS) $(COVERAGE_LDFLAGS) $(TEST_LIBS)
-
-$(BIN_DIR)/test_ntuplace1: $(TEST_ntuplace1) $(LIB_OBJS) $(BUNDLED_LIBS) | dirs
-	@echo "  Building test_ntuplace1..."
-	@$(CXX) $(CXXFLAGS) $(INCLUDES) $(TEST_INCLUDES) -o $@ $(TEST_ntuplace1) $(LIB_OBJS) $(LIBS) $(COVERAGE_LDFLAGS) $(TEST_LIBS)
-
-$(BIN_DIR)/test_abacus: $(TEST_abacus) $(LIB_OBJS) $(BUNDLED_LIBS) | dirs
-	@echo "  Building test_abacus..."
-	@$(CXX) $(CXXFLAGS) $(INCLUDES) $(TEST_INCLUDES) -o $@ $(TEST_abacus) $(LIB_OBJS) $(LIBS) $(COVERAGE_LDFLAGS) $(TEST_LIBS)
-
-$(BIN_DIR)/test_tetris: $(TEST_tetris) $(LIB_OBJS) $(BUNDLED_LIBS) | dirs
-	@echo "  Building test_tetris..."
-	@$(CXX) $(CXXFLAGS) $(INCLUDES) $(TEST_INCLUDES) -o $@ $(TEST_tetris) $(LIB_OBJS) $(LIBS) $(COVERAGE_LDFLAGS) $(TEST_LIBS)
-
-$(BIN_DIR)/test_ripplelg: $(TEST_ripplelg) $(LIB_OBJS) $(BUNDLED_LIBS) | dirs
-	@echo "  Building test_ripplelg..."
-	@$(CXX) $(CXXFLAGS) $(INCLUDES) $(TEST_INCLUDES) -o $@ $(TEST_ripplelg) $(LIB_OBJS) $(LIBS) $(COVERAGE_LDFLAGS) $(TEST_LIBS)
-
-$(BIN_DIR)/test_multirow: $(TEST_multirow) $(LIB_OBJS) $(BUNDLED_LIBS) | dirs
-	@echo "  Building test_multirow..."
-	@$(CXX) $(CXXFLAGS) $(INCLUDES) $(TEST_INCLUDES) -o $@ $(TEST_multirow) $(LIB_OBJS) $(LIBS) $(COVERAGE_LDFLAGS) $(TEST_LIBS)
-
-# The Tcl tests read the example scripts next to them, so the source tree's
-# location is compiled in rather than guessed from the working directory the
-# binary happens to be run from.
-$(BIN_DIR)/test_tcl: $(TEST_tcl) $(LIB_OBJS) $(BUNDLED_LIBS) | dirs
-	@echo "  Building test_tcl..."
-	@$(CXX) $(CXXFLAGS) $(INCLUDES) $(TEST_INCLUDES) -DKTPLACE_SOURCE_ROOT='"$(abspath $(CURDIR))"' -o $@ $(TEST_tcl) \
-		$(LIB_OBJS) $(LIBS) $(COVERAGE_LDFLAGS) $(TEST_LIBS)
+define testBinary
+$(BIN_DIR)/$(basename $(notdir $(1))): $(1) $$(LIB_OBJS) $$(BUNDLED_LIBS) | dirs
+	@echo "  Building $$(@F)..."
+	@$$(CXX) $$(CXXFLAGS) $$(INCLUDES) $$(TEST_INCLUDES) $$(TEST_DEFINES) -o $$@ $$< $$(LIB_OBJS) \
+		$$(LIBS) $$(COVERAGE_LDFLAGS) $$(TEST_LIBS)
+endef
+$(foreach src,$(TEST_SRCS),$(eval $(call testBinary,$(src))))
 
 # ============================================================================
 # GUI: `make GUI=1` links the Qt window into ktplace for `ktplace --gui`;
@@ -411,11 +310,6 @@ $(BIN_DIR)/gui_demo: ../scripts/gui_demo.cc $(GUI_OBJS) $(LIB_OBJS) $(BUNDLED_LI
 	@echo "  Building gui_demo..."
 	@$(CXX) $(CXXFLAGS) $(INCLUDES) $(QT_CFLAGS) -o $@ ../scripts/gui_demo.cc $(GUI_OBJS) \
 		$(LIB_OBJS) $(LIBS) $(QT_LIBS)
-
-$(NO_GUI_OBJ): $(OBJ_DIR)/gui/%.o: gui/%.cc
-	@mkdir -p $(dir $@)
-	@echo "Compiling $<..."
-	@$(CXX) $(CXXFLAGS) $(INCLUDES) -MMD -MP -c $< -o $@
 
 -include $(GUI_OBJS:.o=.d) $(GUI_ENTRY_OBJ:.o=.d) $(NO_GUI_OBJ:.o=.d)
 
@@ -471,8 +365,3 @@ help:
 	@echo "  GUI       = $(GUI)"
 	@echo "  STATIC    = $(STATIC)"
 	@echo "  Build dir = $(BUILD_DIR)"
-
-# Object list for dependency tracking (used by parent makefiles)
-objlist:
-	@echo "$(LOCAL_OBJS)"
-

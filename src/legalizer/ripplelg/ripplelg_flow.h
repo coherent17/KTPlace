@@ -30,6 +30,8 @@ private:
 
     [[nodiscard]] double getReducedCost(std::size_t a) const;
     void pivot(std::size_t entering, bool forward);
+    void attach(std::size_t node, std::size_t to, std::size_t arc);
+    void detach(std::size_t node);
     void reroot(std::size_t newRoot, std::size_t oldTop, std::size_t attachTo, std::size_t arc);
     void refresh(std::size_t top, double shift);
 
@@ -38,6 +40,7 @@ private:
     std::vector<Arc> arcs;
     std::vector<std::size_t> parent;
     std::vector<std::size_t> parentArc;
+    std::vector<std::size_t> slotInParent;
     std::vector<std::size_t> depth;
     std::vector<std::vector<std::size_t>> children;
     std::vector<double> potential;

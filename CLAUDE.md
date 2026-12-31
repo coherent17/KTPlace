@@ -30,7 +30,7 @@ build/bin/test_abacus --log_level=test_suite
 build/bin/test_abacus --run_test=ktplace_abacus/<case>   # --list_content lists them
 ```
 
-A new test binary needs a `TEST_<name>` variable, a `TEST_BINS` entry and a link rule in `src/Master.make`. A new source file must be added to `SRCS` in its directory's `Master.make`. The build does not glob.
+A new test binary is one path in `TEST_SRCS` in `src/Master.make`. A new source file must be added to `SRCS` in its directory's `Master.make`. The build does not glob.
 
 CI (`.github/workflows/ci.yml`) has a `build` job (format check, build, test binaries; it uploads the stripped `build/bin` as an artifact), then in parallel the unit tests and a `placement` job that places adaptec1 and ibm01 twice each (each configured by a small `-tcl` script): the first runs are the smoke checks (exact netlist counts in the log, line count of `placed.pl`, the overflow gate, the ISPD evaluator against the logged HPWL, and ibm01's multi-row legalizer counts), and the second runs must write byte-identical files. A `macos` job builds once with `GUI=1` and runs the unit tests, the GUI tests, `--gui` on ibm01 and both placements with Apple clang; a last job requires the Linux and macOS `placed.pl` files to be byte-identical, and a Linux `gui` job builds and tests the GUI. Do not change the log strings the checks read by accident.
 

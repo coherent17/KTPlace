@@ -16,6 +16,7 @@ NetworkSimplex::NetworkSimplex(std::size_t nodes)
       root(nodes),
       parent(nodes + 1, nodes),
       parentArc(nodes + 1, 0),
+      slotInParent(nodes + 1, 0),
       depth(nodes + 1, 1),
       children(nodes + 1),
       potential(nodes + 1, 0.0) {}
@@ -49,6 +50,21 @@ void NetworkSimplex::refresh(std::size_t top, double shift) {
     }
 }
 
+void NetworkSimplex::attach(std::size_t node, std::size_t to, std::size_t arc) {
+    parent[node] = to;
+    parentArc[node] = arc;
+    slotInParent[node] = children[to].size();
+    children[to].push_back(node);
+}
+
+void NetworkSimplex::detach(std::size_t node) {
+    std::vector<std::size_t> &siblings = children[parent[node]];
+    const std::size_t last = siblings.back();
+    siblings[slotInParent[node]] = last;
+    slotInParent[last] = slotInParent[node];
+    siblings.pop_back();
+}
+
 void NetworkSimplex::reroot(std::size_t newRoot, std::size_t oldTop, std::size_t attachTo,
                             std::size_t arc) {
     std::vector<std::size_t> path;
@@ -58,8 +74,7 @@ void NetworkSimplex::reroot(std::size_t newRoot, std::size_t oldTop, std::size_t
             break;
         }
     }
-    std::vector<std::size_t> &siblings = children[parent[oldTop]];
-    siblings.erase(std::ranges::find(siblings, oldTop));
+    detach(oldTop);
     std::vector<std::size_t> between(path.size(), 0);
     for (std::size_t i = 0; i + 1 < path.size(); ++i) {
         between[i] = parentArc[path[i]];
@@ -67,15 +82,10 @@ void NetworkSimplex::reroot(std::size_t newRoot, std::size_t oldTop, std::size_t
     for (std::size_t i = path.size() - 1; i >= 1; --i) {
         const std::size_t above = path[i];
         const std::size_t below = path[i - 1];
-        std::vector<std::size_t> &kids = children[above];
-        kids.erase(std::ranges::find(kids, below));
-        children[below].push_back(above);
-        parent[above] = below;
-        parentArc[above] = between[i - 1];
+        detach(below);
+        attach(above, below, between[i - 1]);
     }
-    parent[newRoot] = attachTo;
-    parentArc[newRoot] = arc;
-    children[attachTo].push_back(newRoot);
+    attach(newRoot, attachTo, arc);
 }
 
 void NetworkSimplex::pivot(std::size_t entering, bool forward) {
@@ -154,9 +164,7 @@ void NetworkSimplex::pivot(std::size_t entering, bool forward) {
 bool NetworkSimplex::solve(std::size_t maxPivots) {
     for (std::size_t u = 0; u < numNodes; ++u) {
         arcs.push_back(Arc{.from = root, .to = u, .capacity = unlimited, .cost = 0.0, .flow = 0.0});
-        parent[u] = root;
-        parentArc[u] = arcs.size() - 1;
-        children[root].push_back(u);
+        attach(u, root, arcs.size() - 1);
     }
     depth[root] = 0;
     const std::size_t userArcs = arcs.size() - numNodes;
