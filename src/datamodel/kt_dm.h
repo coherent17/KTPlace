@@ -87,6 +87,7 @@ public:
     [[nodiscard]] BBox getPlacementDieBox() const;
 
     [[nodiscard]] std::size_t getMultiRowCells() const;
+    [[nodiscard]] double getRowHeight() const;
     [[nodiscard]] double getMacroHeight() const;
     [[nodiscard]] std::vector<Row> getFencedRows() const;
     [[nodiscard]] int getRegionOf(std::size_t cellId) const;

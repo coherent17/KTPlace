@@ -15,14 +15,11 @@ struct BinRect {
     std::size_t y0 = 0;
     std::size_t y1 = 0;
 
-    [[nodiscard]] BinRect getMerged(const BinRect &o) const {
-        return {.x0 = std::min(x0, o.x0),
-                .x1 = std::max(x1, o.x1),
-                .y0 = std::min(y0, o.y0),
-                .y1 = std::max(y1, o.y1)};
-    }
     [[nodiscard]] std::size_t getBins() const {
         return (x1 - x0 + 1) * (y1 - y0 + 1);
+    }
+    [[nodiscard]] bool isOverlapping(const BinRect &other) const {
+        return x0 <= other.x1 && other.x0 <= x1 && y0 <= other.y1 && other.y0 <= y1;
     }
 };
 
@@ -32,22 +29,6 @@ struct AxisProfile {
 
     [[nodiscard]] double getTotal() const {
         return prefix.back();
-    }
-    [[nodiscard]] double getBefore(double c) const {
-        if (c <= edges.front()) {
-            return 0.0;
-        }
-        if (c >= edges.back()) {
-            return getTotal();
-        }
-        const std::size_t k = static_cast<std::size_t>(
-                                  std::upper_bound(edges.begin(), edges.end(), c) - edges.begin()) -
-                              1;
-        const double f = (c - edges[k]) / (edges[k + 1] - edges[k]);
-        return prefix[k] + f * (prefix[k + 1] - prefix[k]);
-    }
-    [[nodiscard]] double getBetween(double a, double b) const {
-        return getBefore(b) - getBefore(a);
     }
     [[nodiscard]] double getCoordinateAt(double target) const {
         if (target <= 0.0) {
@@ -96,16 +77,21 @@ struct BinGrid {
         return BBox(Point(getEdge(true, r.x0), getEdge(false, r.y0)),
                     Point(getEdge(true, r.x1 + 1), getEdge(false, r.y1 + 1)));
     }
-    [[nodiscard]] double sum(const std::vector<double> &field, const BinRect &r) const {
-        double total = 0.0;
+    void visitBins(const BinRect &r, auto &&visit) const {
         for (std::size_t iy = r.y0; iy <= r.y1; ++iy) {
             for (std::size_t ix = r.x0; ix <= r.x1; ++ix) {
-                total += field[at(ix, iy)];
+                visit(at(ix, iy));
             }
         }
+    }
+    [[nodiscard]] double sum(const std::vector<double> &field, const BinRect &r) const {
+        double total = 0.0;
+        visitBins(r, [&](std::size_t bin) {
+            total += field[bin];
+        });
         return total;
     }
-    void deposit(const BBox &b, double sign) {
+    void visitOverlappedBins(const BBox &b, auto &&visit) const {
         if (!(b.upperRight.x > b.lowerLeft.x) || !(b.upperRight.y > b.lowerLeft.y)) {
             return;
         }
@@ -116,7 +102,7 @@ struct BinGrid {
                 const double ox = std::min(b.upperRight.x, getEdge(true, ix + 1)) -
                                   std::max(b.lowerLeft.x, getEdge(true, ix));
                 if (ox > 0.0 && oy > 0.0) {
-                    avail[at(ix, iy)] += sign * ox * oy;
+                    visit(at(ix, iy), ox * oy);
                 }
             }
         }
@@ -141,40 +127,6 @@ struct FreeSpace {
         }
     };
     std::vector<Row> rows;
-
-    void build(std::vector<Row> raw, const std::vector<BBox> &obstacles) {
-        rows = std::move(raw);
-        std::stable_sort(rows.begin(), rows.end(), [](const Row &a, const Row &b) {
-            return a.y.start < b.y.start;
-        });
-        for (Row &row : rows) {
-            std::vector<Interval> cuts;
-            for (const BBox &o : obstacles) {
-                if (o.upperRight.y > row.y.start && o.lowerLeft.y < row.y.end) {
-                    cuts.push_back(o.getX());
-                }
-            }
-            std::stable_sort(cuts.begin(), cuts.end());
-            std::stable_sort(row.spans.begin(), row.spans.end());
-            std::vector<Interval> open;
-            for (const Interval &span : row.spans) {
-                double a = span.start;
-                for (const Interval &cut : cuts) {
-                    if (cut.end <= a || cut.start >= span.end) {
-                        continue;
-                    }
-                    if (cut.start > a) {
-                        open.emplace_back(a, cut.start);
-                    }
-                    a = std::max(a, cut.end);
-                }
-                if (span.end > a) {
-                    open.emplace_back(a, span.end);
-                }
-            }
-            row.spans = std::move(open);
-        }
-    }
 
     [[nodiscard]] AxisProfile getProfile(const BBox &b, bool vertical) const {
         const auto first =

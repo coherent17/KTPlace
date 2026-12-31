@@ -168,8 +168,8 @@ jobs:
           awk -v a="$official" -v b="$logged" 'BEGIN { d = a - b; if (d < 0) d = -d; exit !(d <= 1e-6 * a) }'
 
       - name: ibm01 multi-row checks
-        # ibm01 is the only design with cells taller than a row (246 of 12,506
-        # movable), so it is the only one that reaches the multi-row legalizer.
+        # 246 of ibm01's 12,506 movable cells are taller than a row, so it goes
+        # through the macro step and the multi-row legalizer.
         run: |
           set -euo pipefail
           log=ibm01-a.log

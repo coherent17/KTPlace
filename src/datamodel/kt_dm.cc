@@ -512,14 +512,18 @@ double ktDM::getHpwl(const Solution &solution) const {
         });
 }
 
-double ktDM::getMacroHeight() const {
-    double minHeight = std::numeric_limits<double>::max();
-    for (const RowInfo &ri : getRows()) {
-        if (ri.height > 0.0 && !ri.subrows.empty()) {
-            minHeight = std::min(minHeight, ri.height);
+double ktDM::getRowHeight() const {
+    double smallest = std::numeric_limits<double>::infinity();
+    for (const RowInfo &row : getRows()) {
+        if (row.height > 0.0 && !row.subrows.empty()) {
+            smallest = std::min(smallest, row.height);
         }
     }
-    return minHeight == std::numeric_limits<double>::max() ? minHeight : 1.5 * minHeight;
+    return smallest;
+}
+
+double ktDM::getMacroHeight() const {
+    return 1.5 * getRowHeight();
 }
 
 std::vector<Row> ktDM::getFencedRows() const {

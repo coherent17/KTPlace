@@ -5,7 +5,13 @@
 
 #include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
+#include "datamodel/kt_rows.h"
+#include "datamodel/kt_solution.h"
+#include "geometry/kt_geometry.h"
 #include "globalPlacer/simpl/simpl.h"
+#include "globalPlacer/simpl/simpl_grid.h"
+#include "globalPlacer/simpl/simpl_lookAheadLegalizer.h"
+#include "globalPlacer/simpl/simpl_options.h"
 #include "util/kt_configMgr.h"
 
 #include <boost/test/unit_test.hpp>
@@ -29,11 +35,15 @@ struct Built {
     std::vector<std::size_t> members, others;
 };
 
-Built buildDesign(ktDM &db, bool withFence, bool pullOthersIn = false) {
+void addRows(ktDM &db) {
     for (int r = 0; r < rowCount; ++r) {
         const std::size_t row = db.addRow(r * rowHeight, rowHeight, 1.0, 1.0);
         (void)db.addSubrow(row, 0.0, rowWidth);
     }
+}
+
+Built buildDesign(ktDM &db, bool withFence, bool pullOthersIn = false) {
+    addRows(db);
     for (int p = 0; p < 4; ++p) {
         const std::size_t id = db.addCell("pad" + std::to_string(p), 1.0, 1.0, true);
         db.setCellPosition(id, Point(rowWidth + 5.0, 150.0 + 30.0 * p));
@@ -99,6 +109,22 @@ double place(ktDM &db, bool useFences) {
 
 bool isInFence(double x, double y) {
     return x >= fx0 && x <= fx1 && y >= fy0 && y <= fy1;
+}
+
+void addCrowd(ktDM &db, int count, const Point &position) {
+    for (int i = 0; i < count; ++i) {
+        db.setCellPosition(db.addCell("c" + std::to_string(i), 2.0, rowHeight), position);
+    }
+}
+
+LookAheadLegalizer getLegalizer(const ktDM &db, const SimplOptions &options) {
+    std::vector<FreeSpace::Row> freeRows;
+    for (const Row &row : db.getFencedRows()) {
+        freeRows.emplace_back(Interval(row.coordinate, row.coordinate + row.height),
+                              std::vector{row.subrows.front().x});
+    }
+    return LookAheadLegalizer(db, db.getMovableCells(), std::move(freeRows),
+                              db.getPlacementDieBox(), options);
 }
 
 }  // namespace
@@ -186,6 +212,37 @@ BOOST_AUTO_TEST_CASE(fences_can_still_be_turned_off_to_measure_their_cost) {
         outside += isInFence(x, y) ? 0u : 1u;
     }
     BOOST_TEST(outside > 0u);
+}
+
+BOOST_AUTO_TEST_CASE(a_crowd_spreads_and_a_distant_cell_stays) {
+    ktDM db;
+    addRows(db);
+    addCrowd(db, 2000, Point(200.0, 200.0));
+    const std::size_t distant = db.addCell("distant", 2.0, rowHeight);
+    db.setCellPosition(distant, Point(20.0, 20.0));
+    const SimplOptions options;
+    const LookAheadLegalizer legalizer = getLegalizer(db, options);
+
+    Solution placement = db.getSolution();
+    const double before = legalizer.getExcessArea(placement);
+    legalizer.legalize(placement);
+    BOOST_TEST(legalizer.getExcessArea(placement) < 0.1 * before);
+    BOOST_TEST((placement.getPosition(distant) == Point(20.0, 20.0)));
+}
+
+BOOST_AUTO_TEST_CASE(a_macro_fills_the_bins_it_covers_and_stays) {
+    ktDM db;
+    addRows(db);
+    const std::size_t macro = db.addCell("macro", 100.0, 10.0 * rowHeight);
+    db.setCellPosition(macro, Point(160.0, 160.0));
+    SimplOptions options;
+    options.binsPerAxis = 20;
+    const LookAheadLegalizer legalizer = getLegalizer(db, options);
+
+    Solution placement = db.getSolution();
+    BOOST_TEST(legalizer.getExcessArea(placement) == 0.0);
+    legalizer.legalize(placement);
+    BOOST_TEST((placement.getPosition(macro) == Point(160.0, 160.0)));
 }
 
 BOOST_AUTO_TEST_CASE(snapshot_cadence_is_simpls_own_option) {
