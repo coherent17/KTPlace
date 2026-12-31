@@ -1,6 +1,7 @@
 #include "gui/kt_layoutView.h"
 
 #include "gui/kt_glCanvas.h"
+#include "visualization/kt_frameRaster.h"
 
 #include <QActionGroup>
 #include <QContextMenuEvent>

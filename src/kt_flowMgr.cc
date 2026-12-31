@@ -434,8 +434,9 @@ void FlowMgr::Impl::run(const AlgorithmEntry &algorithm) {
             plots.recordBounds(curve);
         };
         hooks.onFrame = [this, name = algorithm.frameName, die = db->getPlacementDieBox()](
-                            const std::vector<float> &xs, const std::vector<float> &ys,
-                            const FrameInfo &info) {
+                            const Solution &solution, const FrameInfo &info) {
+            const std::vector<float> xs(solution.x.begin(), solution.x.end());
+            const std::vector<float> ys(solution.y.begin(), solution.y.end());
             plots.recordFrame(xs, ys, die, info);
             if (frameHook) {
                 frameHook(name, xs, ys, info.hpwl);

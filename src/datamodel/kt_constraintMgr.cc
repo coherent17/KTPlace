@@ -78,10 +78,10 @@ bool ConstraintMgr::contains(int id, const Point &p) const {
     return r != nullptr && r->contains(p);
 }
 
-void ConstraintMgr::clampToRegion(int id, Point &p) const {
+bool ConstraintMgr::clampToRegion(int id, Point &p) const {
     const Region *r = getRegion(id);
     if (r == nullptr || r->contains(p)) {
-        return;
+        return false;
     }
     const BBox *best = nullptr;
     double bestDist = std::numeric_limits<double>::max();
@@ -95,9 +95,10 @@ void ConstraintMgr::clampToRegion(int id, Point &p) const {
         }
     }
     if (best == nullptr) {
-        return;
+        return false;
     }
     p = Point(best->getX().getClamped(p.x), best->getY().getClamped(p.y));
+    return true;
 }
 
 double ConstraintMgr::getEscapeEpsilon() const {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "datamodel/kt_graph.h"
+#include "datamodel/kt_rows.h"
 #include "geometry/kt_geometry.h"
 
 #include <algorithm>
@@ -27,8 +28,6 @@ struct Region {
 
 class ConstraintMgr {
 public:
-    static constexpr int noRegion = -1;
-
     ConstraintMgr() = default;
 
     int addRegion(std::string name, const std::vector<Point> &points);
@@ -52,7 +51,7 @@ public:
     [[nodiscard]] bool containsBox(int id, const BBox &box) const;
     [[nodiscard]] bool overlapsAnyRegion(const BBox &box) const;
 
-    void clampToRegion(int id, Point &p) const;
+    bool clampToRegion(int id, Point &p) const;
 
     bool pushOutOfRegions(Point &p, const BBox &die) const;
 

@@ -1,6 +1,6 @@
 #include "visualization/kt_frameRaster.h"
 
-#include "datamodel/kt_routingDemand.h"
+#include "datamodel/kt_dm.h"
 #include "util/kt_log.h"
 #include "visualization/kt_gif.h"
 #include "visualization/kt_png.h"
@@ -24,6 +24,8 @@
 namespace ktplace {
 
 namespace {
+
+constexpr float faintDemand = 0.03F;
 
 using Image = cimg_library::CImg<unsigned char>;
 using Font = cimg_library::CImgList<unsigned char>;
@@ -352,6 +354,32 @@ std::shared_ptr<const NetlistPins> getPinsOf(const Graph &graph) {
 }
 
 }  // namespace
+
+std::array<std::uint8_t, 4> getDemandColour(float scaled) {
+    const float v = std::clamp(scaled, 0.0F, 1.0F);
+    struct Stop {
+        float at;
+        float r, g, b;
+    };
+    constexpr std::array<Stop, 5> stops{{{.at = 0.0F, .r = 0x1f, .g = 0x4e, .b = 0xd8},
+                                         {.at = 0.35F, .r = 0x1f, .g = 0xb5, .b = 0x8f},
+                                         {.at = 0.6F, .r = 0xe6, .g = 0xd2, .b = 0x2e},
+                                         {.at = 0.8F, .r = 0xf0, .g = 0x8a, .b = 0x24},
+                                         {.at = 1.0F, .r = 0xe5, .g = 0x2b, .b = 0x2b}}};
+    std::size_t k = 1;
+    while (k + 1 < stops.size() && v > stops[k].at) {
+        ++k;
+    }
+    const Stop &a = stops[k - 1];
+    const Stop &b = stops[k];
+    const float t = std::clamp((v - a.at) / (b.at - a.at), 0.0F, 1.0F);
+    const auto mix = [t](float p, float q) {
+        return static_cast<std::uint8_t>(std::lround(p + (q - p) * t));
+    };
+    const auto alpha = static_cast<std::uint8_t>(
+        v < faintDemand ? 0 : std::lround(255.0F * 0.78F * std::pow(v, 0.6F)));
+    return {mix(a.r, b.r), mix(a.g, b.g), mix(a.b, b.b), alpha};
+}
 
 void writeFrameRaster(const std::string &path, const FrameScene &scene, const FrameCaption &caption,
                       double zoom, bool drawRows) {

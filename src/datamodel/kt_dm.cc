@@ -30,10 +30,6 @@ namespace ktplace {
 
 namespace {
 
-BBox getFootprint(const Vertex &cell) {
-    return BBox::of(cell.position.x, cell.position.y, cell.width, cell.height);
-}
-
 class OverlapGrid {
 public:
     OverlapGrid(const Graph &cellGraph, const BBox &die)
@@ -95,7 +91,7 @@ private:
             if (graph.getCell(v).isIoPin) {
                 continue;
             }
-            const BBox box = getFootprint(graph.getCell(v));
+            const BBox box = graph.getCell(v).getBox();
             for (std::size_t row = getRow(box.lowerLeft.y); row <= getRow(box.upperRight.y);
                  ++row) {
                 for (std::size_t column = getColumn(box.lowerLeft.x);
@@ -110,8 +106,8 @@ private:
         if (a.isFixed && b.isFixed) {
             return false;
         }
-        const BBox boxA = getFootprint(a);
-        const BBox boxB = getFootprint(b);
+        const BBox boxA = a.getBox();
+        const BBox boxB = b.getBox();
         const bool overlaps = boxA.lowerLeft.x < boxB.upperRight.x - tolerance &&
                               boxB.lowerLeft.x < boxA.upperRight.x - tolerance &&
                               boxA.lowerLeft.y < boxB.upperRight.y - tolerance &&
@@ -137,7 +133,7 @@ std::size_t getCellsOutside(const Graph &graph, const BBox &die) {
     constexpr double tolerance = 1e-6;
     std::size_t outside = 0;
     for (std::size_t v = 0; v < graph.getNumCells(); ++v) {
-        const BBox box = getFootprint(graph.getCell(v));
+        const BBox box = graph.getCell(v).getBox();
         const bool inside = box.lowerLeft.x >= die.lowerLeft.x - tolerance &&
                             box.lowerLeft.y >= die.lowerLeft.y - tolerance &&
                             box.upperRight.x <= die.upperRight.x + tolerance &&
@@ -159,10 +155,10 @@ FenceDefects getFenceDefects(const Graph &graph, const ConstraintMgr &fences) {
     }
     for (std::size_t v = 0; v < graph.getNumCells(); ++v) {
         const Vertex &cell = graph.getCell(v);
-        const BBox box = getFootprint(cell);
-        if (cell.regionId != ConstraintMgr::noRegion) {
+        const BBox box = cell.getBox();
+        if (cell.regionId != noRegion) {
             defects.outsideOwn += fences.containsBox(cell.regionId, box) ? 0 : 1;
-        } else if (!cell.isFixed && !cell.isTerminal) {
+        } else if (cell.isMovable()) {
             defects.insideForeign += fences.overlapsAnyRegion(box) ? 1 : 0;
         }
     }
@@ -171,6 +167,81 @@ FenceDefects getFenceDefects(const Graph &graph, const ConstraintMgr &fences) {
 
 std::size_t getOverlappingPairs(const Graph &graph, const BBox &die) {
     return OverlapGrid(graph, die).getPairs();
+}
+
+constexpr double degenerateFraction = 1e-3;
+constexpr double hotFactor = 2.0;
+
+RoutingDemand getEmptyGrid(const BBox &die, std::size_t binsAcross) {
+    RoutingDemand map;
+    const double spanX = std::max(die.getWidth(), 1e-9);
+    const double spanY = std::max(die.getHeight(), 1e-9);
+    const double bin =
+        std::max(spanX, spanY) / static_cast<double>(std::max<std::size_t>(binsAcross, 1));
+    map.nx = std::max<std::size_t>(1, static_cast<std::size_t>(std::ceil(spanX / bin)));
+    map.ny = std::max<std::size_t>(1, static_cast<std::size_t>(std::ceil(spanY / bin)));
+    map.origin = die.lowerLeft;
+    map.binW = bin;
+    map.binH = bin;
+    map.demand.assign(map.nx * map.ny, 0.0F);
+    return map;
+}
+
+Interval getWidened(const Interval &span, double minLength) {
+    if (span.getLength() >= minLength) {
+        return span;
+    }
+    const double center = (span.start + span.end) / 2.0;
+    return Interval(center - minLength / 2.0, center + minLength / 2.0);
+}
+
+std::size_t getBinAt(double v, double origin, double size, std::size_t count) {
+    const auto i = static_cast<long>(std::floor((v - origin) / size));
+    return static_cast<std::size_t>(std::clamp<long>(i, 0, static_cast<long>(count) - 1));
+}
+
+void addNetDemand(RoutingDemand &map, const BBox &pinBox) {
+    const Interval x = getWidened(pinBox.getX(), degenerateFraction * map.binW);
+    const Interval y = getWidened(pinBox.getY(), degenerateFraction * map.binH);
+    const double density = 1.0 / (x.getLength() * y.getLength());
+    const std::size_t lastX = getBinAt(x.end, map.origin.x, map.binW, map.nx);
+    const std::size_t lastY = getBinAt(y.end, map.origin.y, map.binH, map.ny);
+    for (std::size_t iy = getBinAt(y.start, map.origin.y, map.binH, map.ny); iy <= lastY; ++iy) {
+        const double binY = map.origin.y + static_cast<double>(iy) * map.binH;
+        const double overlapY = std::min(y.end, binY + map.binH) - std::max(y.start, binY);
+        if (overlapY <= 0.0) {
+            continue;
+        }
+        for (std::size_t ix = getBinAt(x.start, map.origin.x, map.binW, map.nx); ix <= lastX;
+             ++ix) {
+            const double binX = map.origin.x + static_cast<double>(ix) * map.binW;
+            const double overlapX = std::min(x.end, binX + map.binW) - std::max(x.start, binX);
+            if (overlapX > 0.0) {
+                map.demand[iy * map.nx + ix] += static_cast<float>(density * overlapX * overlapY);
+            }
+        }
+    }
+    ++map.nets;
+}
+
+void measureStatistics(RoutingDemand &map) {
+    double sum = 0.0;
+    for (std::size_t i = 0; i < map.demand.size(); ++i) {
+        sum += map.demand[i];
+        if (map.demand[i] > map.peak) {
+            map.peak = map.demand[i];
+            map.peakBin = i;
+        }
+    }
+    map.mean = static_cast<float>(sum / static_cast<double>(map.demand.size()));
+    std::vector<float> sorted = map.demand;
+    const auto rank = sorted.begin() + static_cast<std::ptrdiff_t>((sorted.size() - 1) * 99 / 100);
+    std::ranges::nth_element(sorted, rank);
+    map.p99 = *rank;
+    const auto hot = std::ranges::count_if(map.demand, [&map](float v) {
+        return v > hotFactor * map.mean;
+    });
+    map.hotShare = static_cast<double>(hot) / static_cast<double>(map.demand.size());
 }
 
 }  // namespace
@@ -320,7 +391,7 @@ ktDM::Utilisation ktDM::measureUtilisation() const {
     for (std::size_t v = 0; v < nv; ++v) {
         const Vertex &vert = g.getCell(v);
         const double a = vert.width * vert.height;
-        if (vert.isFixed || vert.isTerminal) {
+        if (!vert.isMovable()) {
             u.fixedArea += a;
         } else {
             u.cellArea += a;
@@ -341,7 +412,7 @@ ktDM::Utilisation ktDM::measureUtilisation() const {
     if (u.rowHeight > 0.0) {
         for (std::size_t v = 0; v < nv; ++v) {
             const Vertex &vert = g.getCell(v);
-            if (!vert.isFixed && !vert.isTerminal && vert.height > u.rowHeight * 1.5) {
+            if (vert.isMovable() && vert.height > u.rowHeight * 1.5) {
                 ++u.multiRow;
             }
         }
@@ -408,23 +479,36 @@ std::vector<ktDM::Defect> ktDM::getDefects() const {
     return defects;
 }
 
+Solution ktDM::getSolution() const {
+    Solution solution;
+    solution.x.reserve(getNumCells());
+    solution.y.reserve(getNumCells());
+    for (std::size_t v = 0; v < getNumCells(); ++v) {
+        solution.x.push_back(graph.getCell(v).position.x);
+        solution.y.push_back(graph.getCell(v).position.y);
+    }
+    return solution;
+}
+
 void ktDM::setSolution(const Solution &solution) {
-    const std::size_t n = std::min(solution.positions.size(), graph.getNumCells());
-    for (std::size_t v = 0; v < n; ++v) {
-        graph.getCell(v).position = solution.positions[v];
+    for (std::size_t v = 0; v < getNumCells(); ++v) {
+        graph.getCell(v).position = solution.getPosition(v);
     }
 }
 
 double ktDM::getHpwl() const {
+    return getHpwl(getSolution());
+}
+
+double ktDM::getHpwl(const Solution &solution) const {
     return getNetHpwl(
-        graph.getNumNets(),
-        [this](std::size_t n) -> const std::vector<std::size_t> & {
+        getNumNets(),
+        [this](std::size_t n) {
             return graph.getNetPins(n);
         },
-        [this](std::size_t pinId) {
-            const Pin &pin = graph.getPin(pinId);
-            const Vertex &cell = graph.getCell(pin.cellId);
-            return Point(cell.position.x + pin.offset.x, cell.position.y + pin.offset.y);
+        [&solution](const Pin &pin) {
+            return Point(solution.x[pin.cellId] + pin.offset.x,
+                         solution.y[pin.cellId] + pin.offset.y);
         });
 }
 
@@ -474,12 +558,38 @@ int ktDM::getRegionOf(std::size_t cellId) const {
 }
 
 std::size_t ktDM::getNumMovableCells() const {
-    const Graph &g = getGraph();
-    std::size_t n = 0;
-    for (std::size_t v = 0; v < g.getNumCells(); ++v) {
-        n += !g.getCell(v).isFixed && !g.getCell(v).isTerminal ? 1 : 0;
+    return getMovableCells().size();
+}
+
+std::vector<std::size_t> ktDM::getMovableCells() const {
+    std::vector<std::size_t> movable;
+    for (std::size_t v = 0; v < getNumCells(); ++v) {
+        if (graph.getCell(v).isMovable()) {
+            movable.push_back(v);
+        }
     }
-    return n;
+    return movable;
+}
+
+std::vector<BBox> ktDM::getFixedCellBoxes() const {
+    std::vector<BBox> boxes;
+    for (std::size_t v = 0; v < getNumCells(); ++v) {
+        if (graph.getCell(v).isFixed) {
+            boxes.push_back(graph.getCell(v).getBox());
+        }
+    }
+    return boxes;
+}
+
+std::vector<BBox> ktDM::getFixedCellAndIoPinBoxes() const {
+    std::vector<BBox> boxes;
+    for (std::size_t v = 0; v < getNumCells(); ++v) {
+        const Vertex &cell = graph.getCell(v);
+        if (!cell.isMovable() && cell.width > 0.0 && cell.height > 0.0) {
+            boxes.push_back(cell.getBox());
+        }
+    }
+    return boxes;
 }
 
 std::size_t ktDM::getMultiRowCells() const {
@@ -488,7 +598,7 @@ std::size_t ktDM::getMultiRowCells() const {
     std::size_t n = 0;
     for (std::size_t v = 0; v < g.getNumCells(); ++v) {
         const Vertex &vert = g.getCell(v);
-        if (!vert.isFixed && !vert.isTerminal && vert.height > tall) {
+        if (vert.isMovable() && vert.height > tall) {
             ++n;
         }
     }
@@ -539,8 +649,8 @@ std::uint32_t ktDM::getChecksum() const {
     }
     mix(g.getNumNets());
     for (const Pin &pin : g.getPins()) {
-        mix(pin.cellId);
-        mix(pin.netId);
+        mix(static_cast<std::uint64_t>(pin.cellId));
+        mix(static_cast<std::uint64_t>(pin.netId));
         mix(pin.offset.x);
         mix(pin.offset.y);
     }
@@ -554,7 +664,7 @@ void ktDM::reportStatistics() const {
     double movableWidth = 0.0, macroArea = 0.0;
     for (std::size_t v = 0; v < g.getNumCells(); ++v) {
         const Vertex &cell = g.getCell(v);
-        if (cell.isFixed || cell.isTerminal) {
+        if (!cell.isMovable()) {
             if (cell.height > rowHeight) {
                 ++macros;
                 macroArea += cell.width * cell.height;
@@ -613,6 +723,43 @@ void ktDM::reportStatistics() const {
               std::format("{} / {} / {}", byDegree[3], byDegree[4], byDegree[5])});
     t.addRow({"fence regions", std::format("{}", getConstraints().getNumRegions())});
     t.emit();
+}
+
+NetlistPins NetlistPins::of(const Graph &graph) {
+    NetlistPins pins;
+    pins.netPinStart.reserve(graph.getNumNets() + 1);
+    pins.netPinStart.push_back(0);
+    for (std::size_t net = 0; net < graph.getNumNets(); ++net) {
+        for (const Pin &pin : graph.getNetPins(net)) {
+            pins.pinCell.push_back(static_cast<std::uint32_t>(pin.cellId));
+            pins.pinDx.push_back(static_cast<float>(pin.offset.x));
+            pins.pinDy.push_back(static_cast<float>(pin.offset.y));
+        }
+        pins.netPinStart.push_back(static_cast<std::uint32_t>(pins.pinCell.size()));
+    }
+    return pins;
+}
+
+RoutingDemand getRoutingDemand(std::span<const std::uint32_t> netPinStart,
+                               std::span<const std::uint32_t> pinCell, std::span<const float> pinDx,
+                               std::span<const float> pinDy, std::span<const float> x,
+                               std::span<const float> y, const BBox &die, std::size_t binsAcross) {
+    RoutingDemand map = getEmptyGrid(die, binsAcross);
+    for (std::size_t net = 0; net + 1 < netPinStart.size(); ++net) {
+        const std::uint32_t first = netPinStart[net];
+        const std::uint32_t last = netPinStart[net + 1];
+        if (last - first < 2) {
+            continue;
+        }
+        BBox pinBox = BBox::getEmpty();
+        for (std::uint32_t p = first; p < last; ++p) {
+            const std::uint32_t cell = pinCell[p];
+            pinBox.extend(x[cell] + pinDx[p], y[cell] + pinDy[p]);
+        }
+        addNetDemand(map, pinBox);
+    }
+    measureStatistics(map);
+    return map;
 }
 
 }  // namespace ktplace

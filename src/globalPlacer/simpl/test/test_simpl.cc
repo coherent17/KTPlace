@@ -88,8 +88,7 @@ double place(ktDM &db, bool useFences) {
     options.maxIters = 30;
     options.fences = useFences;
     double warmUpHpwl = 0.0;
-    const FrameHook onFrame = [&warmUpHpwl](const std::vector<float> &, const std::vector<float> &,
-                                            const FrameInfo &info) {
+    const FrameHook onFrame = [&warmUpHpwl](const Solution &, const FrameInfo &info) {
         if (info.series.starts_with("LSS_init")) {
             warmUpHpwl = info.hpwl;
         }
@@ -127,8 +126,7 @@ Offered getOffered() {
     options.maxIters = 30;
     ProgressHooks hooks;
     Offered n;
-    hooks.onFrame = [&n](const std::vector<float> &, const std::vector<float> &,
-                         const FrameInfo &info) {
+    hooks.onFrame = [&n](const Solution &, const FrameInfo &info) {
         n.lss += info.series == "LSS" ? 1u : 0u;
     };
     hooks.onBounds = [&n](std::span<const BoundsPoint> curve) {

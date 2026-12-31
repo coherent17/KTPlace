@@ -11,7 +11,13 @@
 namespace ktplace {
 
 struct Solution {
-    std::vector<Point> positions;
+    std::vector<double> x;
+    std::vector<double> y;
+
+    [[nodiscard]] bool operator==(const Solution &) const = default;
+    [[nodiscard]] Point getPosition(std::size_t cell) const {
+        return Point(x[cell], y[cell]);
+    }
 };
 
 struct FrameInfo {
@@ -25,8 +31,7 @@ struct FrameInfo {
     bool mandatory = false;
 };
 
-using FrameHook = std::function<void(const std::vector<float> &xs, const std::vector<float> &ys,
-                                     const FrameInfo &info)>;
+using FrameHook = std::function<void(const Solution &solution, const FrameInfo &info)>;
 
 struct BoundsPoint {
     double upper = 0.0;

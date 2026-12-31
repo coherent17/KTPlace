@@ -705,7 +705,7 @@ void LefDefReader::DefParser::addRegion() {
     for (std::size_t i = 0; i + 1 < numbers.size(); i += 2) {
         polygon.emplace_back(numbers[i], numbers[i + 1]);
     }
-    if (reader.fences.addRegion(statement[1], std::move(polygon)) != ConstraintMgr::noRegion) {
+    if (reader.fences.addRegion(statement[1], std::move(polygon)) != noRegion) {
         ++numRegions;
     }
 }
