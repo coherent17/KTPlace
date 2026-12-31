@@ -14,6 +14,16 @@ constexpr int maxLines = 50000;
 
 }
 
+void appendLine(QPlainTextEdit &target, const QString &line, const QTextCharFormat &format) {
+    QTextCursor cursor(target.document());
+    cursor.movePosition(QTextCursor::End);
+    if (!target.document()->isEmpty()) {
+        cursor.insertBlock();
+    }
+    cursor.insertText(line, format);
+    target.ensureCursorVisible();
+}
+
 LogView::LogView(QWidget *parent) : QPlainTextEdit(parent) {
     setReadOnly(true);
     setMaximumBlockCount(maxLines);
@@ -23,7 +33,7 @@ LogView::LogView(QWidget *parent) : QPlainTextEdit(parent) {
         if (level == Logger::Level::Trace) {
             return;
         }
-        const QString line = QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size()));
+        const QString line = QString::fromUtf8(text);
         QMetaObject::invokeMethod(
             this,
             [this, level, line] {
@@ -45,13 +55,7 @@ void LogView::append(Logger::Level level, const QString &line) {
         format.setForeground(QColor(0xc0, 0x20, 0x20));
         format.setFontWeight(QFont::Bold);
     }
-    QTextCursor cursor(document());
-    cursor.movePosition(QTextCursor::End);
-    if (!document()->isEmpty()) {
-        cursor.insertBlock();
-    }
-    cursor.insertText(line, format);
-    ensureCursorVisible();
+    appendLine(*this, line, format);
 }
 
 }  // namespace ktplace::gui

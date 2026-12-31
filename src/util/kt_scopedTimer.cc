@@ -112,11 +112,7 @@ std::size_t getPeakResidentBytes() {
     if (getrusage(RUSAGE_SELF, &usage) != 0) {
         return 0;
     }
-#if defined(__APPLE__)
-    return static_cast<std::size_t>(usage.ru_maxrss);
-#else
     return static_cast<std::size_t>(usage.ru_maxrss) * 1024;
-#endif
 }
 
 double Stopwatch::getElapsedSeconds() const {

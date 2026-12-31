@@ -15,7 +15,6 @@
 #include <array>
 #include <cstddef>
 #include <functional>
-#include <string_view>
 #include <utility>
 
 namespace ktplace::gui {
@@ -25,8 +24,7 @@ namespace {
 constexpr int swatchPx = 14;
 
 QString getTitleOf(DisplayLayer layer) {
-    const std::string_view title = DisplayStyle::getTitle(layer);
-    return QString::fromUtf8(title.data(), static_cast<qsizetype>(title.size()));
+    return QString::fromUtf8(DisplayStyle::getTitle(layer));
 }
 
 QIcon getSwatch(const QColor &color) {

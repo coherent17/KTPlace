@@ -2,7 +2,6 @@
 #define BOOST_TEST_DYN_LINK
 #include "adaptor/kt_inputReader.h"
 #include "datamodel/kt_dm.h"
-#include "gui/kt_congestion.h"
 #include "gui/kt_detailsPanel.h"
 #include "gui/kt_displayStyle.h"
 #include "gui/kt_layout.h"
@@ -10,7 +9,6 @@
 #include "gui/kt_locateDialog.h"
 #include "gui/kt_logView.h"
 #include "gui/kt_mainWindow.h"
-#include "gui/kt_namePattern.h"
 #include "gui/kt_runner.h"
 #include "gui/kt_selectionSet.h"
 #include "gui/kt_tclConsole.h"
@@ -375,7 +373,7 @@ BOOST_AUTO_TEST_CASE(every_net_adds_exactly_one_to_the_demand_map) {
     const std::unique_ptr<ktDM> db = readDesign(dir.getDesign());
     const auto geometry = LayoutGeometry::of(*db);
     const LayoutFrame frame = LayoutFrame::getCommitted(geometry, *db, "load");
-    const DemandMap map = estimateDemand(*geometry, frame.x, frame.y, 16);
+    const RoutingDemand map = frame.getDemand(16);
     double total = 0.0;
     for (const float value : map.demand) {
         total += value;
@@ -495,22 +493,12 @@ BOOST_AUTO_TEST_CASE(opening_a_design_loads_it_and_read_design_reads_it_again) {
     BOOST_TEST(results.back().message == design);
 }
 
-BOOST_AUTO_TEST_CASE(name_patterns_match_like_a_shell_glob) {
-    BOOST_TEST(NamePattern("c0").isMatch("c0"));
-    BOOST_TEST(!NamePattern("c0").isMatch("c01"));
-    BOOST_TEST(NamePattern("c0").isLiteral());
-    BOOST_TEST(NamePattern("c*").isMatch("c"));
-    BOOST_TEST(NamePattern("c*").isMatch("c123"));
-    BOOST_TEST(!NamePattern("c*").isMatch("pad"));
-    BOOST_TEST(NamePattern("*clk*").isMatch("u1/clk_buf"));
-    BOOST_TEST(NamePattern("a*b*c").isMatch("aXXbYYc"));
-    BOOST_TEST(!NamePattern("a*b*c").isMatch("aXXbYY"));
-    BOOST_TEST(NamePattern("n?7").isMatch("n17"));
-    BOOST_TEST(!NamePattern("n?7").isMatch("n7"));
-    BOOST_TEST(NamePattern("*").isMatch(""));
+BOOST_AUTO_TEST_CASE(names_are_matched_by_any_of_the_patterns) {
     const std::vector<std::string> names{"c0", "c1", "padA", "c2"};
-    BOOST_TEST(matchNames(names, NamePattern("c*")) == (std::vector<std::uint32_t>{0, 1, 3}));
-    BOOST_TEST(matchNames(names, NamePattern("c*"), 2).size() == 2U);
+    BOOST_TEST(matchNames(names, std::vector<std::string>{"c*"}) ==
+               (std::vector<std::uint32_t>{0, 1, 3}));
+    BOOST_TEST(matchNames(names, std::vector<std::string>{"pad?", "c0", "*0"}) ==
+               (std::vector<std::uint32_t>{0, 2}));
 }
 
 BOOST_AUTO_TEST_CASE(a_selection_keeps_its_cells_sorted_and_tells_its_listeners) {
@@ -569,15 +557,15 @@ BOOST_AUTO_TEST_CASE(geometry_knows_net_names_fences_and_net_extents) {
         return fence < 0;
     }));
     const LayoutFrame frame = LayoutFrame::getCommitted(geometry, *db, "load");
-    BOOST_TEST(frame.getNetBounds(0)->getHalfPerimeter() == 4.0);
-    BOOST_TEST(frame.getNetBounds(1)->getHalfPerimeter() == 19.0);
+    BOOST_TEST(frame.getNetBounds(0).getHalfPerimeter() == 4.0);
+    BOOST_TEST(frame.getNetBounds(1).getHalfPerimeter() == 19.0);
     const std::vector<std::uint32_t> both{0, 1};
-    BOOST_TEST(frame.getNetsBounds(both)->upperRight.x == 19.5);
+    BOOST_TEST(frame.getNetsBounds(both).upperRight.x == 19.5);
     const std::vector<std::uint32_t> cells{0, 6};
-    const std::optional<BBox> box = frame.getCellsBounds(cells);
-    BOOST_TEST(box->lowerLeft.x == 0.0);
-    BOOST_TEST(box->upperRight.x == 20.0);
-    BOOST_TEST(box->upperRight.y == 8.0);
+    const BBox box = frame.getCellsBounds(cells);
+    BOOST_TEST(box.lowerLeft.x == 0.0);
+    BOOST_TEST(box.upperRight.x == 20.0);
+    BOOST_TEST(box.upperRight.y == 8.0);
 }
 
 BOOST_AUTO_TEST_CASE(a_hidden_layer_is_not_drawn) {
@@ -642,13 +630,13 @@ BOOST_AUTO_TEST_CASE(locate_finds_cells_and_nets_by_pattern) {
     LocateDialog locate;
     locate.setLayoutGeometry(LayoutGeometry::of(*db));
     locate.search(QStringLiteral("c?"), LocateDialog::Target::Cells);
-    BOOST_TEST(locate.isMatch() == (std::vector<std::uint32_t>{0, 1, 2, 3}));
+    BOOST_TEST(locate.getFound() == (std::vector<std::uint32_t>{0, 1, 2, 3}));
     locate.search(QStringLiteral("pad*"), LocateDialog::Target::Cells);
-    BOOST_TEST(locate.isMatch().size() == 2U);
+    BOOST_TEST(locate.getFound().size() == 2U);
     locate.search(QStringLiteral("*"), LocateDialog::Target::Nets);
-    BOOST_TEST(locate.isMatch().size() == 2U);
+    BOOST_TEST(locate.getFound().size() == 2U);
     locate.search(QStringLiteral("nothing*"), LocateDialog::Target::Nets);
-    BOOST_TEST(locate.isMatch().empty());
+    BOOST_TEST(locate.getFound().empty());
 }
 
 BOOST_AUTO_TEST_CASE(layout_commands_drive_the_view_from_the_console) {

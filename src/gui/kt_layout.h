@@ -1,10 +1,11 @@
 #pragma once
 
+#include "datamodel/kt_routingDemand.h"
 #include "geometry/kt_geometry.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -61,9 +62,13 @@ struct LayoutFrame {
                                                   const ktDM &db, std::string stage);
     [[nodiscard]] bool isDrawable() const;
     [[nodiscard]] BBox getCellBounds(std::uint32_t cell) const;
-    [[nodiscard]] std::optional<BBox> getCellsBounds(std::span<const std::uint32_t> cells) const;
-    [[nodiscard]] std::optional<BBox> getNetBounds(std::uint32_t net) const;
-    [[nodiscard]] std::optional<BBox> getNetsBounds(std::span<const std::uint32_t> nets) const;
+    [[nodiscard]] BBox getCellsBounds(std::span<const std::uint32_t> cells) const;
+    [[nodiscard]] BBox getNetBounds(std::uint32_t net) const;
+    [[nodiscard]] BBox getNetsBounds(std::span<const std::uint32_t> nets) const;
+    [[nodiscard]] RoutingDemand getDemand(std::size_t binsAcross) const;
 };
+
+[[nodiscard]] std::vector<std::uint32_t> matchNames(const std::vector<std::string> &names,
+                                                    std::span<const std::string> patterns);
 
 }  // namespace ktplace::gui

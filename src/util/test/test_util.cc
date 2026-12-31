@@ -1,5 +1,6 @@
 #define BOOST_TEST_MODULE ktplace_util
 #define BOOST_TEST_DYN_LINK
+#include "util/kt_glob.h"
 #include "util/kt_history.h"
 #include "util/kt_log.h"
 #include "util/kt_platform.h"
@@ -336,4 +337,18 @@ BOOST_AUTO_TEST_CASE(the_platform_reports_its_cpu_threads_and_memory) {
     BOOST_TEST(info.cores <= info.threads);
     BOOST_TEST(info.memoryBytes > 0U);
     BOOST_TEST(info.availableBytes <= info.memoryBytes);
+}
+
+BOOST_AUTO_TEST_CASE(globs_match_like_a_shell) {
+    BOOST_TEST(isGlobMatch("c0", "c0"));
+    BOOST_TEST(!isGlobMatch("c0", "c01"));
+    BOOST_TEST(isGlobMatch("c*", "c"));
+    BOOST_TEST(!isGlobMatch("c*", "pad"));
+    BOOST_TEST(isGlobMatch("*clk*", "u1/clk_buf"));
+    BOOST_TEST(isGlobMatch("a*b*c", "aXXbYYc"));
+    BOOST_TEST(!isGlobMatch("a*b*c", "aXXbYY"));
+    BOOST_TEST(isGlobMatch("n?7", "n17"));
+    BOOST_TEST(!isGlobMatch("n?7", "n7"));
+    BOOST_TEST(isGlobMatch("*", ""));
+    BOOST_TEST(isGlobMatch("*b", "*ab"));
 }

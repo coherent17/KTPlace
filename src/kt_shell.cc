@@ -3,7 +3,7 @@
 #include "kt_flowMgr.h"
 #include "kt_option.h"
 
-#include "tcl/kt_tcl.h"
+#include "tcl/kt_tclParser.h"
 #include "util/kt_history.h"
 #include "util/kt_log.h"
 
@@ -222,29 +222,6 @@ std::optional<std::string> readLine(std::istream &in, bool interactive, const st
     return line;
 }
 
-bool isComplete(const std::string &script) {
-    int braces = 0;
-    int brackets = 0;
-    bool quoted = false;
-    for (std::size_t i = 0; i < script.size(); ++i) {
-        const char c = script[i];
-        if (c == '\\') {
-            ++i;
-        } else if (c == '"' && braces == 0) {
-            quoted = !quoted;
-        } else if (c == '{') {
-            ++braces;
-        } else if (c == '}') {
-            --braces;
-        } else if (c == '[' && braces == 0) {
-            ++brackets;
-        } else if (c == ']' && braces == 0) {
-            --brackets;
-        }
-    }
-    return braces <= 0 && brackets <= 0 && !quoted;
-}
-
 std::string getTrimmed(const std::string &text) {
     const auto first = text.find_first_not_of(" \t\r\n");
     if (first == std::string::npos) {
@@ -260,8 +237,6 @@ bool evaluateAndReport(FlowMgr &flow, const std::string &script) {
             ktlog.echo("{}", result);
         }
         return true;
-    } catch (const tcl::Error &error) {
-        ktlog.warning("{}", error.what());
     } catch (const FatalError &) {
     } catch (const std::exception &error) {
         ktlog.warning("{}", error.what());
@@ -314,7 +289,7 @@ int runShell(const kt_option &options, std::istream &in) {
             break;
         }
         buffer += *line + '\n';
-        if (!isComplete(buffer)) {
+        if (!tcl::isCompleteScript(buffer)) {
             continue;
         }
         const std::string command = getTrimmed(buffer);

@@ -70,9 +70,6 @@ endif
 ifeq ($(findstring clang,$(shell $(CXX) --version)),)
   TBB_FLAGS += -flifetime-dse=1
 endif
-ifeq ($(shell uname -s),Darwin)
-  TBB_FLAGS += -D_XOPEN_SOURCE
-endif
 
 ZLIB_SRCS := adler32 compress crc32 deflate gzclose gzlib gzread gzwrite infback inffast inflate \
              inftrees trees uncompr zutil
@@ -101,8 +98,8 @@ QT_MODULES := Qt6Widgets Qt6OpenGLWidgets
 QT_CFLAGS = $(shell pkg-config --cflags $(QT_MODULES)) -fPIC -DQT_NO_KEYWORDS
 QT_LIBS = $(shell pkg-config --libs $(QT_MODULES))
 
-GUI_SRCS := gui/kt_layout.cc gui/kt_congestion.cc gui/kt_layoutView.cc gui/kt_glCanvas.cc gui/kt_logView.cc gui/kt_runner.cc \
-            gui/kt_tclConsole.cc gui/kt_displayStyle.cc gui/kt_namePattern.cc gui/kt_selectionSet.cc \
+GUI_SRCS := gui/kt_layout.cc gui/kt_layoutView.cc gui/kt_glCanvas.cc gui/kt_logView.cc gui/kt_runner.cc \
+            gui/kt_tclConsole.cc gui/kt_displayStyle.cc gui/kt_selectionSet.cc \
             gui/kt_visibilityPanel.cc gui/kt_detailsPanel.cc gui/kt_locateDialog.cc gui/kt_layoutCommands.cc gui/kt_dialogPlacement.cc \
             gui/kt_mainWindow.cc
 GUI_OBJS := $(GUI_SRCS:%.cc=$(OBJ_DIR)/%.o)
@@ -240,11 +237,6 @@ $(ZLIB_LIB): $(ZLIB_OBJS)
 # ============================================================================
 
 TEST_LIBS := -lboost_unit_test_framework
-ifeq ($(shell uname -s),Darwin)
-  HOMEBREW := $(shell brew --prefix 2>/dev/null)
-  TEST_INCLUDES := $(if $(HOMEBREW),-isystem $(HOMEBREW)/include)
-  TEST_LIBS := $(if $(HOMEBREW),-L$(HOMEBREW)/lib) $(TEST_LIBS)
-endif
 
 TEST_SRCS := datamodel/test/test_datamodel.cc datamodel/test/test_constraint.cc adaptor/test/test_adaptor.cc \
              test/test_flow.cc test/test_option.cc util/test/test_util.cc visualization/test/test_viz.cc \
@@ -277,7 +269,7 @@ $(BIN_DIR)/test_tcl: TEST_DEFINES := -DKTPLACE_SOURCE_ROOT='"$(abspath $(CURDIR)
 define testBinary
 $(BIN_DIR)/$(basename $(notdir $(1))): $(1) $$(LIB_OBJS) $$(BUNDLED_LIBS) | dirs
 	@echo "  Building $$(@F)..."
-	@$$(CXX) $$(CXXFLAGS) $$(INCLUDES) $$(TEST_INCLUDES) $$(TEST_DEFINES) -o $$@ $$< $$(LIB_OBJS) \
+	@$$(CXX) $$(CXXFLAGS) $$(INCLUDES) $$(TEST_DEFINES) -o $$@ $$< $$(LIB_OBJS) \
 		$$(LIBS) $$(COVERAGE_LDFLAGS) $$(TEST_LIBS)
 endef
 $(foreach src,$(TEST_SRCS),$(eval $(call testBinary,$(src))))
@@ -302,7 +294,7 @@ $(GUI_OBJS) $(GUI_ENTRY_OBJ): $(OBJ_DIR)/gui/%.o: gui/%.cc
 
 $(BIN_DIR)/test_gui: $(TEST_gui) $(GUI_OBJS) $(LIB_OBJS) $(BUNDLED_LIBS) | dirs
 	@echo "  Building test_gui..."
-	@$(CXX) $(CXXFLAGS) $(INCLUDES) $(TEST_INCLUDES) $(QT_CFLAGS) -o $@ $(TEST_gui) $(GUI_OBJS) \
+	@$(CXX) $(CXXFLAGS) $(INCLUDES) $(QT_CFLAGS) -o $@ $(TEST_gui) $(GUI_OBJS) \
 		$(LIB_OBJS) $(LIBS) $(QT_LIBS) $(TEST_LIBS)
 
 # scripts/gui_demo.sh records the README's GUI demo with this program.

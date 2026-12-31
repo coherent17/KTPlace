@@ -11,7 +11,7 @@
   <a href="https://github.com/coherent17/KTPlace/releases"><img src="https://img.shields.io/github/v/release/coherent17/KTPlace" alt="Release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/C%2B%2B-23-00599C.svg" alt="C++23">
-  <img src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS-lightgrey.svg" alt="Linux and macOS">
+  <img src="https://img.shields.io/badge/platform-Linux-lightgrey.svg" alt="Linux">
 </p>
 
 <p align="center">
@@ -63,7 +63,7 @@ everything it does, and why.
 - **Every run can be watched.** Animations, convergence plots, routing-demand maps and
   the GUI show what each stage does to the placement, step by step.
 - **Every result is reproducible.** The same input gives a byte-identical placement on
-  Linux and macOS.
+  every run.
 
 ## Highlights
 
@@ -73,7 +73,7 @@ everything it does, and why.
 - **Fences and multi-row cells.** Region constraints from ISPD 2015 and cells taller than a row.
 - **Bookshelf and LEF/DEF.** The format is detected from the directory; gzipped files are read directly.
 - **Scriptable.** Every step is a Tcl command: run a script, type into `ktplace --shell`, or use the GUI's console.
-- **Deterministic.** Linux and macOS write byte-identical placements, and CI checks it on every change.
+- **Deterministic.** Two runs write byte-identical placements, and CI checks it on every change.
 - **Pictures built in.** An animated GIF of the run, a routing-demand GIF in step with it, a
   high-resolution final image and the SimPL convergence plot, all rendered in C++ with no external tools.
 - **Explained from first principles.** A step-by-step guide to each algorithm in [`docs/`](docs/README.md).
@@ -196,7 +196,6 @@ which needs Qt 6 Widgets, found through `pkg-config`. A plain `make` stays free 
 
 ```sh
 sudo apt-get install qt6-base-dev pkg-config   # Ubuntu 24.04+
-brew install qt pkg-config                     # macOS
 make GUI=1      # build/bin/ktplace, with --gui
 make gui-test   # the GUI suite, on Qt's offscreen platform
 ktplace --gui [<input_dir>] [-w <dir>] [-tcl <file>]   # given a design, it starts placing it
@@ -285,7 +284,7 @@ binary, so clone with `--recurse-submodules`. All you need installed is:
 
 | tool | version |
 | --- | --- |
-| C++ compiler | g++ 13+ (Linux) or Apple clang 15+ (macOS), C++23 |
+| C++ compiler | g++ 13+, C++23 |
 | make | GNU make |
 | Qt 6 Widgets, pkg-config | only for the optional GUI (`make GUI=1`) |
 
@@ -329,8 +328,7 @@ ktplace --version
 
 ## Contributing
 
-Tests and formatting need Boost.Test and clang-format (`libboost-test-dev clang-format` on Ubuntu,
-`boost clang-format` on Homebrew). Work on a branch and open a PR; CI must pass. Enable the
+Tests and formatting need Boost.Test and clang-format (`libboost-test-dev clang-format` on Ubuntu). Work on a branch and open a PR; CI must pass. Enable the
 pre-commit hook once (format check and unit tests; skip with `KTPLACE_SKIP_HOOKS=1`):
 
 ```sh

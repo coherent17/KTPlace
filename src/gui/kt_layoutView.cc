@@ -1,6 +1,5 @@
 #include "gui/kt_layoutView.h"
 
-#include "gui/kt_congestion.h"
 #include "gui/kt_glCanvas.h"
 
 #include <QActionGroup>
@@ -102,7 +101,7 @@ public:
     bool panning = false;
     std::optional<QRectF> rubberBand;
     std::size_t congestionBins = 256;
-    std::optional<DemandMap> demand;
+    std::optional<RoutingDemand> demand;
     QImage heat;
     std::function<void(const DisplayStyle &)> styleListener;
     std::function<void(std::optional<QPointF>)> cursorListener;
@@ -181,8 +180,8 @@ void LayoutView::Impl::updateCongestion() {
         heat = QImage();
         return;
     }
-    demand = estimateDemand(*frame.geometry, frame.x, frame.y, congestionBins);
-    const DemandMap &map = *demand;
+    demand = frame.getDemand(congestionBins);
+    const RoutingDemand &map = *demand;
     heat = QImage(static_cast<int>(map.nx), static_cast<int>(map.ny),
                   QImage::Format_ARGB32_Premultiplied);
     const float top = map.p99 > 0.0F ? map.p99 : std::max(map.peak, 1e-9F);
@@ -234,7 +233,7 @@ void LayoutView::Impl::paintCongestion(QPainter &painter) const {
     if (!demand || heat.isNull()) {
         return;
     }
-    const DemandMap &map = *demand;
+    const RoutingDemand &map = *demand;
     const QPointF topLeft = view.getWorldToScreen(
         {map.origin.x, map.origin.y + static_cast<double>(map.ny) * map.binH});
     const QPointF bottomRight = view.getWorldToScreen(
@@ -296,14 +295,14 @@ void LayoutView::Impl::paintMarkedNets(QPainter &painter) const {
     const bool boxed = nets.size() <= maxBoxedNets;
     painter.setRenderHint(QPainter::Antialiasing, detailed);
     for (const std::uint32_t net : nets) {
-        const std::optional<BBox> box = frame.getNetBounds(net);
-        if (!box) {
+        const BBox box = frame.getNetBounds(net);
+        if (box.isEmpty()) {
             continue;
         }
         if (boxed || !detailed) {
             painter.setPen(QPen(withAlpha(color, boxEdgeAlpha), 0));
             painter.setBrush(boxed ? withAlpha(color, boxFillAlpha) : QColor(Qt::transparent));
-            painter.drawRect(getRectOf(*box));
+            painter.drawRect(getRectOf(box));
         }
         const std::uint32_t first = geometry.netPinStart[net];
         const std::uint32_t last = geometry.netPinStart[net + 1];
@@ -392,9 +391,6 @@ std::optional<std::uint32_t> LayoutView::Impl::pick(QPointF screen) const {
         }
         return 3;
     };
-    const auto pickable = [this](CellKind kind) {
-        return style.isShown(getLayerOf(kind));
-    };
     std::optional<std::uint32_t> best;
     int bestLayer = 4;
     double bestDistance = 0.0;
@@ -404,7 +400,7 @@ std::optional<std::uint32_t> LayoutView::Impl::pick(QPointF screen) const {
         const double x1 = x0 + geometry.width[v];
         const double y1 = y0 + geometry.height[v];
         if (at.x() < x0 - slack || at.x() > x1 + slack || at.y() < y0 - slack ||
-            at.y() > y1 + slack || !pickable(geometry.kind[v])) {
+            at.y() > y1 + slack || !style.isShown(getLayerOf(geometry.kind[v]))) {
             continue;
         }
         const int cellLayer = pickLayer(geometry.kind[v]);
@@ -434,7 +430,6 @@ void LayoutView::Impl::render() {
         return;
     }
     const LayoutGeometry &geometry = *frame.geometry;
-    const auto &die = geometry.die;
     const QColor movableFill = style[DisplayLayer::MovableCells].color;
     const QColor macroFill = style[DisplayLayer::Macros].color;
 
@@ -549,8 +544,7 @@ void LayoutView::Impl::render() {
     if (style.isShown(DisplayLayer::Die)) {
         painter.setPen(QPen(style[DisplayLayer::Die].color, 0));
         painter.setBrush(Qt::NoBrush);
-        painter.drawRect(
-            getRectOf(die.lowerLeft.x, die.lowerLeft.y, die.getWidth(), die.getHeight()));
+        painter.drawRect(getRectOf(geometry.die));
     }
 }
 
@@ -674,26 +668,18 @@ void LayoutView::contextMenuEvent(QContextMenuEvent *event) {
         });
     }
     menu.addSeparator();
-    QAction *focusSelection = menu.addAction(QStringLiteral("Zoom to Selection"));
-    focusSelection->setEnabled(!pImpl->selection.empty());
-    connect(focusSelection, &QAction::triggered, this, [this] {
-        zoomToSelection();
-    });
-    QAction *connectivity = menu.addAction(QStringLiteral("Show Connectivity"));
-    connectivity->setEnabled(!pImpl->selection.getCells().empty());
-    connect(connectivity, &QAction::triggered, this, [this] {
-        showConnectivity();
-    });
-    QAction *hideNets = menu.addAction(QStringLiteral("Hide Connectivity"));
-    hideNets->setEnabled(!pImpl->selection.getNets().empty());
-    connect(hideNets, &QAction::triggered, this, [this] {
-        hideConnectivity();
-    });
-    QAction *clear = menu.addAction(QStringLiteral("Select None"));
-    clear->setEnabled(!pImpl->selection.empty());
-    connect(clear, &QAction::triggered, this, [this] {
-        pImpl->selection.clear();
-    });
+    const SelectionSet &selection = pImpl->selection;
+    menu.addAction(QStringLiteral("Zoom to Selection"), this, &LayoutView::zoomToSelection)
+        ->setEnabled(!selection.empty());
+    menu.addAction(QStringLiteral("Show Connectivity"), this, &LayoutView::showConnectivity)
+        ->setEnabled(!selection.getCells().empty());
+    menu.addAction(QStringLiteral("Hide Connectivity"), this, &LayoutView::hideConnectivity)
+        ->setEnabled(!selection.getNets().empty());
+    menu.addAction(QStringLiteral("Select None"), this,
+                   [this] {
+                       pImpl->selection.clear();
+                   })
+        ->setEnabled(!selection.empty());
     menu.addSeparator();
     menu.addAction(QStringLiteral("Zoom Fit"), this, &LayoutView::zoomFit);
     menu.exec(event->globalPos());
@@ -725,8 +711,7 @@ void LayoutView::zoomFit() {
         pImpl->invalidate();
         return;
     }
-    const auto &die = pImpl->frame.geometry->die;
-    zoomTo(die);
+    zoomTo(pImpl->frame.geometry->die);
 }
 
 void LayoutView::zoomTo(const BBox &area) {
@@ -738,8 +723,7 @@ void LayoutView::zoomTo(const BBox &area) {
     if (!(pImpl->scale > 0.0) || !std::isfinite(pImpl->scale)) {
         pImpl->scale = 1.0;
     }
-    pImpl->center = {(area.lowerLeft.x + area.upperRight.x) / 2.0,
-                     (area.lowerLeft.y + area.upperRight.y) / 2.0};
+    pImpl->center = {area.getCenter().x, area.getCenter().y};
     pImpl->invalidate();
 }
 
@@ -747,18 +731,12 @@ bool LayoutView::zoomToSelection() {
     if (!pImpl->frame.isDrawable()) {
         return false;
     }
-    std::optional<BBox> area = pImpl->frame.getCellsBounds(pImpl->selection.getCells());
-    if (const std::optional<BBox> nets = pImpl->frame.getNetsBounds(pImpl->selection.getNets())) {
-        if (area) {
-            area->extend(*nets);
-        } else {
-            area = nets;
-        }
-    }
-    if (!area) {
+    BBox area = pImpl->frame.getCellsBounds(pImpl->selection.getCells());
+    area.extend(pImpl->frame.getNetsBounds(pImpl->selection.getNets()));
+    if (area.isEmpty()) {
         return false;
     }
-    zoomTo(*area);
+    zoomTo(area);
     return true;
 }
 

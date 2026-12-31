@@ -46,8 +46,7 @@ int runGui(const kt_option &options, int &argc, char *argv[]) {
     qtArgs.push_back(nullptr);
     QApplication app(qtArgc, qtArgs.data());
     QApplication::setApplicationName(QStringLiteral("KTPlace"));
-    QApplication::setApplicationVersion(
-        QString::fromUtf8(version.data(), static_cast<qsizetype>(version.size())));
+    QApplication::setApplicationVersion(QString::fromUtf8(version));
     ktlog.throwOnFatal(true);
 
     const bool workDirGiven = options.workDir != std::filesystem::current_path().string();

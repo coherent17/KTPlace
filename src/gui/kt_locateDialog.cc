@@ -1,7 +1,5 @@
 #include "gui/kt_locateDialog.h"
 
-#include "gui/kt_namePattern.h"
-
 #include <QAbstractListModel>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -12,6 +10,7 @@
 #include <QPushButton>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -82,7 +81,7 @@ public:
         }
         const std::vector<std::string> &names =
             getCurrentTarget() == Target::Cells ? geometry->name : geometry->netName;
-        model->reset(&names, matchNames(names, NamePattern(pattern->text().toStdString())));
+        model->reset(&names, matchNames(names, std::array{pattern->text().toStdString()}));
         summary->setText(QStringLiteral("%1 of %2 %3")
                              .arg(model->getFound().size())
                              .arg(names.size())
@@ -190,7 +189,7 @@ void LocateDialog::onChosen(
     pImpl->listener = std::move(listener);
 }
 
-const std::vector<std::uint32_t> &LocateDialog::isMatch() const {
+const std::vector<std::uint32_t> &LocateDialog::getFound() const {
     return pImpl->model->getFound();
 }
 

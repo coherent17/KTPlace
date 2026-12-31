@@ -78,10 +78,6 @@ QString chooseNewFile(QWidget &parent, const QString &title, const QString &star
     return dialog.exec() == QDialog::Accepted ? dialog.selectedFiles().value(0) : QString();
 }
 
-QString getVersionText() {
-    return QString::fromUtf8(version.data(), static_cast<qsizetype>(version.size()));
-}
-
 }  // namespace
 
 class MainWindow::Impl {
@@ -144,14 +140,8 @@ public:
     void saveViewImage();
     [[nodiscard]] RunRequest getConsoleRequest() const;
     void finished(const RunResult &result);
-
-    [[nodiscard]] QAction *getAction(const QString &text, const QKeySequence &shortcut,
-                                     std::function<void()> trigger) const {
-        auto *created = new QAction(text, &window);
-        created->setShortcut(shortcut);
-        QObject::connect(created, &QAction::triggered, &window, std::move(trigger));
-        return created;
-    }
+    void showOutcome(const RunResult &result);
+    void openLocateDialog();
 };
 
 void MainWindow::Impl::build() {
@@ -214,10 +204,9 @@ void MainWindow::Impl::buildPanels() {
     });
     details->onNetChosen([this](std::uint32_t net, bool zoom) {
         view->getSelection().markNets({net});
-        if (zoom) {
-            if (const std::optional<BBox> area = view->getFrame().getNetBounds(net)) {
-                view->zoomTo(*area);
-            }
+        const BBox area = view->getFrame().getNetBounds(net);
+        if (zoom && !area.isEmpty()) {
+            view->zoomTo(area);
         }
     });
 
@@ -240,16 +229,32 @@ void MainWindow::Impl::buildPanels() {
         });
 }
 
+void MainWindow::Impl::openLocateDialog() {
+    locate->setLayoutGeometry(view->getFrame().geometry);
+    if (!locate->isVisible()) {
+        placeOver(*locate, window);
+    }
+    locate->show();
+    locate->raise();
+    locate->activateWindow();
+}
+
 void MainWindow::Impl::buildActions() {
-    openAction = getAction(QStringLiteral("Open Design..."), QKeySequence::Open, [this] {
-        const QString design =
-            chooseExisting(window, QStringLiteral("Open a design directory"),
-                           QString::fromStdString(request.design), QFileDialog::Directory);
-        if (!design.isEmpty()) {
-            window.openDesign(design);
-        }
+    QMenu *file = window.menuBar()->addMenu(QStringLiteral("&File"));
+    openAction =
+        file->addAction(QStringLiteral("Open Design..."), QKeySequence::Open, &window, [this] {
+            const QString design =
+                chooseExisting(window, QStringLiteral("Open a design directory"),
+                               QString::fromStdString(request.design), QFileDialog::Directory);
+            if (!design.isEmpty()) {
+                window.openDesign(design);
+            }
+        });
+    recentMenu = file->addMenu(QStringLiteral("Recent Designs"));
+    QObject::connect(recentMenu, &QMenu::aboutToShow, &window, [this] {
+        fillRecentMenu();
     });
-    scriptAction = getAction(QStringLiteral("Tcl Script..."), {}, [this] {
+    scriptAction = file->addAction(QStringLiteral("Tcl Script..."), &window, [this] {
         const QString script = chooseExisting(
             window, QStringLiteral("Configure the run"), QString::fromStdString(request.script),
             QFileDialog::ExistingFile, QStringLiteral("Tcl scripts (*.tcl)"));
@@ -258,58 +263,55 @@ void MainWindow::Impl::buildActions() {
         }
         refresh();
     });
-    runAction = getAction(QStringLiteral("Run"), QKeySequence(Qt::CTRL | Qt::Key_R), [this] {
-        window.run();
-    });
-    stopAction = getAction(QStringLiteral("Stop"), QKeySequence(Qt::Key_Escape), [this] {
-        window.stop();
-    });
-    QAction *saveImage = getAction(QStringLiteral("Save View Image..."),
-                                   QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S), [this] {
-                                       saveViewImage();
-                                   });
-    QAction *quit = getAction(QStringLiteral("Quit"), QKeySequence::Quit, [this] {
-        window.close();
-    });
-    QAction *locateAction = getAction(QStringLiteral("Locate..."), QKeySequence::Find, [this] {
-        locate->setLayoutGeometry(view->getFrame().geometry);
-        if (!locate->isVisible()) {
-            placeOver(*locate, window);
-        }
-        locate->show();
-        locate->raise();
-        locate->activateWindow();
-    });
-    QAction *selectNone = getAction(QStringLiteral("Select None"),
-                                    QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_A), [this] {
-                                        view->getSelection().clear();
-                                    });
-    QAction *showConnectivity =
-        getAction(QStringLiteral("Show Connectivity"), QKeySequence(Qt::CTRL | Qt::Key_E), [this] {
-            view->showConnectivity();
+    file->addSeparator();
+    file->addAction(QStringLiteral("Save View Image..."), Qt::CTRL | Qt::SHIFT | Qt::Key_S, &window,
+                    [this] {
+                        saveViewImage();
+                    });
+    file->addSeparator();
+    file->addAction(QStringLiteral("Quit"), QKeySequence::Quit, &window, &QWidget::close);
+
+    QMenu *edit = window.menuBar()->addMenu(QStringLiteral("&Edit"));
+    QAction *locateAction =
+        edit->addAction(QStringLiteral("Locate..."), QKeySequence::Find, &window, [this] {
+            openLocateDialog();
         });
-    QAction *hideConnectivity = getAction(QStringLiteral("Hide Connectivity"),
-                                          QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E), [this] {
-                                              view->hideConnectivity();
-                                          });
-    QAction *fit = getAction(QStringLiteral("Zoom Fit"), QKeySequence(Qt::Key_F), [this] {
-        view->zoomFit();
-    });
-    QAction *toSelection =
-        getAction(QStringLiteral("Zoom to Selection"), QKeySequence(Qt::Key_Z), [this] {
-            view->zoomToSelection();
-        });
-    QAction *showLog = getAction(QStringLiteral("Log"), QKeySequence(Qt::CTRL | Qt::Key_L), [this] {
+    edit->addAction(QStringLiteral("Select None"), Qt::CTRL | Qt::SHIFT | Qt::Key_A, &window,
+                    [this] {
+                        view->getSelection().clear();
+                    });
+    edit->addSeparator();
+    edit->addAction(QStringLiteral("Show Connectivity"), Qt::CTRL | Qt::Key_E, view,
+                    &LayoutView::showConnectivity);
+    edit->addAction(QStringLiteral("Hide Connectivity"), Qt::CTRL | Qt::SHIFT | Qt::Key_E, view,
+                    &LayoutView::hideConnectivity);
+
+    QMenu *show = window.menuBar()->addMenu(QStringLiteral("&View"));
+    QAction *fit =
+        show->addAction(QStringLiteral("Zoom Fit"), Qt::Key_F, view, &LayoutView::zoomFit);
+    QAction *toSelection = show->addAction(QStringLiteral("Zoom to Selection"), Qt::Key_Z, view,
+                                           &LayoutView::zoomToSelection);
+    show->addSeparator();
+    show->addAction(detailsDock->toggleViewAction());
+    show->addAction(visibilityDock->toggleViewAction());
+    show->addAction(QStringLiteral("Log"), Qt::CTRL | Qt::Key_L, &window, [this] {
         logDock->show();
         logDock->raise();
     });
-    QAction *showConsole =
-        getAction(QStringLiteral("Tcl Console"), QKeySequence(Qt::CTRL | Qt::Key_T), [this] {
-            consoleDock->show();
-            consoleDock->raise();
-            console->focusInput();
-        });
-    QAction *keys = getAction(QStringLiteral("Mouse and Keys"), {}, [this] {
+    show->addAction(QStringLiteral("Tcl Console"), Qt::CTRL | Qt::Key_T, &window, [this] {
+        consoleDock->show();
+        consoleDock->raise();
+        console->focusInput();
+    });
+
+    QMenu *place = window.menuBar()->addMenu(QStringLiteral("&Place"));
+    runAction =
+        place->addAction(QStringLiteral("Run"), Qt::CTRL | Qt::Key_R, &window, &MainWindow::run);
+    stopAction =
+        place->addAction(QStringLiteral("Stop"), Qt::Key_Escape, &window, &MainWindow::stop);
+
+    QMenu *help = window.menuBar()->addMenu(QStringLiteral("&Help"));
+    help->addAction(QStringLiteral("Mouse and Keys"), &window, [this] {
         showNote(window, QStringLiteral("Mouse and Keys"),
                  QStringLiteral(
                      "<table cellpadding=3>"
@@ -328,52 +330,13 @@ void MainWindow::Impl::buildActions() {
                      "options</td></tr>"
                      "</table>"));
     });
-    QAction *about = getAction(QStringLiteral("About KTPlace"), {}, [this] {
+    help->addAction(QStringLiteral("About KTPlace"), &window, [this] {
         showNote(window, QStringLiteral("About KTPlace"),
                  QStringLiteral("<h3>KTPlace %1</h3><p>Know Thyself Placement "
                                 "Engine: global placement, legalization and "
                                 "detailed placement for standard-cell designs.</p>")
-                     .arg(getVersionText()));
+                     .arg(QString::fromUtf8(version)));
     });
-
-    QMenu *file = window.menuBar()->addMenu(QStringLiteral("&File"));
-    file->addAction(openAction);
-    recentMenu = file->addMenu(QStringLiteral("Recent Designs"));
-    QObject::connect(recentMenu, &QMenu::aboutToShow, &window, [this] {
-        fillRecentMenu();
-    });
-    file->addAction(scriptAction);
-    file->addSeparator();
-    file->addAction(saveImage);
-    file->addSeparator();
-    file->addAction(quit);
-
-    QMenu *edit = window.menuBar()->addMenu(QStringLiteral("&Edit"));
-    edit->addAction(locateAction);
-    edit->addAction(selectNone);
-    edit->addSeparator();
-    edit->addAction(showConnectivity);
-    edit->addAction(hideConnectivity);
-
-    QMenu *show = window.menuBar()->addMenu(QStringLiteral("&View"));
-    show->addAction(fit);
-    show->addAction(toSelection);
-    show->addSeparator();
-    for (QDockWidget *dock : window.findChildren<QDockWidget *>()) {
-        if (dock != logDock && dock != consoleDock) {
-            show->addAction(dock->toggleViewAction());
-        }
-    }
-    show->addAction(showLog);
-    show->addAction(showConsole);
-
-    QMenu *place = window.menuBar()->addMenu(QStringLiteral("&Place"));
-    place->addAction(runAction);
-    place->addAction(stopAction);
-
-    QMenu *help = window.menuBar()->addMenu(QStringLiteral("&Help"));
-    help->addAction(keys);
-    help->addAction(about);
 
     QToolBar *runTools = window.addToolBar(QStringLiteral("Run"));
     runTools->setObjectName(QStringLiteral("run"));
@@ -495,40 +458,40 @@ void MainWindow::Impl::refresh() {
 void MainWindow::Impl::finished(const RunResult &result) {
     loading = false;
     refresh();
-    if (result.fromConsole) {
-        if (!result.message.empty()) {
-            console->append(QString::fromStdString(result.message),
-                            result.outcome == RunResult::Outcome::Evaluated
-                                ? TclConsole::Kind::Result
-                                : TclConsole::Kind::Error);
-        }
-        if (finishedCallback) {
-            finishedCallback(result);
-        }
-        return;
-    }
-    const QString text = QString::fromStdString(result.message);
-    switch (result.outcome) {
-        case RunResult::Outcome::Placed:
-            window.statusBar()->showMessage(QStringLiteral("Placed: %1").arg(text));
-            break;
-        case RunResult::Outcome::Loaded:
-            window.statusBar()->showMessage(
-                QStringLiteral("Loaded %1: Run places it, or step through it in the Tcl Console")
-                    .arg(text));
-            break;
-        case RunResult::Outcome::Evaluated:
-            break;
-        case RunResult::Outcome::Stopped:
-            window.statusBar()->showMessage(QStringLiteral("Stopped"));
-            break;
-        case RunResult::Outcome::Failed:
-            window.statusBar()->showMessage(QStringLiteral("Failed: %1").arg(text));
-            break;
-    }
+    showOutcome(result);
     if (finishedCallback) {
         finishedCallback(result);
     }
+}
+
+void MainWindow::Impl::showOutcome(const RunResult &result) {
+    const QString text = QString::fromStdString(result.message);
+    if (result.fromConsole) {
+        if (!text.isEmpty()) {
+            console->append(text, result.outcome == RunResult::Outcome::Evaluated
+                                      ? TclConsole::Kind::Result
+                                      : TclConsole::Kind::Error);
+        }
+        return;
+    }
+    const auto getSummary = [&] {
+        switch (result.outcome) {
+            case RunResult::Outcome::Placed:
+                return QStringLiteral("Placed: %1").arg(text);
+            case RunResult::Outcome::Loaded:
+                return QStringLiteral(
+                           "Loaded %1: Run places it, or step through it in the Tcl Console")
+                    .arg(text);
+            case RunResult::Outcome::Stopped:
+                return QStringLiteral("Stopped");
+            case RunResult::Outcome::Failed:
+                return QStringLiteral("Failed: %1").arg(text);
+            case RunResult::Outcome::Evaluated:
+                break;
+        }
+        return text;
+    };
+    window.statusBar()->showMessage(getSummary());
 }
 
 MainWindow::MainWindow(RunRequest request, QWidget *parent)

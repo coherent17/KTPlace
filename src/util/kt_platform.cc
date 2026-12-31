@@ -14,10 +14,6 @@
 #include <unistd.h>
 #include <utility>
 
-#if defined(__APPLE__)
-#include <sys/sysctl.h>
-#endif
-
 namespace ktplace {
 
 namespace {
@@ -66,34 +62,6 @@ std::uint64_t getPhysicalMemory() {
                : 0;
 }
 
-#if defined(__APPLE__)
-
-std::string getSysctlString(const char *name) {
-    std::size_t size = 0;
-    if (sysctlbyname(name, nullptr, &size, nullptr, 0) != 0 || size == 0) {
-        return {};
-    }
-    std::string value(size, '\0');
-    if (sysctlbyname(name, value.data(), &size, nullptr, 0) != 0) {
-        return {};
-    }
-    return std::string(value.c_str());
-}
-
-unsigned getSysctlUnsigned(const char *name) {
-    int value = 0;
-    std::size_t size = sizeof(value);
-    return sysctlbyname(name, &value, &size, nullptr, 0) == 0 ? static_cast<unsigned>(value) : 0;
-}
-
-void detectSystem(PlatformInfo &info) {
-    info.os = std::format("macOS {} ({})", getSysctlString("kern.osproductversion"), getKernel());
-    info.cpu = getSysctlString("machdep.cpu.brand_string");
-    info.cores = getSysctlUnsigned("hw.physicalcpu");
-}
-
-#else
-
 std::string getOsRelease() {
     std::ifstream in("/etc/os-release");
     for (std::string line; std::getline(in, line);) {
@@ -133,8 +101,6 @@ void detectSystem(PlatformInfo &info) {
     }
     info.cores = static_cast<unsigned>(physicalCores.size());
 }
-
-#endif
 
 std::string getGibibytes(std::uint64_t bytes) {
     return std::format("{:.1f} GiB", static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0));
