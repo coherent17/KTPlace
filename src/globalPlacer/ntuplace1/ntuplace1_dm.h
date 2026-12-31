@@ -4,7 +4,6 @@
 #include "geometry/kt_geometry.h"
 #include "globalPlacer/ntuplace1/ntuplace1_options.h"
 #include "stage/kt_stage.h"
-#include "stage/kt_stageModel.h"
 
 #include <cstddef>
 #include <cstdint>

@@ -2,7 +2,7 @@
 
 #include "datamodel/kt_dm.h"
 #include "globalPlacer/kraftwerk2/kraftwerk2_placer.h"
-#include "stage/kt_stageReport.h"
+#include "stage/kt_stage.h"
 #include "util/kt_log.h"
 
 #include <cstddef>

@@ -1,8 +1,8 @@
 #pragma once
 
 #include "globalPlacer/kraftwerk2/kraftwerk2_options.h"
+#include "stage/kt_stage.h"
 #include "stage/kt_stageLayout.h"
-#include "stage/kt_stageModel.h"
 
 #include <vector>
 

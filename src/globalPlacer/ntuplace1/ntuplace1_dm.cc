@@ -3,8 +3,8 @@
 #include "datamodel/kt_die.h"
 #include "datamodel/kt_dm.h"
 #include "globalPlacer/ntuplace1/ntuplace1_placer.h"
+#include "stage/kt_stage.h"
 #include "stage/kt_stageLayout.h"
-#include "stage/kt_stageReport.h"
 
 #include <algorithm>
 #include <cstdint>

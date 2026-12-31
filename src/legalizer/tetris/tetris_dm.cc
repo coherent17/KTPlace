@@ -2,7 +2,7 @@
 
 #include "datamodel/kt_dm.h"
 #include "legalizer/tetris/tetris_legalizer.h"
-#include "stage/kt_stageReport.h"
+#include "stage/kt_stage.h"
 
 #include <utility>
 

@@ -1,8 +1,8 @@
 #pragma once
 
 #include "legalizer/abacus/abacus_options.h"
+#include "stage/kt_stage.h"
 #include "stage/kt_stageLayout.h"
-#include "stage/kt_stageModel.h"
 
 namespace ktplace {
 class ktDM;

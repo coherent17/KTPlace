@@ -2,7 +2,7 @@
 
 #include "datamodel/kt_dm.h"
 #include "detailPlacer/fastdp/fastdp_placer.h"
-#include "stage/kt_stageReport.h"
+#include "stage/kt_stage.h"
 
 #include <algorithm>
 #include <cmath>
