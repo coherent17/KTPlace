@@ -231,7 +231,7 @@ private:
     std::vector<std::uint32_t> placed;
     std::vector<std::uint32_t> pending;
     std::vector<std::size_t> bottomRow;
-    double rowHeight = 0.0;
+    const double rowHeight = db.getRowHeight();
     const std::vector<Row> rows = db.getFencedRows();
     std::vector<BBox> blocked = db.getFixedCellAndIoPinBoxes();
     std::vector<Lane> lanes;
@@ -646,12 +646,6 @@ std::uint32_t MultiRowLegalizer::insert(std::uint32_t cell, const Slot &slot, do
 }
 
 void MultiRowLegalizer::readCells(const MultiRowOptions &params) {
-    rowHeight = std::numeric_limits<double>::max();
-    for (const Row &row : rows) {
-        if (row.height > 0.0 && !row.subrows.empty()) {
-            rowHeight = std::min(rowHeight, row.height);
-        }
-    }
     for (std::uint32_t v = 0; v < graph.getNumCells(); ++v) {
         const Vertex &cell = graph.getCell(v);
         if (!cell.isMovable()) {

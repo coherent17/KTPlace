@@ -2,6 +2,7 @@
 
 #include "util/kt_configMgr.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <string>
 #include <tuple>
@@ -13,8 +14,8 @@ struct SimplOptions {
 
     std::size_t binsPerAxis = 0;
     double cgTol = 1e-4;
-    std::size_t initMaxIters = 15;
-    std::string initialNetModel = "star";
+    std::size_t initMaxIters = 5;
+    std::string initialNetModel = "star_b2b";
     std::size_t maxIters = 100;
     std::size_t seed = 20240607;
     bool fences = true;
@@ -23,19 +24,25 @@ struct SimplOptions {
 
     std::size_t maxLevel = 20;
     std::size_t minCellsToSplit = 4;
-    double stripeAreaFraction = 0.1;
+    double cellsPerBin = 5.0;
+    double macroPieceRows = 2.0;
+    double overfillTolerance = 1.1;
+    double initialSpringFloor = 100.0;
+    double springFloor = 2.0;
     std::size_t gapReferenceIter = 10;
     double gapRelaxedFrac = 0.25;
     double gapTightFrac = 0.05;
     std::size_t stallIters = 6;
-    std::size_t refineIters = 10;
-    std::size_t refineGridFactor = 3;
     std::size_t cgMaxIter = 60;
     std::size_t traceEvery = 2;
     std::string traceSeries = "lss";
     std::size_t reportEvery = 5;
     std::size_t cgEvery = 0;
     std::size_t initCgEvery = 4;
+
+    [[nodiscard]] double getDensityLimit() const {
+        return std::clamp(densityLimit, 0.05, 1.0);
+    }
 
     static constexpr auto getConfigurableOptions() {
         return std::tuple{

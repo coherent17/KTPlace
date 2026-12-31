@@ -38,16 +38,6 @@ namespace {
 
 constexpr std::size_t noSlot = std::numeric_limits<std::size_t>::max();
 
-double getSmallestRowHeight(const std::vector<Row> &rows) {
-    double height = std::numeric_limits<double>::infinity();
-    for (const Row &row : rows) {
-        if (row.height > 0.0) {
-            height = std::min(height, row.height);
-        }
-    }
-    return std::isfinite(height) ? height : 1.0;
-}
-
 constexpr double inf = std::numeric_limits<double>::infinity();
 
 struct Span {
@@ -432,7 +422,7 @@ private:
 FastDetailedPlacer::FastDetailedPlacer(const ktDM &database, FrameHook frameHook)
     : db(database), onFrame(std::move(frameHook)) {
     const double macroHeight = db.getMacroHeight();
-    const double rowHeight = getSmallestRowHeight(rows);
+    const double rowHeight = db.getRowHeight();
     for (std::size_t v = 0; v < graph.getNumCells(); ++v) {
         const Vertex &cell = graph.getCell(v);
         const bool isMacro = cell.isFixed || cell.height > macroHeight;

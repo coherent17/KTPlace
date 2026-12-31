@@ -1,51 +1,62 @@
 #pragma once
 
-#include "datamodel/kt_graph.h"
+#include "datamodel/kt_dm.h"
 #include "datamodel/kt_solution.h"
 #include "geometry/kt_geometry.h"
 #include "globalPlacer/simpl/simpl_grid.h"
 #include "globalPlacer/simpl/simpl_options.h"
 
 #include <cstddef>
-#include <cstdint>
-#include <optional>
 #include <span>
-#include <utility>
 #include <vector>
 
 namespace ktplace::simpl {
 
-struct Block;
-struct KeyedCell;
-struct Stripe;
+struct Piece {
+    Point offset;
+    double width = 0.0;
+    double height = 0.0;
 
-struct LookAheadLegalizer {
-    const BinGrid &grid;
-    const FreeSpace &freeSpace;
-    const std::vector<BBox> &obstacles;
-    const Graph &graph;
-    const std::vector<std::size_t> &movable;
-    const SimplOptions &opts;
-    double densityLimit;
-    BBox die;
+    [[nodiscard]] double getArea() const {
+        return width * height;
+    }
+    [[nodiscard]] double getSize(bool vertical) const {
+        return vertical ? width : height;
+    }
+};
+
+class LookAheadLegalizer {
+public:
+    LookAheadLegalizer(const ktDM &db, std::vector<std::size_t> cells,
+                       std::vector<FreeSpace::Row> freeRows, const BBox &area,
+                       const SimplOptions &options);
 
     void legalize(Solution &placement) const;
 
+    [[nodiscard]] double getExcessArea(const Solution &placement) const;
+    [[nodiscard]] const BinGrid &getGrid() const {
+        return grid;
+    }
+
 private:
-    [[nodiscard]] std::size_t getBin(const Solution &placement, std::size_t c) const;
-    [[nodiscard]] double getDensity(const std::vector<double> &occ, const BinRect &r) const;
-    [[nodiscard]] std::vector<BinRect> getOverfilledClusters(const std::vector<double> &occ) const;
-    [[nodiscard]] BinRect getGrown(BinRect r, const std::vector<double> &occ) const;
-    void legalizeBlock(Block &block, Solution &placement) const;
-    [[nodiscard]] std::vector<KeyedCell> getSorted(const std::vector<std::uint32_t> &cells,
-                                                   const std::vector<double> &pos,
-                                                   bool vertical) const;
-    [[nodiscard]] std::optional<std::pair<Block, Block>> split(const Block &block,
-                                                               Solution &placement) const;
-    [[nodiscard]] std::vector<Stripe> getStripes(const Block &block, double cellArea) const;
-    void scaleIntoStripes(std::span<const KeyedCell> cells, double cellArea, const Block &block,
-                          bool fromTheEnd, std::vector<double> &pos) const;
-    void clampToDie(Solution &placement) const;
+    class Pass;
+
+    void cutIntoPieces(const ktDM &db);
+    void buildGrid(const BBox &area);
+
+    [[nodiscard]] std::span<const Piece> getPiecesOf(std::size_t index) const {
+        return std::span(pieces).subspan(firstPiece[index],
+                                         firstPiece[index + 1] - firstPiece[index]);
+    }
+
+    const Graph &graph;
+    const SimplOptions &opts;
+    BBox die;
+    std::vector<std::size_t> cells;
+    std::vector<std::size_t> firstPiece;
+    std::vector<Piece> pieces;
+    FreeSpace freeSpace;
+    BinGrid grid;
 };
 
 }  // namespace ktplace::simpl

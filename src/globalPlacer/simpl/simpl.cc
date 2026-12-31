@@ -50,15 +50,8 @@ std::string getScientific(double value) {
 }
 
 struct Stats {
-    std::size_t numMovable = 0;
-    std::size_t numFixed = 0;
-    std::size_t nets = 0;
-
     std::size_t initIters = 0;
     std::size_t globalIters = 0;
-
-    std::size_t binsX = 0;
-    std::size_t binsY = 0;
 
     double hpwlSeed = 0.0;
     double hpwlInit = 0.0;
@@ -70,13 +63,7 @@ struct Stats {
     double overflowFinal = 0.0;
 
     std::size_t fenceRegions = 0;
-    std::size_t fenceClamps = 0;
-    std::size_t fencePushes = 0;
     std::size_t fenceViolations = 0;
-
-    double spreadSeconds = 0.0;
-    double buildSeconds = 0.0;
-    double solveSeconds = 0.0;
 };
 
 void report(const Stats &res) {
@@ -91,8 +78,6 @@ void report(const Stats &res) {
     table.addRow({"global iterations", "", std::to_string(res.globalIters)});
     if (res.fenceRegions > 0) {
         table.addRow({"fence regions", "", std::to_string(res.fenceRegions)});
-        table.addRow({"fence clamps", "", std::to_string(res.fenceClamps)});
-        table.addRow({"fence pushes", "", std::to_string(res.fencePushes)});
         table.addRow({"fence violations", "", std::to_string(res.fenceViolations)});
     }
     table.emit();
@@ -115,16 +100,18 @@ private:
     Solution getInitialPlacement();
     void initialRounds(Solution &lower, NetModel model, InitialRounds &rounds);
     Solution getGlobalPlacement(Solution &lower);
-    void refine(Solution &lower, Solution &upper);
     void finish(const Solution &lower, const Solution &upper);
 
-    void collect();
-    void buildGrid(std::size_t perAxis);
-    [[nodiscard]] std::size_t getDefaultBinsPerAxis() const;
+    void buildLegalizers();
+    void measureAverageCell();
     void seedUniform(Solution &placement) const;
 
-    [[nodiscard]] LinearSystems getLinearSystems() {
-        return {.netlist = netlist, .sysX = sysX, .sysY = sysY, .floorX = floorX, .floorY = floorY};
+    [[nodiscard]] LinearSystems getLinearSystems(double springFloor) {
+        return {.netlist = netlist,
+                .sysX = sysX,
+                .sysY = sysY,
+                .floorX = springFloor * averageWidth,
+                .floorY = springFloor * averageHeight};
     }
     void solve(Solution &placement, const std::string &tag, const std::string &label,
                std::size_t frameEvery);
@@ -132,7 +119,7 @@ private:
     [[nodiscard]] double getOverflow(const Solution &placement) const;
     void lookAheadLegalize(Solution &placement) const;
 
-    void enforceFences(Solution &placement);
+    void enforceFences(Solution &placement) const;
 
     void writeFrame(const std::string &series, const Solution &placement, const std::string &note,
                     std::size_t step, std::size_t total) const;
@@ -142,7 +129,6 @@ private:
     const ProgressHooks &hooks;
     const Graph &graph = db.getGraph();
     const ConstraintMgr &fences = db.getConstraints();
-    const std::vector<BBox> obstacles = db.getFixedCellAndIoPinBoxes();
     const Netlist netlist{graph, db.getMovableCells()};
     const std::vector<std::size_t> &movable = netlist.movable;
     Solution solution = db.getSolution();
@@ -150,76 +136,54 @@ private:
 
     SparseSystem sysX;
     SparseSystem sysY;
-    double floorX = 1.0;
-    double floorY = 1.0;
+    double averageWidth = 1.0;
+    double averageHeight = 1.0;
 
-    BinGrid grid;
-    FreeSpace freeSpace;
+    std::vector<LookAheadLegalizer> legalizers;
     const BBox die = db.getPlacementDieBox();
     std::vector<double> starX;
     std::vector<double> starY;
-    double densityLimit = 1.0;
 };
 
-void SimplPlacer::collect() {
-    result.numFixed = graph.getNumCells() - movable.size();
-    result.numMovable = movable.size();
-    result.nets = netlist.nets.size();
-    if (movable.empty()) {
-        return;
-    }
+void SimplPlacer::measureAverageCell() {
     double widthSum = 0.0;
     double heightSum = 0.0;
     for (const std::size_t c : movable) {
         widthSum += graph.getCell(c).width;
         heightSum += graph.getCell(c).height;
     }
-    floorX = widthSum / static_cast<double>(movable.size());
-    floorY = heightSum / static_cast<double>(movable.size());
+    averageWidth = widthSum / static_cast<double>(movable.size());
+    averageHeight = heightSum / static_cast<double>(movable.size());
 }
 
-std::size_t SimplPlacer::getDefaultBinsPerAxis() const {
-    return opts.binsPerAxis > 0
-               ? opts.binsPerAxis
-               : static_cast<std::size_t>(std::clamp(
-                     std::sqrt(static_cast<double>(std::max<std::size_t>(movable.size(), 1)) /
-                               51.0),
-                     16.0, 256.0));
-}
-
-void SimplPlacer::buildGrid(std::size_t perAxis) {
-    grid.origin = die.lowerLeft;
-    grid.nx = perAxis;
-    grid.ny = perAxis;
-    grid.dx = std::max(die.getWidth(), 1e-9) / static_cast<double>(perAxis);
-    grid.dy = std::max(die.getHeight(), 1e-9) / static_cast<double>(perAxis);
-    grid.avail.assign(grid.size(), 0.0);
-
-    std::vector<FreeSpace::Row> rows;
-    double smallestSite = std::numeric_limits<double>::max();
-    for (const RowInfo &row : db.getRows()) {
-        if (!(row.height > 0.0) || !(row.getPitch() > 0.0)) {
+void SimplPlacer::buildLegalizers() {
+    const std::vector<BBox> obstacles = db.getFixedCellAndIoPinBoxes();
+    std::vector<Row> openRows = db.getFencedRows();
+    for (Row &row : openRows) {
+        row.subrows = getFreeSubrows(row, obstacles, 0.0);
+    }
+    const bool hasFences = result.fenceRegions > 0;
+    for (int region = noRegion; region < static_cast<int>(result.fenceRegions); ++region) {
+        std::vector<std::size_t> cells;
+        std::ranges::copy_if(movable, std::back_inserter(cells), [&](std::size_t c) {
+            return !hasFences || db.getRegionOf(c) == region;
+        });
+        if (cells.empty()) {
             continue;
         }
-        smallestSite = std::min(smallestSite, row.getPitch() * row.height);
-        FreeSpace::Row r{.y = Interval(row.coordinate, row.coordinate + row.height), .spans = {}};
-        for (const SubrowInfo &subrow : row.subrows) {
-            r.spans.emplace_back(subrow.getXlo(), subrow.getXhi(row.getPitch()));
+        std::vector<FreeSpace::Row> freeRows;
+        for (const Row &row : openRows) {
+            FreeSpace::Row &open = freeRows.emplace_back(
+                Interval(row.coordinate, row.coordinate + row.height), std::vector<Interval>{});
+            for (const Subrow &subrow : row.subrows) {
+                if (!hasFences || subrow.region == region) {
+                    open.spans.push_back(subrow.x);
+                }
+            }
         }
-        rows.push_back(std::move(r));
+        const BBox area = region == noRegion ? die : fences.getRegion(region)->bounds;
+        legalizers.emplace_back(db, std::move(cells), std::move(freeRows), area, opts);
     }
-    freeSpace.build(std::move(rows), obstacles);
-    for (const FreeSpace::Row &row : freeSpace.rows) {
-        for (const Interval &span : row.spans) {
-            grid.deposit(BBox(Point(span.start, row.y.start), Point(span.end, row.y.end)), 1.0);
-        }
-    }
-    const double sliver =
-        smallestSite < std::numeric_limits<double>::max() ? 1e-3 * smallestSite : 0.0;
-    for (double &a : grid.avail) {
-        a = a < sliver ? 0.0 : a;
-    }
-    grid.totalAvail = std::accumulate(grid.avail.begin(), grid.avail.end(), 0.0);
 }
 
 void SimplPlacer::seedUniform(Solution &placement) const {
@@ -269,32 +233,23 @@ void SimplPlacer::solve(Solution &placement, const std::string &tag, const std::
 }
 
 double SimplPlacer::getOverflow(const Solution &placement) const {
-    std::vector<double> occ(grid.size(), 0.0);
-    for (const std::size_t c : movable) {
-        const Vertex &cell = graph.getCell(c);
-        occ[grid.getBinOf(Point(placement.x[c] + 0.5 * cell.width,
-                                placement.y[c] + 0.5 * cell.height))] += cell.getArea();
-    }
     double excess = 0.0;
-    for (std::size_t k = 0; k < occ.size(); ++k) {
-        excess += std::max(occ[k] - densityLimit * grid.avail[k], 0.0);
+    double available = 0.0;
+    for (const LookAheadLegalizer &legalizer : legalizers) {
+        excess += legalizer.getExcessArea(placement);
+        available += legalizer.getGrid().totalAvail;
     }
-    return grid.totalAvail > 0.0 ? excess / grid.totalAvail : 0.0;
+    return available > 0.0 ? excess / available : 0.0;
 }
 
 void SimplPlacer::lookAheadLegalize(Solution &placement) const {
-    const LookAheadLegalizer legalizer{.grid = grid,
-                                       .freeSpace = freeSpace,
-                                       .obstacles = obstacles,
-                                       .graph = graph,
-                                       .movable = movable,
-                                       .opts = opts,
-                                       .densityLimit = densityLimit,
-                                       .die = die};
-    legalizer.legalize(placement);
+    for (const LookAheadLegalizer &legalizer : legalizers) {
+        legalizer.legalize(placement);
+    }
+    enforceFences(placement);
 }
 
-void SimplPlacer::enforceFences(Solution &placement) {
+void SimplPlacer::enforceFences(Solution &placement) const {
     if (result.fenceRegions == 0) {
         return;
     }
@@ -302,9 +257,9 @@ void SimplPlacer::enforceFences(Solution &placement) {
         Point p = placement.getPosition(c);
         const int region = graph.getCell(c).regionId;
         if (region != noRegion) {
-            result.fenceClamps += fences.clampToRegion(region, p) ? 1 : 0;
+            fences.clampToRegion(region, p);
         } else {
-            result.fencePushes += fences.pushOutOfRegions(p, die) ? 1 : 0;
+            fences.pushOutOfRegions(p, die);
         }
         placement.x[c] = p.x;
         placement.y[c] = p.y;
@@ -328,21 +283,15 @@ void SimplPlacer::writeFrame(const std::string &series, const Solution &placemen
 }
 
 Stats SimplPlacer::run() {
-    densityLimit = std::clamp(opts.densityLimit, 0.05, 1.0);
-    result.fenceRegions = opts.fences ? fences.getNumRegions() : 0;
-
-    {
-        ScopedTimer setup("simpl-setup");
-        collect();
-        buildGrid(getDefaultBinsPerAxis());
-        result.binsX = grid.nx;
-        result.binsY = grid.ny;
-    }
-
     if (movable.empty()) {
         return result;
     }
-
+    {
+        ScopedTimer setup("simpl-setup");
+        result.fenceRegions = opts.fences ? fences.getNumRegions() : 0;
+        measureAverageCell();
+        buildLegalizers();
+    }
     Solution lower = getInitialPlacement();
     Solution upper = getGlobalPlacement(lower);
     finish(lower, upper);
@@ -353,8 +302,10 @@ Solution SimplPlacer::getInitialPlacement() {
     Solution lower = solution;
     seedUniform(lower);
     result.hpwlSeed = db.getHpwl(lower);
+    const BinGrid &grid = legalizers.front().getGrid();
     ktlog.echo("grid {}x{}, available area {:.4g}, density limit g = {:.2f}, seed {} (HPWL {:.6e})",
-               grid.nx, grid.ny, grid.totalAvail, densityLimit, opts.seed, result.hpwlSeed);
+               grid.nx, grid.ny, grid.totalAvail, opts.getDensityLimit(), opts.seed,
+               result.hpwlSeed);
     writeFrame("LSS_init_seed", lower, "Initial placement - random seed", 0, 0);
 
     result.hpwlInit = result.hpwlSeed;
@@ -376,7 +327,8 @@ void SimplPlacer::initialRounds(Solution &lower, NetModel model, InitialRounds &
     const bool star = model == NetModel::Star;
     if (star) {
         ScopedTimer timer("simpl-init");
-        const std::size_t numStars = getLinearSystems().buildStar(lower) - movable.size();
+        const std::size_t numStars =
+            getLinearSystems(opts.initialSpringFloor).buildStar(lower) - movable.size();
         starX.assign(numStars, die.getCenter().x);
         starY.assign(numStars, die.getCenter().y);
     }
@@ -384,7 +336,7 @@ void SimplPlacer::initialRounds(Solution &lower, NetModel model, InitialRounds &
         ScopedTimer timer("simpl-init");
         Solution next = lower;
         if (!star) {
-            getLinearSystems().buildB2B(next, 0.0, next);
+            getLinearSystems(opts.initialSpringFloor).buildB2B(next, 0.0, next);
         }
         solve(next, "init" + getFrameStep(result.initIters), "Initial placement",
               result.initIters == 0 ? opts.initCgEvery : 0);
@@ -435,8 +387,6 @@ Solution SimplPlacer::getGlobalPlacement(Solution &lower) {
             ScopedTimer timer("simpl-legalize");
             upper = lower;
             lookAheadLegalize(upper);
-            enforceFences(upper);
-            result.spreadSeconds += timer.getElapsedSeconds();
         }
 
         const double upperHpwl = db.getHpwl(upper);
@@ -475,21 +425,16 @@ Solution SimplPlacer::getGlobalPlacement(Solution &lower) {
         const double alpha = opts.alphaBase * (1.0 + static_cast<double>(it));
         {
             ScopedTimer timer("simpl-build");
-            getLinearSystems().buildB2B(lower, alpha, upper);
-            result.buildSeconds += timer.getElapsedSeconds();
+            getLinearSystems(opts.springFloor).buildB2B(lower, alpha, upper);
         }
         {
             ScopedTimer timer("simpl-solve");
             solve(lower, "g" + getFrameStep(it), std::format("Iteration {}", it), opts.cgEvery);
-            result.solveSeconds += timer.getElapsedSeconds();
         }
     }
 
     if (opts.reportEvery > 0) {
         convergenceTable.emit();
-    }
-    if (!upper.x.empty() && opts.refineIters > 0) {
-        refine(lower, upper);
     }
     if (upper.x.empty()) {
         upper = lower;
@@ -499,32 +444,6 @@ Solution SimplPlacer::getGlobalPlacement(Solution &lower) {
         hooks.onBounds(bounds);
     }
     return upper;
-}
-
-void SimplPlacer::refine(Solution &lower, Solution &upper) {
-    const std::size_t done = result.globalIters;
-    buildGrid(grid.nx * opts.refineGridFactor);
-    double bestHpwl = std::numeric_limits<double>::max();
-    Solution bestLower;
-    Solution bestUpper;
-    for (std::size_t r = 0; r < opts.refineIters; ++r) {
-        const double alpha = opts.alphaBase * (1.0 + static_cast<double>(done + r));
-        getLinearSystems().buildB2B(lower, alpha, upper);
-        solve(lower, "refine" + getFrameStep(r), std::format("Refinement {}", r), opts.cgEvery);
-        upper = lower;
-        lookAheadLegalize(upper);
-        enforceFences(upper);
-        const double upperHpwl = db.getHpwl(upper);
-        if (upperHpwl < bestHpwl) {
-            bestHpwl = upperHpwl;
-            bestLower = lower;
-            bestUpper = upper;
-        }
-        ktlog.trace("refine {:2d} on {}x{} bins: lower {:.6e} upper {:.6e} overflow {:.4f}", r,
-                    grid.nx, grid.ny, db.getHpwl(lower), upperHpwl, getOverflow(upper));
-    }
-    lower = std::move(bestLower);
-    upper = std::move(bestUpper);
 }
 
 void SimplPlacer::finish(const Solution &lower, const Solution &upper) {

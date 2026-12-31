@@ -145,7 +145,7 @@ private:
     const Solution target = db.getSolution();
     Solution placement = target;
     RipplelgOptions opts;
-    double rowHeight = 1.0;
+    const double rowHeight = db.getRowHeight();
     std::vector<double> &xs = placement.x;
     std::vector<double> &ys = placement.y;
     const std::vector<double> &gx = target.x;
@@ -1038,12 +1038,6 @@ Stats RippleLegalizer::run(const RipplelgOptions &options) {
     ScopedTimer timer("ripplelg");
     opts = options;
     Stats stats;
-    rowHeight = inf;
-    for (const Row &row : rows) {
-        if (row.height > 0.0 && !row.subrows.empty()) {
-            rowHeight = std::min(rowHeight, row.height);
-        }
-    }
     const std::size_t n = graph.getNumCells();
     spanOf.assign(n, 1);
     bottomOf.assign(n, 0);
