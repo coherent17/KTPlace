@@ -11,6 +11,99 @@
 
 namespace ktplace::simpl {
 
+namespace {
+
+class BoundToBoundNets {
+public:
+    BoundToBoundNets(const Netlist &placed, const std::vector<double> &vertexPositions,
+                     double shortestLength, bool isHorizontal)
+        : netlist(placed),
+          position(vertexPositions),
+          lengthFloor(shortestLength),
+          horizontal(isHorizontal),
+          extremes(placed.nets.size()) {
+        parallelFor(netlist.nets.size(), [&](std::size_t n) {
+            extremes[n] = getExtremes(netlist.nets[n]);
+        });
+    }
+
+    [[nodiscard]] std::size_t getNumMovableNeighbours(std::size_t i) const {
+        std::size_t count = 0;
+        for (std::size_t e = netlist.pinStart[i]; e < netlist.pinStart[i + 1]; ++e) {
+            const auto [n, q] = netlist.pinsOfCell[e];
+            const auto [lo, hi, movable] = extremes[n];
+            if (lo != hi) {
+                const std::span<const NetPin> net = netlist.nets[n];
+                count += q == lo || q == hi
+                             ? movable - 1
+                             : (isMovable(net[lo]) ? 1 : 0) + (isMovable(net[hi]) ? 1 : 0);
+            }
+        }
+        return count;
+    }
+
+    void visitSprings(std::size_t i, auto &&visit) const {
+        for (std::size_t e = netlist.pinStart[i]; e < netlist.pinStart[i + 1]; ++e) {
+            const auto [n, q] = netlist.pinsOfCell[e];
+            const std::span<const NetPin> net = netlist.nets[n];
+            const auto [lo, hi, movable] = extremes[n];
+            if (lo == hi) {
+                continue;
+            }
+            const double base = netlist.netWeight[n] / static_cast<double>(net.size() - 1);
+            const double own = getPin(net[q]);
+            const auto connect = [&](std::uint32_t other) {
+                const double there = getPin(net[other]);
+                const double w = base / std::max(std::abs(own - there), lengthFloor);
+                visit(net[other].cell, there, own - position[net[q].cell], w);
+            };
+            if (q == lo || q == hi) {
+                for (std::uint32_t other = 0; other < net.size(); ++other) {
+                    if (other != q) {
+                        connect(other);
+                    }
+                }
+            } else {
+                connect(lo);
+                connect(hi);
+            }
+        }
+    }
+
+private:
+    struct Extremes {
+        std::uint32_t lo = 0;
+        std::uint32_t hi = 0;
+        std::uint32_t movable = 0;
+    };
+
+    [[nodiscard]] double getPin(const NetPin &pin) const {
+        return position[pin.cell] + (horizontal ? pin.offset.x : pin.offset.y);
+    }
+
+    [[nodiscard]] bool isMovable(const NetPin &pin) const {
+        return netlist.varOfVertex[pin.cell] != noVar;
+    }
+
+    [[nodiscard]] Extremes getExtremes(std::span<const NetPin> net) const {
+        Extremes found;
+        for (std::uint32_t q = 0; q < net.size(); ++q) {
+            found.lo = getPin(net[q]) < getPin(net[found.lo]) ? q : found.lo;
+            found.hi = getPin(net[q]) > getPin(net[found.hi]) ? q : found.hi;
+            found.movable += isMovable(net[q]) ? 1 : 0;
+        }
+        return found;
+    }
+
+    const Netlist &netlist;
+    const std::vector<double> &position;
+    double lengthFloor;
+    bool horizontal;
+    std::vector<Extremes> extremes;
+};
+
+}  // namespace
+
 void LinearSystems::buildB2B(const std::vector<double> &x, const std::vector<double> &y,
                              double alpha, const std::vector<double> &anchorX,
                              const std::vector<double> &anchorY) const {
@@ -31,78 +124,11 @@ void LinearSystems::buildB2B(const std::vector<double> &x, const std::vector<dou
 
 void LinearSystems::buildB2BAxis(SparseSystem &sys, const std::vector<double> &pos,
                                  double lengthFloor, double alpha,
-                                 const std::vector<double> &anchor, bool vertical) const {
-    const auto getOffset = [vertical](const NetPin &pin) {
-        return vertical ? pin.offset.x : pin.offset.y;
-    };
-    const auto pinAt = [&](std::span<const NetPin> net, std::size_t q) {
-        return pos[net[q].cell] + getOffset(net[q]);
-    };
-    const auto isMovable = [&](const NetPin &pin) {
-        return netlist.varOfVertex[pin.cell] != noVar;
-    };
-    struct Extremes {
-        std::uint32_t lo = 0;
-        std::uint32_t hi = 0;
-        std::uint32_t movable = 0;
-    };
-    std::vector<Extremes> extremes(netlist.nets.size());
-    parallelFor(netlist.nets.size(), [&](std::size_t n) {
-        const std::span<const NetPin> net = netlist.nets[n];
-        std::uint32_t lo = 0;
-        std::uint32_t hi = 0;
-        for (std::uint32_t q = 1; q < net.size(); ++q) {
-            lo = pinAt(net, q) < pinAt(net, lo) ? q : lo;
-            hi = pinAt(net, q) > pinAt(net, hi) ? q : hi;
-        }
-        extremes[n] = {
-            .lo = lo,
-            .hi = hi,
-            .movable = static_cast<std::uint32_t>(std::ranges::count_if(net, isMovable))};
-    });
-
-    const auto forEachEdge = [&](std::size_t i, auto &&visit) {
-        for (std::size_t e = netlist.pinStart[i]; e < netlist.pinStart[i + 1]; ++e) {
-            const auto [n, q] = netlist.pinsOfCell[e];
-            const std::span<const NetPin> net = netlist.nets[n];
-            const auto [lo, hi, movable] = extremes[n];
-            if (lo == hi) {
-                continue;
-            }
-            const double base = netlist.netWeight[n] / static_cast<double>(net.size() - 1);
-            const double own = pinAt(net, q);
-            const auto edge = [&](std::uint32_t other) {
-                const double there = pinAt(net, other);
-                const double w = base / std::max(std::abs(own - there), lengthFloor);
-                visit(net[other].cell, there, own - pos[net[q].cell], w);
-            };
-            if (q == lo || q == hi) {
-                for (std::uint32_t other = 0; other < net.size(); ++other) {
-                    if (other != q) {
-                        edge(other);
-                    }
-                }
-            } else {
-                edge(lo);
-                edge(hi);
-            }
-        }
-    };
-
+                                 const std::vector<double> &anchor, bool horizontal) const {
+    const BoundToBoundNets nets(netlist, pos, lengthFloor, horizontal);
     sys.rowPtr.assign(netlist.numMovable + 1, 0);
     parallelFor(netlist.numMovable, [&](std::size_t i) {
-        std::size_t count = 0;
-        for (std::size_t e = netlist.pinStart[i]; e < netlist.pinStart[i + 1]; ++e) {
-            const auto [n, q] = netlist.pinsOfCell[e];
-            const auto [lo, hi, movable] = extremes[n];
-            if (lo != hi) {
-                const std::span<const NetPin> net = netlist.nets[n];
-                count += q == lo || q == hi
-                             ? movable - 1
-                             : (isMovable(net[lo]) ? 1 : 0) + (isMovable(net[hi]) ? 1 : 0);
-            }
-        }
-        sys.rowPtr[i + 1] = count;
+        sys.rowPtr[i + 1] = nets.getNumMovableNeighbours(i);
     });
     std::partial_sum(sys.rowPtr.begin(), sys.rowPtr.end(), sys.rowPtr.begin());
     sys.col.resize(sys.rowPtr.back());
@@ -114,7 +140,7 @@ void LinearSystems::buildB2BAxis(SparseSystem &sys, const std::vector<double> &p
         std::size_t slot = sys.rowPtr[i];
         double diag = 0.0;
         double rhs = 0.0;
-        forEachEdge(i, [&](std::uint32_t cell, double pin, double ownOffset, double w) {
+        nets.visitSprings(i, [&](std::uint32_t cell, double pin, double ownOffset, double w) {
             const std::uint32_t var = netlist.varOfVertex[cell];
             diag += w;
             if (var != noVar) {
@@ -160,7 +186,7 @@ std::size_t LinearSystems::buildStar() const {
 }
 
 void LinearSystems::buildStarAxis(SparseSystem &sys, const std::vector<std::uint32_t> &starOf,
-                                  std::size_t size, bool vertical) const {
+                                  std::size_t size, bool horizontal) const {
     struct End {
         std::uint32_t var;
         double offset;
@@ -194,8 +220,8 @@ void LinearSystems::buildStarAxis(SparseSystem &sys, const std::vector<std::uint
         const auto end = [&](std::size_t q) {
             const std::uint32_t c = net[q].cell;
             return End{.var = netlist.varOfVertex[c],
-                       .offset = vertical ? net[q].offset.x : net[q].offset.y,
-                       .fixed = vertical ? netlist.fixedX[c] : netlist.fixedY[c]};
+                       .offset = horizontal ? net[q].offset.x : net[q].offset.y,
+                       .fixed = horizontal ? netlist.fixedX[c] : netlist.fixedY[c]};
         };
         if (p == 2) {
             spring(end(0), end(1), netlist.netWeight[n]);

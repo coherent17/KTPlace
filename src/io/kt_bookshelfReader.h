@@ -47,17 +47,23 @@ public:
     }
 
 private:
+    struct PinRec;
+    struct NetRec;
+
     bool parseNodesFile(const std::string &filePath);
     bool parseNetsFile(const std::string &filePath);
     bool parsePlacementFile(const std::string &filePath);
     bool parseSclFile(const std::string &filePath);
     bool parseWtsFile(const std::string &filePath);
 
+    static std::vector<NetRec> findNets(const std::vector<std::string> &lines);
+    static void parsePins(const std::vector<std::string> &lines, NetRec &net);
+    void addNet(const NetRec &net);
     bool parsePlacementLine(const std::string &line);
-    bool parseSclRow(const std::vector<std::string> &tokens);
+    void parseSclRow(const std::vector<std::string> &lines);
 
-    std::string stripComments(const std::string &line);
-    std::vector<std::string> tokenize(const std::string &line);
+    static std::string stripComments(const std::string &line);
+    static std::vector<std::string> tokenize(const std::string &line);
 
     std::unique_ptr<ktDM> db;
     std::unordered_map<std::string, double> netWeights;

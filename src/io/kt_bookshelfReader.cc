@@ -12,14 +12,6 @@
 #include <sstream>
 #include <unordered_map>
 
-#ifdef _WIN32
-#include <io.h>
-#define access _access
-#define F_OK 0
-#else
-#include <unistd.h>
-#endif
-
 namespace ktplace {
 
 namespace {
@@ -36,20 +28,26 @@ bool isEqualIgnoringCase(const std::string &a, const char *b) {
     return true;
 }
 
-class InputTextFile {
-public:
-    explicit InputTextFile(const std::string &path) : gzFile(path) {}
-
-    std::istream &getStream() {
-        return gzFile;
+std::vector<std::string> getLines(std::istream &file) {
+    std::vector<std::string> lines;
+    std::string line;
+    while (std::getline(file, line)) {
+        lines.push_back(std::move(line));
     }
-    explicit operator bool() const {
-        return static_cast<bool>(gzFile);
-    }
+    return lines;
+}
 
-private:
-    GzipInputFile gzFile;
-};
+std::string getCompressedOrPlain(const std::string &path) {
+    std::error_code error;
+    return std::filesystem::exists(path + ".gz", error) ? path + ".gz" : path;
+}
+
+std::size_t skipColons(const std::vector<std::string> &tokens, std::size_t at) {
+    while (at < tokens.size() && tokens[at] == ":") {
+        ++at;
+    }
+    return at;
+}
 
 struct NodeRec {
     std::string name;
@@ -59,18 +57,47 @@ struct NodeRec {
     bool valid = false;
 };
 
-struct PinRec {
+bool isNetsHeader(const std::string &line) {
+    return line.starts_with("UCLA") || line.starts_with("NumNets") || line.starts_with("NumPins");
+}
+
+struct SubrowRec {
+    double originX = 0.0;
+    double numSites = 0.0;
+};
+
+struct RowRec {
+    double coordinate = 0.0;
+    double height = 0.0;
+    double siteWidth = 1.0;
+    double siteSpacing = 1.0;
+    std::vector<SubrowRec> subrows;
+};
+
+double getNumSites(const std::vector<std::string> &tokens) {
+    for (std::size_t i = 0; i + 1 < tokens.size(); ++i) {
+        if (isEqualIgnoringCase(tokens[i], "numsites")) {
+            const std::size_t at = skipColons(tokens, i + 1);
+            return at < tokens.size() ? std::stod(tokens[at]) : 0.0;
+        }
+    }
+    return 0.0;
+}
+
+}  // namespace
+
+struct BookshelfReader::PinRec {
     std::string cellName;
     Point offset;
     bool isInput = false;
 };
 
-struct NetStub {
+struct BookshelfReader::NetRec {
     std::string name;
     std::size_t degree = 0;
+    std::vector<std::size_t> pinLines;
+    std::vector<PinRec> pins;
 };
-
-}  // namespace
 
 std::string BookshelfReader::stripComments(const std::string &line) {
     std::string result = line;
@@ -118,29 +145,10 @@ std::unique_ptr<ktDM> BookshelfReader::read(const std::string &dirPath) {
 
 bool BookshelfReader::readFromDirectory(const std::string &dirPath) {
     const std::string baseName = std::filesystem::path(dirPath).filename().string();
-    std::string nodesFile = dirPath + "/" + baseName + ".nodes";
-    std::string netsFile = dirPath + "/" + baseName + ".nets";
-    std::string plFile = dirPath + "/" + baseName + ".pl";
-    std::string sclFile = dirPath + "/" + baseName + ".scl";
-    std::string wtsFile = dirPath + "/" + baseName + ".wts";
-
-    if (access((nodesFile + ".gz").c_str(), F_OK) == 0) {
-        nodesFile += ".gz";
-    }
-    if (access((netsFile + ".gz").c_str(), F_OK) == 0) {
-        netsFile += ".gz";
-    }
-    if (access((plFile + ".gz").c_str(), F_OK) == 0) {
-        plFile += ".gz";
-    }
-    if (access((sclFile + ".gz").c_str(), F_OK) == 0) {
-        sclFile += ".gz";
-    }
-    if (access((wtsFile + ".gz").c_str(), F_OK) == 0) {
-        wtsFile += ".gz";
-    }
-
-    return readFromFiles(nodesFile, netsFile, plFile, sclFile, wtsFile);
+    const std::string stem = dirPath + "/" + baseName;
+    return readFromFiles(getCompressedOrPlain(stem + ".nodes"),
+                         getCompressedOrPlain(stem + ".nets"), getCompressedOrPlain(stem + ".pl"),
+                         getCompressedOrPlain(stem + ".scl"), getCompressedOrPlain(stem + ".wts"));
 }
 
 bool BookshelfReader::readFromFiles(const std::string &nodesFile, const std::string &netsFile,
@@ -183,18 +191,13 @@ bool BookshelfReader::readFromFiles(const std::string &nodesFile, const std::str
 }
 
 bool BookshelfReader::parseNodesFile(const std::string &filePath) {
-    InputTextFile file(filePath);
+    GzipInputFile file(filePath);
     if (!file) {
         ktlog.warning("cannot open the nodes file: {}", filePath);
         return false;
     }
 
-    std::vector<std::string> lines;
-    lines.reserve(1u << 18);
-    std::string line;
-    while (std::getline(file.getStream(), line)) {
-        lines.push_back(std::move(line));
-    }
+    const std::vector<std::string> lines = getLines(file);
 
     std::size_t bodyStart = 0;
     while (bodyStart < lines.size()) {
@@ -256,140 +259,107 @@ bool BookshelfReader::parseNodesFile(const std::string &filePath) {
 }
 
 bool BookshelfReader::parseNetsFile(const std::string &filePath) {
-    InputTextFile file(filePath);
+    GzipInputFile file(filePath);
     if (!file) {
         ktlog.warning("cannot open the nets file: {}", filePath);
         return false;
     }
-
-    std::vector<std::string> lines;
-    std::string line;
-    while (std::getline(file.getStream(), line)) {
-        lines.push_back(std::move(line));
-    }
-
-    std::vector<NetStub> netStubs;
-    std::vector<std::size_t> pinsInNet;
-    std::vector<std::size_t> pinLineIndex;
-    bool inHeader = true;
-
-    for (std::size_t i = 0; i < lines.size(); ++i) {
-        std::string stripped = stripComments(lines[i]);
-        if (stripped.empty())
-            continue;
-
-        if (inHeader) {
-            if (stripped.compare(0, 5, "UCLA") == 0 || stripped.compare(0, 7, "NumNets") == 0 ||
-                stripped.compare(0, 7, "NumPins") == 0) {
-                continue;
-            }
-            inHeader = false;
-        }
-
-        if (stripped.compare(0, 9, "NetDegree") == 0) {
-            const std::vector<std::string> tokens = tokenize(stripped);
-            std::size_t nameIdx = 1;
-            for (; nameIdx < tokens.size(); ++nameIdx) {
-                if (tokens[nameIdx] != ":")
-                    break;
-            }
-            if (tokens.size() < nameIdx + 1) {
-                ktlog.warning("malformed NetDegree line {}: {}", i + 1, stripped);
-                continue;
-            }
-            NetStub stub;
-            stub.degree = std::stoull(tokens[nameIdx]);
-            stub.name = (nameIdx + 1 < tokens.size()) ? tokens[nameIdx + 1] : "";
-            netStubs.push_back(std::move(stub));
-            pinsInNet.push_back(0);
-            continue;
-        }
-
-        if (!netStubs.empty()) {
-            pinLineIndex.push_back(i);
-            pinsInNet.back() += 1;
-        }
-    }
-
-    std::vector<std::size_t> pinStart(netStubs.size());
-    std::size_t totalPins = 0;
-    for (std::size_t i = 0; i < netStubs.size(); ++i) {
-        pinStart[i] = totalPins;
-        totalPins += std::min(pinsInNet[i], netStubs[i].degree);
-    }
-
-    std::vector<std::vector<PinRec>> netPins(netStubs.size());
-    tbb::parallel_for(tbb::blocked_range<std::size_t>(0, netStubs.size()),
-                      [&](const tbb::blocked_range<std::size_t> &r) {
-                          for (std::size_t i = r.begin(); i != r.end(); ++i) {
-                              auto &pins = netPins[i];
-                              pins.reserve(std::min(pinsInNet[i], netStubs[i].degree));
-                              const std::size_t beginIdx = pinStart[i];
-                              const std::size_t count = std::min(pinsInNet[i], netStubs[i].degree);
-                              for (std::size_t p = 0; p < count; ++p) {
-                                  const std::size_t lineIdx = pinLineIndex[beginIdx + p];
-                                  std::string stripped = stripComments(lines[lineIdx]);
-                                  if (stripped.empty())
-                                      continue;
-
-                                  std::vector<std::string> tokens = tokenize(stripped);
-                                  if (tokens.size() < 2)
-                                      continue;
-
-                                  PinRec rec;
-                                  try {
-                                      rec.cellName = std::move(tokens[0]);
-                                      rec.isInput = (tokens[1] == "I");
-                                      if (tokens.size() >= 5 && tokens[2] == ":") {
-                                          rec.offset.x = std::stod(tokens[3]);
-                                          rec.offset.y = std::stod(tokens[4]);
-                                      }
-                                  } catch (const std::exception &e) {
-                                      ktlog.warning("cannot parse pin line {}: {} ({})",
-                                                    lineIdx + 1, stripped, e.what());
-                                      continue;
-                                  }
-                                  pins.push_back(std::move(rec));
-                              }
+    const std::vector<std::string> lines = getLines(file);
+    std::vector<NetRec> nets = findNets(lines);
+    tbb::parallel_for(tbb::blocked_range<std::size_t>(0, nets.size()),
+                      [&](const tbb::blocked_range<std::size_t> &range) {
+                          for (std::size_t n = range.begin(); n != range.end(); ++n) {
+                              parsePins(lines, nets[n]);
                           }
                       });
-
-    for (std::size_t i = 0; i < netStubs.size(); ++i) {
-        const std::string baseNetName = netStubs[i].name;
-        std::string netName = baseNetName.empty() ? ("n" + std::to_string(i)) : baseNetName;
-        double weight = 1.0;
-        auto it = netWeights.find(baseNetName);
-        if (it != netWeights.end()) {
-            weight = it->second;
+    for (std::size_t n = 0; n < nets.size(); ++n) {
+        if (nets[n].name.empty()) {
+            nets[n].name = "n" + std::to_string(n);
         }
-        if (!db->hasNet(netName)) {
-            (void)db->addNet(netName, weight);
-        }
-        for (const PinRec &pin : netPins[i]) {
-            try {
-                const Vertex &cell = db->getGraph().getCell(db->getCellId(pin.cellName));
-                (void)db->addPin(
-                    pin.cellName, netName,
-                    Point(pin.offset.x + 0.5 * cell.width, pin.offset.y + 0.5 * cell.height),
-                    pin.isInput);
-            } catch (const std::exception &e) {
-                ktlog.warning("cannot add pin: {}", e.what());
-            }
-        }
+        addNet(nets[n]);
     }
-
     return true;
 }
 
+std::vector<BookshelfReader::NetRec> BookshelfReader::findNets(
+    const std::vector<std::string> &lines) {
+    std::vector<NetRec> nets;
+    bool inHeader = true;
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        const std::string stripped = stripComments(lines[i]);
+        if (stripped.empty() || (inHeader && isNetsHeader(stripped))) {
+            continue;
+        }
+        inHeader = false;
+        if (!stripped.starts_with("NetDegree")) {
+            if (!nets.empty() && nets.back().pinLines.size() < nets.back().degree) {
+                nets.back().pinLines.push_back(i);
+            }
+            continue;
+        }
+        const std::vector<std::string> tokens = tokenize(stripped);
+        const std::size_t at = skipColons(tokens, 1);
+        if (at >= tokens.size()) {
+            ktlog.warning("malformed NetDegree line {}: {}", i + 1, stripped);
+            continue;
+        }
+        NetRec &net = nets.emplace_back();
+        net.degree = std::stoull(tokens[at]);
+        net.name = at + 1 < tokens.size() ? tokens[at + 1] : "";
+    }
+    return nets;
+}
+
+void BookshelfReader::parsePins(const std::vector<std::string> &lines, NetRec &net) {
+    net.pins.reserve(net.pinLines.size());
+    for (const std::size_t i : net.pinLines) {
+        const std::string stripped = stripComments(lines[i]);
+        std::vector<std::string> tokens = tokenize(stripped);
+        if (tokens.size() < 2) {
+            continue;
+        }
+        PinRec pin;
+        try {
+            pin.isInput = tokens[1] == "I";
+            if (tokens.size() >= 5 && tokens[2] == ":") {
+                pin.offset = Point(std::stod(tokens[3]), std::stod(tokens[4]));
+            }
+        } catch (const std::exception &e) {
+            ktlog.warning("cannot parse pin line {}: {} ({})", i + 1, stripped, e.what());
+            continue;
+        }
+        pin.cellName = std::move(tokens[0]);
+        net.pins.push_back(std::move(pin));
+    }
+}
+
+void BookshelfReader::addNet(const NetRec &net) {
+    if (!db->hasNet(net.name)) {
+        const auto weight = netWeights.find(net.name);
+        (void)db->addNet(net.name, weight != netWeights.end() ? weight->second : 1.0);
+    }
+    for (const PinRec &pin : net.pins) {
+        try {
+            const Vertex &cell = db->getGraph().getCell(db->getCellId(pin.cellName));
+            (void)db->addPin(
+                pin.cellName, net.name,
+                Point(pin.offset.x + 0.5 * cell.width, pin.offset.y + 0.5 * cell.height),
+                pin.isInput);
+        } catch (const std::exception &e) {
+            ktlog.warning("cannot add pin: {}", e.what());
+        }
+    }
+}
+
 bool BookshelfReader::parsePlacementFile(const std::string &filePath) {
-    InputTextFile file(filePath);
+    GzipInputFile file(filePath);
     if (!file) {
         return true;
     }
 
     bool inHeader = true;
     std::string line;
-    while (std::getline(file.getStream(), line)) {
+    while (std::getline(file, line)) {
         std::string stripped = stripComments(line);
         if (stripped.empty())
             continue;
@@ -437,7 +407,7 @@ bool BookshelfReader::parsePlacementLine(const std::string &line) {
 }
 
 bool BookshelfReader::parseSclFile(const std::string &filePath) {
-    InputTextFile file(filePath);
+    GzipInputFile file(filePath);
     if (!file) {
         return true;
     }
@@ -446,7 +416,7 @@ bool BookshelfReader::parseSclFile(const std::string &filePath) {
     std::vector<std::string> currentRowTokens;
     bool inRow = false;
 
-    while (std::getline(file.getStream(), line)) {
+    while (std::getline(file, line)) {
         std::string stripped = stripComments(line);
         if (stripped.empty())
             continue;
@@ -473,96 +443,53 @@ bool BookshelfReader::parseSclFile(const std::string &filePath) {
     return true;
 }
 
-bool BookshelfReader::parseSclRow(const std::vector<std::string> &tokens) {
-    double coordinate = 0.0;
-    double height = 0.0;
-    double sitewidth = 1.0;
-    double sitespacing = 1.0;
-    struct SubrowSpec {
-        double originX;
-        double numSites;
-    };
-    std::vector<SubrowSpec> subrows;
-    double pendingOrigin = 0.0;
-    double pendingNumSites = 0.0;
-    bool haveOrigin = false;
-
-    for (const std::string &token : tokens) {
-        const std::vector<std::string> parts = tokenize(token);
-        if (parts.size() < 2)
+void BookshelfReader::parseSclRow(const std::vector<std::string> &lines) {
+    RowRec row;
+    for (const std::string &line : lines) {
+        const std::vector<std::string> tokens = tokenize(line);
+        const std::size_t at = skipColons(tokens, 1);
+        if (at >= tokens.size()) {
             continue;
-
-        const std::string key = [&] {
-            std::string k = parts[0];
-            for (char &ch : k) {
-                ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-            }
-            return k;
-        }();
-        std::size_t valIdx = 1;
-        while (valIdx < parts.size() && parts[valIdx] == ":") {
-            ++valIdx;
         }
-        if (valIdx >= parts.size())
-            continue;
-
         try {
-            if (key == "coordinate") {
-                coordinate = std::stod(parts[valIdx]);
-            } else if (key == "height") {
-                height = std::stod(parts[valIdx]);
-            } else if (key == "sitewidth") {
-                sitewidth = std::stod(parts[valIdx]);
-            } else if (key == "sitespacing") {
-                sitespacing = std::stod(parts[valIdx]);
-            } else if (key == "subroworigin") {
-                if (haveOrigin && pendingNumSites > 0.0) {
-                    subrows.push_back(
-                        SubrowSpec{.originX = pendingOrigin, .numSites = pendingNumSites});
-                }
-                pendingOrigin = std::stod(parts[valIdx]);
-                haveOrigin = true;
-                pendingNumSites = 0.0;
-                for (std::size_t p = 0; p + 1 < parts.size(); ++p) {
-                    if (isEqualIgnoringCase(parts[p], "numsites")) {
-                        std::size_t m = p + 1;
-                        while (m < parts.size() && parts[m] == ":") {
-                            ++m;
-                        }
-                        if (m < parts.size()) {
-                            pendingNumSites = std::stod(parts[m]);
-                        }
-                        break;
-                    }
+            const std::string &key = tokens[0];
+            if (isEqualIgnoringCase(key, "coordinate")) {
+                row.coordinate = std::stod(tokens[at]);
+            } else if (isEqualIgnoringCase(key, "height")) {
+                row.height = std::stod(tokens[at]);
+            } else if (isEqualIgnoringCase(key, "sitewidth")) {
+                row.siteWidth = std::stod(tokens[at]);
+            } else if (isEqualIgnoringCase(key, "sitespacing")) {
+                row.siteSpacing = std::stod(tokens[at]);
+            } else if (isEqualIgnoringCase(key, "subroworigin")) {
+                const double numSites = getNumSites(tokens);
+                if (numSites > 0.0) {
+                    row.subrows.push_back({.originX = std::stod(tokens[at]), .numSites = numSites});
                 }
             }
-        } catch (const std::exception &) {
+        } catch (const std::exception &e) {
+            ktlog.warning("cannot parse row line: {} ({})", line, e.what());
         }
     }
-
-    if (haveOrigin && pendingNumSites > 0.0) {
-        subrows.push_back(SubrowSpec{.originX = pendingOrigin, .numSites = pendingNumSites});
+    if (row.subrows.empty()) {
+        return;
     }
-    if (subrows.empty()) {
-        return true;
+    const std::size_t rowId =
+        db->addRow(row.coordinate, row.height, row.siteWidth, row.siteSpacing);
+    for (const SubrowRec &subrow : row.subrows) {
+        (void)db->addSubrow(rowId, subrow.originX, subrow.numSites);
     }
-    const std::size_t rowId = db->addRow(coordinate, height, sitewidth, sitespacing);
-    for (const SubrowSpec &sr : subrows) {
-        (void)db->addSubrow(rowId, sr.originX, sr.numSites);
-    }
-
-    return true;
 }
 
 bool BookshelfReader::parseWtsFile(const std::string &filePath) {
-    InputTextFile file(filePath);
+    GzipInputFile file(filePath);
     if (!file) {
         return true;
     }
 
     std::string line;
     bool inHeader = true;
-    while (std::getline(file.getStream(), line)) {
+    while (std::getline(file, line)) {
         std::string stripped = stripComments(line);
         if (stripped.empty())
             continue;
