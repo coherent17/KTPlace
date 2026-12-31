@@ -24,13 +24,13 @@ evaluator files that are already present, so it is safe to re-run.
 `bookshelf/ISPD_2005/adaptec1` is the CI smoke design.
 `bookshelf/ICCAD04/ibm01` is the CI multi-row design:
 
-* It is the only benchmark with **multi-row cells** — 120 of its 12,380 movable
-  cells are taller than a row — so it is the only design that reaches
-  `MultiRowLegalizer` at all. Every other benchmark goes through Abacus.
-* It is small and deterministic enough to assert legality on. Adaptec1's verdict
-  moves with the machine, so CI deliberately does not gate on it; `ibm01`
-  legalizes in well under a second and lands on zero overlapping pairs every
-  run, so the multi-row path can be held to its actual contract.
+* It has **cells taller than a row**: 246 of its 12,506 movable cells are macros, so
+  it goes through the macro step and the multi-row legalizer. Every `ibm` design but
+  `ibm05` has such macros; most of the ISPD 2005 designs have none and go through Abacus.
+* It is small: the whole flow takes a few seconds.
+
+CI places both designs twice. The first runs must be legal and match the contest's
+HPWL, and the second runs must write byte-identical files.
 
 ## Sources
 
@@ -66,8 +66,8 @@ the script normalises all of that away. You do not need to do it by hand.
 
 The input format is auto-detected: a directory containing a `.def`/`.def.gz`
 is read as LEF/DEF, anything else as Bookshelf. The placement is written to
-`<work-dir>/placed.pl`, and SVG frames of the solve plus an HTML gallery to
-`<work-dir>/plots/` (open `plots/index.html`).
+`<work-dir>/placed.pl`, and the animation, the final image and the convergence plot
+to `<work-dir>/plots/`.
 
 ## File formats
 
@@ -79,9 +79,9 @@ marked `/FIXED` in `.pl`. Gzipped (`.gz`) inputs are read transparently.
 ## Benchmark status
 
 [`bm_status.md`](bm_status.md) lists our HPWL, legality verdict and runtime per
-design next to published results: SimPL (IEEE TCAD 2012) on ISPD 2005, and
+design next to published results: SimPL (IEEE TCAD 2012) on ISPD 2005;
 Eh?Placer, NTUplace4dr and DREAMPlace 3.0 (ICCAD 2020) on the fenced ISPD 2015
-designs.
+designs; and Kraftwerk2 and NTUplace3 (IEEE TCAD 2008) on ICCAD04.
 
 ## ISPD 2005 contest evaluator
 

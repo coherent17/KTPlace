@@ -20,6 +20,7 @@
   <a href="#tcl-flows-and-the-console">Tcl flows</a> ·
   <a href="#desktop-gui">GUI</a> ·
   <a href="#configuration">Configuration</a> ·
+  <a href="#benchmarks">Benchmarks</a> ·
   <a href="#install-a-release">Install a release</a> ·
   <a href="docs/README.md">Documentation</a>
 </p>
@@ -57,9 +58,11 @@ everything it does, and why.
   [documentation](docs/README.md) walks through each one, from the basic math up to
   the paper's last section, and assumes only basic calculus. The shared background
   (the placement problem, the linear algebra, solving large systems, net models) is
-  written once in [Foundations](docs/foundations/README.md); the
-  [SimPL guide](docs/global-placement/simpl/README.md) is the first algorithm guide,
-  and the other stages follow.
+  written once in [Foundations](docs/foundations/README.md), and there are guides to
+  [SimPL](docs/global-placement/simpl/README.md),
+  [Kraftwerk2](docs/global-placement/kraftwerk2/README.md),
+  [Abacus](docs/legalization/abacus/README.md) and
+  [FastDP](docs/detailed-placement/fastdp/README.md).
 - **Every run can be watched.** Animations, convergence plots, routing-demand maps and
   the GUI show what each stage does to the placement, step by step.
 - **Every result is reproducible.** The same input gives a byte-identical placement on
@@ -67,13 +70,14 @@ everything it does, and why.
 
 ## Highlights
 
-- **A complete flow.** SimPL (B2B net model, look-ahead legalization), Kraftwerk2 or NTUPlace for global
-  placement, Abacus, Tetris, RippleLG or a multi-row legalizer, FastDP detailed placement, and an independent
-  legality check (overlaps, die, fences) after every stage.
-- **Fences and multi-row cells.** Region constraints from ISPD 2015 and cells taller than a row.
+- **A complete flow.** SimPL, Kraftwerk2 or NTUplace for global placement; Abacus, Tetris, RippleLG or a
+  multi-row legalizer; FastDP detailed placement; and an independent legality check (overlaps, die, fences).
+- **Macros, multi-row cells and fences.** Movable macros are legalized first and the small cells are
+  placed again around them; cells taller than a row and the fence regions of ISPD 2015 are supported.
 - **Bookshelf and LEF/DEF.** The format is detected from the directory; gzipped files are read directly.
 - **Scriptable.** Every step is a Tcl command: run a script, type into `ktplace --shell`, or use the GUI's console.
-- **Deterministic.** Two runs write byte-identical placements, and CI checks it on every change.
+- **Deterministic.** The same input gives a byte-identical placement with any number of threads, and CI
+  compares two runs on every change.
 - **Pictures built in.** An animated GIF of the run, a routing-demand GIF in step with it, a
   high-resolution final image and the SimPL convergence plot, all rendered in C++ with no external tools.
 - **Explained from first principles.** A step-by-step guide to each algorithm in [`docs/`](docs/README.md).
@@ -142,6 +146,9 @@ write_placement                ;# <work-dir>/placed.pl, or write_placement <file
 | `report_design`, `check_placement` | the design report; the legality check (returns 1 if legal) |
 | `help [command]`, `<command> -h` | list the ktplace commands, or show one command's usage |
 | `ls`, `cd`, `pwd`, `exec <command>` | file system and shell commands; `exec` returns the output |
+
+The language is a small Tcl subset: `set`, `unset`, `incr`, `expr`, `if`, `while`, `foreach`, `list`,
+`lindex`, `llength`, `lappend`, `string`, `info`, `puts`, `error` and `source`. `help` lists every command.
 
 A script with only `add_option` lines still configures the default flow, and a design directory on
 the command line is read before the script runs. The same commands work in three places:
@@ -224,7 +231,7 @@ keys and defaults are in its `*_options.h`.
 | component | key | effect (default) |
 | --- | --- | --- |
 | `flow` | `algorithm` | global placer: `simpl`, `ntuplace1` or `kraftwerk2` (`simpl`) |
-| `flow` | `legalizer` | `abacus` or `tetris` for single-row designs (`abacus`), whose designs with cells taller than a row use the multi-row legalizer; `ripplelg` legalizes mixed-cell-height designs itself |
+| `flow` | `legalizer` | `abacus`, `tetris` or `ripplelg` (`abacus`); with `abacus` or `tetris`, a design with cells taller than a row uses the multi-row legalizer instead |
 | `visualizer` | `plot` | draw anything at all: frames, GIF, final still; `0` draws nothing (`1`) |
 | `visualizer` | `anim` | record frames and assemble the GIF (`1`) |
 | `visualizer` | `anim_max_frames` | frame budget for the run (`1200`) |
@@ -240,8 +247,9 @@ keys and defaults are in its `*_options.h`.
 | `simpl` | `report_every` | a row of the convergence table (lower and upper bound, gap, overflow) every N iterations; `0` turns it off (`5`) |
 | `simpl` | `cg_every` | frame every N conjugate-gradient iterates of global placement; `0` turns them off (`0`) |
 | `simpl` | `init_cg_every` | frame every N conjugate-gradient iterates of the first initial-placement solve; `0` turns them off (`4`) |
-| `simpl` | `init_net` | initial placement net model: `star` (placement-independent star model), `b2b` (the paper's Bound2Bound), or `star_b2b` (`star`) |
-| `simpl` | `grid`, `cg_tol`, `init_iters`, `iters`, `seed`, `fences`, `density`, `alpha_base` | solver settings |
+| `simpl` | `init_net` | initial placement net model: `star` (placement-independent star model), `b2b` (the paper's Bound2Bound), or `star_b2b`, the star model and then a few Bound2Bound rounds (`star_b2b`) |
+| `simpl` | `grid` | bins across the die for look-ahead legalization; `0` picks about 5 cells per bin (`0`) |
+| `simpl` | `cg_tol`, `init_iters`, `iters`, `seed`, `fences`, `density`, `alpha_base` | solver settings |
 | `ntuplace1` | `leaf_cells`, `max_levels`, `retries`, `verbose` | partitioner settings |
 | `kraftwerk2` | `movement` | target movement per iteration, the paper's quality/runtime knob; `0` uses the average module size (`0`) |
 | `kraftwerk2` | `overlap`, `density`, `large_area` | stop below this overlap (`0.2`); target density, `0` spreads over the whole chip (`1`); large-module area in average module areas (`50`) |
@@ -251,31 +259,58 @@ keys and defaults are in its `*_options.h`.
 | `tetris` | `width_factor`, `left_factor`, `y_weight` | the patent's settings: cells are taken in order of x minus `width_factor` times their width (`0.5`); a cell's candidates start at x minus `left_factor` times the widest cell (`1`); the cost is dx² plus `y_weight` times dy² (`1`) |
 | `ripplelg` | `max_rows`, `window_width`, `window_rows`, `window_growth`, `pg_alignment`, `matching`, `delta0`, `matching_group`, `fixed_order`, `frames` | cells up to `max_rows` rows tall are legalized by RippleLG, taller ones placed first nearest-fit (`4`); initial MGL window half-width in row heights (`8`) and half-height in rows (`2`), doubled up to `window_growth` times (`8`); even-height cells on even rows (`1`); the max-displacement matching (`1`) with its tolerated displacement in rows (`4`) and group size (`128`); the fixed-row, fixed-order min-cost flow (`1`) |
 | `multirow` | `macro_rows` | cells spanning more rows than this are macros: they are legalized first; with SimPL that happens right after global placement, which then runs again with the macros held in place (`3`) |
-| `fastdp` | `window`, `wt1`, `wt2`, `max_iterations`, `min_improvement` | detailed placer: local re-ordering window (`3`), overlap penalty weights (`0.1`, `1`), iteration limit and stop threshold |
+| `fastdp` | `window`, `wt1`, `wt2`, `max_iterations`, `min_improvement` | detailed placer: local re-ordering window (`3`), overlap penalty weights (`0.1`, `1`), iteration limit (`20`) and stop threshold (`0.0002`) |
+| `fastdp` | `parallel_batch`, `refresh_candidates` | cells whose moves are searched in parallel before they are applied (`4096`); candidates looked at again when an earlier move changed a cell's surroundings (`8`) |
 
 </details>
 
 ## The algorithms
 
-Each stage follows a published paper; [`docs/`](docs/README.md) explains them from the ground up.
+Each stage follows a published paper, or a patent; the guides explain them from the ground up.
 
-| stage | algorithm |
-| --- | --- |
-| Global placement | SimPL (Kim, Lee, Markov, CACM 2013; IEEE TCAD 2012), Kraftwerk2 (Spindler, Schlichtmann, Johannes, IEEE TCAD 2008), or NTUPlace (Chen, Hsu, Jiang, Chang, ISPD 2005); [`docs/global-placement/`](docs/README.md) has step-by-step guides to SimPL and Kraftwerk2 |
-| Legalization | Abacus (Spindler, Schlichtmann, Johannes, ISPD 2008), or Tetris (D. Hill, US patent 6,370,673, 2002), and a multi-row legalizer for cells taller than a row, or RippleLG (Li, Chow, Chen, Young, Yu, DAC 2018) for mixed-cell-height designs |
-| Detailed placement | FastDP (Pan, Viswanathan, Chu, ICCAD 2005) |
-| Checking | an independent placement check (overlaps, die, fences) after every stage |
+| stage | algorithm | follows | guide |
+| --- | --- | --- | --- |
+| Global placement | SimPL (default) | Kim, Lee, Markov, IEEE TCAD 2012 and CACM 2013 | [SimPL](docs/global-placement/simpl/README.md) |
+| | Kraftwerk2 | Spindler, Schlichtmann, Johannes, IEEE TCAD 2008 | [Kraftwerk2](docs/global-placement/kraftwerk2/README.md) |
+| | NTUplace | Chen, Hsu, Jiang, Chang, ISPD 2005 | planned |
+| Legalization | Abacus (default) | Spindler, Schlichtmann, Johannes, ISPD 2008 | [Abacus](docs/legalization/abacus/README.md) |
+| | Tetris | D. Hill, US patent 6,370,673, 2002 | |
+| | RippleLG, for mixed cell heights | Li, Chow, Chen, Young, Yu, DAC 2018 | |
+| | multi-row, chosen when cells span rows | KTPlace's own | planned |
+| Detailed placement | FastDP | Pan, Viswanathan, Chu, ICCAD 2005 | [FastDP](docs/detailed-placement/fastdp/README.md) |
+
+With SimPL, a design with movable macros is placed twice: once with everything movable, then the
+macros are legalized and held in place while the small cells are placed again around them.
 
 ## Benchmarks
 
+Wirelength (HPWL, in millions) of the default flow on the ISPD 2005 contest designs, next to the
+numbers published in the SimPL paper (CACM 2013, Table 1). Lower is better. Every KTPlace result
+passes the contest's own evaluator.
+
+| design | KTPlace | SimPL | mPL6 | NTUplace3 | FastPlace3 | Capo10.5 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| adaptec1 | **76.72** | 77.42 | 77.93 | 81.82 | 78.67 | 88.14 |
+| adaptec2 | **87.19** | 91.01 | 92.04 | 88.79 | 94.06 | 100.25 |
+| adaptec3 | **203.30** | 203.84 | 214.16 | 214.83 | 214.13 | 276.80 |
+| adaptec4 | **180.19** | 184.70 | 193.89 | 195.93 | 197.50 | 231.30 |
+| bigblue1 | 95.46 | **94.66** | 96.80 | 98.41 | 96.65 | 110.92 |
+| bigblue2 | **142.14** | 145.87 | 152.34 | 151.55 | 155.75 | 162.81 |
+| bigblue3 | **327.89** | 351.55 | 344.10 | 360.66 | 365.16 | 405.40 |
+| bigblue4 | **783.61** | 790.28 | 829.44 | 866.43 | 836.20 | 1016.19 |
+| geometric mean | 1.00× | 1.02× | 1.05× | 1.07× | 1.07× | 1.22× |
+
+[`benchmark/bm_status.md`](benchmark/bm_status.md) lists every design: the fenced ISPD 2015 designs
+against DREAMPlace 3.0, and the ICCAD04 designs with movable macros, where KTPlace is still about
+15% behind Kraftwerk2's published results.
+
 ISPD 2005, ICCAD04 and ISPD 2015 are committed, gzipped, under `benchmark/bookshelf/` and
-`benchmark/lefdef/`. CI places `adaptec1` (smoke) and `ibm01` (the multi-row design).
+`benchmark/lefdef/`; the rest can be downloaded (see [benchmark/README.md](benchmark/README.md)).
+CI places `adaptec1` and `ibm01`.
 
 ```sh
 python3 benchmark/fetch_benchmarks.py            # fetch what is missing, e.g. ISPD 2006
 ```
-
-See [benchmark/README.md](benchmark/README.md).
 
 ## Building from source
 
@@ -293,8 +328,21 @@ make            # builds build/bin/ktplace
 make test       # build and run every unit suite
 make format     # clang-format the sources
 make STATIC=1   # build-static/bin/ktplace, with glibc and libstdc++ linked in too
+make docs       # preview the documentation at http://127.0.0.1:8000/KTPlace/
 source ktplace.sh   # written by the build: puts ktplace on PATH
 ```
+
+### Where things are
+
+| folder in `src/` | holds |
+| --- | --- |
+| `kt_*.cc` | the program: command line, batch run, shell, Tcl flow commands and the flow manager |
+| `datamodel/` | `ktDM`, the shared design: netlist, rows, fences, wirelength and the legality check |
+| `io/` | the Bookshelf and LEF/DEF readers and the `.pl` writer |
+| `globalPlacer/`, `legalizer/`, `detailPlacer/` | one folder per algorithm |
+| `solver/` | conjugate gradient, Poisson, network simplex and assignment solvers |
+| `visualization/`, `gui/` | the pictures; the Qt window |
+| `tcl/`, `geometry/`, `util/` | the Tcl interpreter; points, boxes and intervals; options, logging and timers |
 
 ## Install a release
 
