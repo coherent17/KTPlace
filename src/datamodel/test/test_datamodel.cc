@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <ostream>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 using namespace ktplace;
@@ -128,10 +129,6 @@ BOOST_AUTO_TEST_CASE(rejects_pins_on_unknown_vertices) {
 
 BOOST_AUTO_TEST_SUITE_END()
 
-BOOST_AUTO_TEST_SUITE(ktDM_rows_and_die)
-
-BOOST_AUTO_TEST_SUITE_END()
-
 BOOST_AUTO_TEST_SUITE(GraphOps)
 
 BOOST_AUTO_TEST_CASE(a_pin_joins_a_cell_to_a_net) {
@@ -212,7 +209,7 @@ BOOST_AUTO_TEST_SUITE(row_fences)
 
 BOOST_AUTO_TEST_CASE(a_fence_covering_the_row_becomes_member_space) {
     const std::vector<Subrow> p = splitRowByFences(
-        Interval(0.0, 100.0), Interval(0.0, 10.0), 1.0,
+        Interval(0.0, 100.0), Interval(0.0, 10.0), SiteGrid{},
         {FenceRect{.box = BBox(Point(20.0, 0.0), Point(50.0, 10.0)), .region = 0}});
     BOOST_TEST_REQUIRE(p.size() == 3u);
     BOOST_TEST(p[0].x.start == 0.0);
@@ -228,7 +225,7 @@ BOOST_AUTO_TEST_CASE(a_fence_covering_the_row_becomes_member_space) {
 
 BOOST_AUTO_TEST_CASE(a_fence_reaching_partly_into_the_row_blocks_it_for_everyone) {
     const std::vector<Subrow> p = splitRowByFences(
-        Interval(0.0, 100.0), Interval(0.0, 10.0), 1.0,
+        Interval(0.0, 100.0), Interval(0.0, 10.0), SiteGrid{},
         {FenceRect{.box = BBox(Point(60.0, 5.0), Point(70.0, 20.0)), .region = 0}});
     BOOST_TEST_REQUIRE(p.size() == 2u);
     BOOST_TEST(p[0].x.end == 60.0);
@@ -239,7 +236,7 @@ BOOST_AUTO_TEST_CASE(a_fence_reaching_partly_into_the_row_blocks_it_for_everyone
 
 BOOST_AUTO_TEST_CASE(fence_edges_off_the_site_grid_are_snapped_inward) {
     const std::vector<Subrow> p = splitRowByFences(
-        Interval(0.0, 100.0), Interval(0.0, 10.0), 1.0,
+        Interval(0.0, 100.0), Interval(0.0, 10.0), SiteGrid{},
         {FenceRect{.box = BBox(Point(20.5, 0.0), Point(49.5, 10.0)), .region = 3}});
     BOOST_TEST_REQUIRE(p.size() == 3u);
     BOOST_TEST(p[0].x.end == 20.0);
@@ -251,7 +248,7 @@ BOOST_AUTO_TEST_CASE(fence_edges_off_the_site_grid_are_snapped_inward) {
 
 BOOST_AUTO_TEST_CASE(adjacent_rectangles_of_one_region_merge_and_rows_without_fences_pass_through) {
     const std::vector<Subrow> p = splitRowByFences(
-        Interval(0.0, 100.0), Interval(0.0, 10.0), 1.0,
+        Interval(0.0, 100.0), Interval(0.0, 10.0), SiteGrid{},
         {FenceRect{.box = BBox(Point(10.0, 0.0), Point(30.0, 10.0)), .region = 1},
          FenceRect{.box = BBox(Point(30.0, 0.0), Point(40.0, 50.0)), .region = 1}});
     BOOST_TEST_REQUIRE(p.size() == 3u);
@@ -259,7 +256,7 @@ BOOST_AUTO_TEST_CASE(adjacent_rectangles_of_one_region_merge_and_rows_without_fe
     BOOST_TEST(p[1].x.end == 40.0);
     BOOST_TEST(p[1].region == 1);
     const std::vector<Subrow> q = splitRowByFences(
-        Interval(0.0, 100.0), Interval(200.0, 210.0), 1.0,
+        Interval(0.0, 100.0), Interval(200.0, 210.0), SiteGrid{},
         {FenceRect{.box = BBox(Point(10.0, 0.0), Point(30.0, 10.0)), .region = 1}});
     BOOST_TEST_REQUIRE(q.size() == 1u);
     BOOST_TEST(q[0].x.start == 0.0);
@@ -323,21 +320,70 @@ BOOST_AUTO_TEST_CASE(a_net_on_one_line_still_adds_its_whole_unit) {
     BOOST_TEST(total == 1.0, boost::test_tools::tolerance(1e-4));
 }
 
-BOOST_AUTO_TEST_CASE(overlap_with_the_far_end_of_a_wide_cell_is_a_defect) {
-    ktplace::ktDM db;
-    const std::size_t row = db.addRow(0.0, 10.0, 1.0, 1.0);
-    (void)db.addSubrow(row, 0.0, 200.0);
-    const std::size_t wide = db.addCell("wide", 100.0, 10.0);
-    const std::size_t small = db.addCell("small", 1.0, 10.0);
-    db.setCellPosition(wide, ktplace::Point(0.0, 0.0));
-    db.setCellPosition(small, ktplace::Point(90.0, 0.0));
-    const auto defects = db.getDefects();
-    BOOST_REQUIRE(defects.size() == 1u);
-    BOOST_TEST(defects.front().what == "overlapping cell pairs");
-    BOOST_TEST(defects.front().count == 1u);
+BOOST_AUTO_TEST_SUITE_END()
 
-    db.setCellPosition(small, ktplace::Point(100.0, 0.0));
+BOOST_AUTO_TEST_SUITE(legality)
+
+namespace {
+
+struct TwoRows {
+    TwoRows() {
+        for (const double y : {0.0, 10.0}) {
+            (void)db.addSubrow(db.addRow(y, 10.0, 1.0, 1.0), 0.0, 200.0);
+        }
+    }
+
+    void add(const std::string &name, double width, double height, const Point &position) {
+        db.setCellPosition(db.addCell(name, width, height), position);
+    }
+
+    [[nodiscard]] std::string getOnlyDefect() const {
+        const std::vector<ktDM::Defect> defects = db.getDefects();
+        return defects.size() == 1 && defects.front().count == 1 ? defects.front().what
+                                                                 : std::to_string(defects.size());
+    }
+
+    ktDM db;
+};
+
+}  // namespace
+
+BOOST_FIXTURE_TEST_CASE(overlap_with_the_far_end_of_a_wide_cell_is_a_defect, TwoRows) {
+    add("wide", 100.0, 10.0, Point(0.0, 0.0));
+    add("small", 1.0, 10.0, Point(90.0, 0.0));
+    BOOST_TEST(getOnlyDefect() == "overlapping cell pairs");
+    db.setCellPosition("small", Point(100.0, 0.0));
     BOOST_TEST(db.getDefects().empty());
+}
+
+BOOST_FIXTURE_TEST_CASE(a_cell_must_stand_on_a_row_and_a_site, TwoRows) {
+    add("tall", 4.0, 20.0, Point(10.0, 0.0));
+    add("small", 4.0, 10.0, Point(20.0, 10.0));
+    BOOST_TEST(db.getDefects().empty());
+    db.setCellPosition("small", Point(20.5, 10.0));
+    BOOST_TEST(getOnlyDefect() == "cells off their site");
+    db.setCellPosition("small", Point(20.0, 4.0));
+    BOOST_TEST(getOnlyDefect() == "cells off their row");
+}
+
+BOOST_FIXTURE_TEST_CASE(rows_at_one_height_are_joined, TwoRows) {
+    (void)db.addSubrow(db.addRow(0.0, 10.0, 1.0, 1.0), 300.0, 50.0);
+    const std::vector<Row> rows = db.getFencedRows();
+    BOOST_TEST_REQUIRE(rows.size() == 2u);
+    BOOST_TEST_REQUIRE(rows.front().subrows.size() == 2u);
+    BOOST_TEST(rows.front().subrows.back().x.start == 300.0);
+    add("small", 4.0, 10.0, Point(320.0, 0.0));
+    BOOST_TEST(db.getDefects().empty());
+}
+
+BOOST_AUTO_TEST_CASE(sites_follow_the_origin_and_pitch_of_their_row) {
+    const SiteGrid sites{.origin = 0.5, .pitch = 2.0};
+    BOOST_TEST(sites.getSiteAtOrAfter(3.0) == 4.5);
+    BOOST_TEST(sites.getSiteAtOrBefore(4.0) == 2.5);
+    BOOST_TEST(sites.getNearestSite(3.6) == 4.5);
+    BOOST_TEST(sites.getRoom(Interval(1.0, 9.0)) == 6.0);
+    BOOST_TEST(sites.getFittingSite(100.0, 3.0, Interval(1.0, 9.0)).value() == 4.5);
+    BOOST_TEST(!sites.getFittingSite(100.0, 9.0, Interval(1.0, 9.0)).has_value());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

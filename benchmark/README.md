@@ -22,11 +22,11 @@ evaluator files that are already present, so it is safe to re-run.
 ## The CI designs: `adaptec1` and `ibm01`
 
 `bookshelf/ISPD_2005/adaptec1` is the CI smoke design.
-`bookshelf/ICCAD04/ibm01` is the CI multi-row design:
+`bookshelf/ICCAD04/ibm01` is the CI design with movable macros:
 
-* It has **cells taller than a row**: 246 of its 12,506 movable cells are macros, so
-  it goes through the macro step and the multi-row legalizer. Every `ibm` design but
-  `ibm05` has such macros; most of the ISPD 2005 designs have none and go through Abacus.
+* 246 of its 12,506 movable cells are **macros**, so the flow places and legalizes them
+  before the small cells. Every `ibm` design but `ibm05` has such macros; most of the
+  ISPD 2005 designs have none.
 * It is small: the whole flow takes a few seconds.
 
 CI places both designs twice. The first runs must be legal and match the contest's

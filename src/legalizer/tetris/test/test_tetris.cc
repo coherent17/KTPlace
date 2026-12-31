@@ -6,12 +6,10 @@
 #include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
 #include "legalizer/tetris/tetris.h"
-#include "util/kt_configMgr.h"
 
 #include <boost/test/unit_test.hpp>
-#include <cmath>
 #include <string>
-#include <vector>
+#include <utility>
 
 using namespace ktplace;
 
@@ -26,74 +24,35 @@ void addRows(ktDM &db, int count, double width) {
     }
 }
 
-std::size_t addCell(ktDM &db, const std::string &name, double width, Point position) {
+std::size_t addCell(ktDM &db, const std::string &name, double width, const Point &position) {
     const std::size_t id = db.addCell(name, width, rowHeight);
     db.setCellPosition(id, position);
     return id;
 }
 
-std::vector<std::size_t> addCells(ktDM &db, const std::string &prefix, int n, Point position) {
-    std::vector<std::size_t> ids;
-    for (int i = 0; i < n; ++i) {
-        ids.push_back(addCell(db, prefix + std::to_string(i), 1.0, position));
+void addCells(ktDM &db, const std::string &prefix, int count, const Point &position) {
+    for (int i = 0; i < count; ++i) {
+        (void)addCell(db, prefix + std::to_string(i), 1.0, position);
     }
-    return ids;
 }
 
 void legalize(ktDM &db, const TetrisOptions &options = {}) {
     db.setSolution(tetris::runTetris(db, options));
 }
 
-double getWidth(const ktDM &db, std::size_t id) {
-    return db.getGraph().getCell(id).width;
-}
-
-bool isOnRowAndSite(const ktDM &db, std::size_t id, int rows, double rowWidth) {
-    const auto [x, y] = db.getCellPosition(id);
-    const double row = std::round(y / rowHeight);
-    return std::abs(y - row * rowHeight) < 1e-9 && row >= 0.0 && row < rows &&
-           std::abs(x - std::round(x)) < 1e-9 && x > -1e-9 &&
-           x + getWidth(db, id) < rowWidth + 1e-9;
-}
-
-std::size_t getOverlappingPairs(const ktDM &db) {
-    std::size_t pairs = 0;
-    for (std::size_t a = 0; a < db.getNumCells(); ++a) {
-        for (std::size_t b = a + 1; b < db.getNumCells(); ++b) {
-            const auto [ax, ay] = db.getCellPosition(a);
-            const auto [bx, by] = db.getCellPosition(b);
-            const bool apart =
-                ax + getWidth(db, a) <= bx + 1e-9 || bx + getWidth(db, b) <= ax + 1e-9;
-            pairs += !apart && std::abs(ay - by) < rowHeight - 1e-9;
-        }
-    }
-    return pairs;
-}
-
-struct ScopedOption {
-    ScopedOption(Component component, std::string key, OptionValue value) {
-        ConfigMgr::getInstance().set(component, std::move(key), std::move(value));
-    }
-    ~ScopedOption() {
-        ConfigMgr::getInstance().clear();
-    }
-    ScopedOption(const ScopedOption &) = delete;
-    ScopedOption &operator=(const ScopedOption &) = delete;
-};
-
 }  // namespace
 
 BOOST_AUTO_TEST_SUITE(ktplace_tetris)
 
-BOOST_AUTO_TEST_CASE(a_clump_lands_on_rows_and_sites_without_overlap) {
+BOOST_AUTO_TEST_CASE(a_pile_of_cells_on_a_fixed_macro_becomes_legal) {
     ktDM db;
     addRows(db, 10, 100.0);
-    const auto cells = addCells(db, "c", 60, Point(50.3, 47.0));
+    const std::size_t macro = db.addCell("macro", 20.0, 3.0 * rowHeight);
+    db.setCellPosition(macro, Point(40.0, 30.0));
+    db.setCellFixed(macro, true);
+    addCells(db, "c", 60, Point(50.3, 47.0));
     legalize(db);
-    for (const std::size_t id : cells) {
-        BOOST_TEST(isOnRowAndSite(db, id, 10, 100.0), "cell " << id << " is off a row or site");
-    }
-    BOOST_TEST(getOverlappingPairs(db) == 0u);
+    BOOST_TEST(db.getDefects().empty());
 }
 
 BOOST_AUTO_TEST_CASE(wider_cells_go_first_and_take_the_left_most_vacant_site) {
@@ -116,101 +75,66 @@ BOOST_AUTO_TEST_CASE(placed_cells_never_move) {
     BOOST_TEST(db.getCellPosition(second).x == 10.0);
 }
 
-BOOST_AUTO_TEST_CASE(a_fixed_macro_is_treated_like_a_placed_cell) {
-    ktDM db;
-    addRows(db, 3, 60.0);
-    const std::size_t macro = db.addCell("macro", 20.0, 3.0 * rowHeight);
-    db.setCellPosition(macro, Point(20.0, 0.0));
-    db.setCellFixed(macro, true);
-    const auto cells = addCells(db, "c", 30, Point(30.0, 10.0));
-    legalize(db);
-    BOOST_TEST(getOverlappingPairs(db) == 0u);
-    for (const std::size_t id : cells) {
-        const double x = db.getCellPosition(id).x;
-        BOOST_TEST((x + 1.0 <= 20.0 + 1e-9 || x >= 40.0 - 1e-9),
-                   "cell " << id << " is on the macro");
-    }
-}
-
-BOOST_AUTO_TEST_CASE(a_cell_past_every_boundary_takes_the_nearest_free_site) {
+BOOST_AUTO_TEST_CASE(cells_past_every_boundary_take_the_nearest_free_sites) {
     ktDM db;
     addRows(db, 1, 20.0);
-    const auto cells = addCells(db, "c", 10, Point(19.0, 0.0));
+    addCells(db, "c", 10, Point(19.0, 0.0));
     legalize(db);
-    BOOST_TEST(getOverlappingPairs(db) == 0u);
-    for (const std::size_t id : cells) {
-        BOOST_TEST(isOnRowAndSite(db, id, 1, 20.0));
-        BOOST_TEST(db.getCellPosition(id).x >= 10.0, "cell " << id << " was sent too far left");
+    BOOST_TEST(db.getDefects().empty());
+    for (std::size_t c = 0; c < db.getNumCells(); ++c) {
+        BOOST_TEST(db.getCellPosition(c).x >= 10.0, "cell " << c << " was sent too far left");
     }
 }
 
 BOOST_AUTO_TEST_CASE(a_full_row_leaves_the_extra_cell_where_it_was) {
     ktDM db;
     addRows(db, 1, 10.0);
-    const auto cells = addCells(db, "c", 11, Point(3.5, 0.0));
+    addCells(db, "c", 11, Point(3.5, 0.0));
     legalize(db);
-    std::size_t onRow = 0;
-    for (const std::size_t id : cells) {
-        onRow += isOnRowAndSite(db, id, 1, 10.0) ? 1 : 0;
-    }
-    BOOST_TEST(onRow == 10u);
-    BOOST_TEST(db.getCellPosition(cells.back()).x == 3.5);
+    BOOST_TEST(db.getCellPosition("c10").x == 3.5);
+    BOOST_TEST_REQUIRE(db.getDefects().size() == 2u);
+    BOOST_TEST(db.getDefects().back().what == "cells off their site");
+    BOOST_TEST(db.getDefects().back().count == 1u);
 }
 
 BOOST_AUTO_TEST_CASE(y_weight_trades_rows_against_sliding) {
-    const auto rowOfLast = [](double yWeight) {
+    const auto getRowOfLast = [](double yWeight) {
         ktDM db;
         addRows(db, 3, 40.0);
-        (void)addCells(db, "c", 12, Point(10.0, 10.0));
+        addCells(db, "c", 12, Point(10.0, 10.0));
         legalize(db, TetrisOptions{.yWeight = yWeight});
-        return db.getCellPosition(db.getNumCells() - 1).y;
+        return db.getCellPosition("c11").y;
     };
-    BOOST_TEST(rowOfLast(1000.0) == 10.0);
-    BOOST_TEST(rowOfLast(0.001) != 10.0);
+    BOOST_TEST(getRowOfLast(1000.0) == 10.0);
+    BOOST_TEST(getRowOfLast(0.001) != 10.0);
 }
 
-BOOST_AUTO_TEST_CASE(members_are_placed_inside_their_fence) {
+BOOST_AUTO_TEST_CASE(every_cell_ends_on_its_side_of_a_fence) {
     ktDM db;
     addRows(db, 10, 100.0);
-    const auto members = addCells(db, "m", 20, Point(90.0, 85.0));
-    const auto others = addCells(db, "o", 20, Point(30.0, 30.0));
-    ConstraintMgr mgr;
-    const int region = mgr.addRegion("f0", {Point(20.0, 20.0), Point(50.0, 60.0)});
-    (void)mgr.assignByPrefix(region, "m", db.getGraph());
-    db.setConstraints(std::move(mgr));
+    addCells(db, "m", 20, Point(90.0, 85.0));
+    addCells(db, "o", 20, Point(30.0, 30.0));
+    ConstraintMgr fences;
+    const int region = fences.addRegion("f0", {Point(20.0, 20.0), Point(50.0, 60.0)});
+    (void)fences.assignByPrefix(region, "m", db.getGraph());
+    db.setConstraints(std::move(fences));
     legalize(db);
-    for (const std::size_t id : members) {
-        const auto [x, y] = db.getCellPosition(id);
-        BOOST_TEST((x >= 20.0 - 1e-9 && x + 1.0 <= 50.0 + 1e-9 && y >= 20.0 - 1e-9 &&
-                    y + rowHeight <= 60.0 + 1e-9),
-                   "member " << id << " is outside its fence");
-    }
-    for (const std::size_t id : others) {
-        const auto [x, y] = db.getCellPosition(id);
-        BOOST_TEST(!(x < 50.0 - 1e-9 && x + 1.0 > 20.0 + 1e-9 && y < 60.0 - 1e-9 &&
-                     y + rowHeight > 20.0 + 1e-9),
-                   "non-member " << id << " is inside the fence");
-    }
+    BOOST_TEST(db.getDefects().empty());
 }
 
-BOOST_AUTO_TEST_CASE(frame_count_is_tetris_own_option) {
-    const auto framesOffered = [] {
+BOOST_AUTO_TEST_CASE(frames_follow_their_option) {
+    for (const std::size_t between : {0, 5}) {
         ktDM db;
         addRows(db, 10, 100.0);
-        (void)addCells(db, "c", 30, Point(30.0, 30.0));
-        std::size_t frames = 0;
-        (void)tetris::runTetris(db, loadOptions<TetrisOptions>(),
-                                {.onFrame = [&frames](const Solution &, const FrameInfo &) {
-                                    ++frames;
+        addCells(db, "c", 30, Point(30.0, 30.0));
+        TetrisOptions options;
+        options.frames = between;
+        std::size_t offered = 0;
+        (void)tetris::runTetris(db, options, {.onFrame = [&](const Solution &, const FrameInfo &) {
+                                    ++offered;
                                 }});
-        return frames;
-    };
-    {
-        const ScopedOption none(Component::Tetris, "frames", OptionValue{0});
-        BOOST_TEST(framesOffered() == 2u);
+        BOOST_TEST(offered == 2 + between);
     }
-    const ScopedOption five(Component::Tetris, "frames", OptionValue{5});
-    BOOST_TEST(framesOffered() == 2u + 5u);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

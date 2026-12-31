@@ -1,22 +1,26 @@
 #include "globalPlacer/simpl/simpl.h"
 
+#include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
+#include "datamodel/kt_graph.h"
+#include "datamodel/kt_rows.h"
+#include "datamodel/kt_solution.h"
+#include "geometry/kt_geometry.h"
 #include "globalPlacer/simpl/simpl_grid.h"
 #include "globalPlacer/simpl/simpl_linearSystem.h"
 #include "globalPlacer/simpl/simpl_lookAheadLegalizer.h"
+#include "globalPlacer/simpl/simpl_options.h"
 #include "solver/kt_conjugateGradient.h"
 #include "util/kt_log.h"
 #include "util/kt_reportTable.h"
 #include "util/kt_scopedTimer.h"
 
 #include <algorithm>
-#include <cmath>
-#include <cstdint>
+#include <cstddef>
 #include <format>
+#include <iterator>
 #include <limits>
-#include <numeric>
 #include <random>
-#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -25,86 +29,57 @@ namespace ktplace::simpl {
 
 namespace {
 
-std::string getFrameStep(std::size_t n) {
-    std::string s = std::to_string(n);
-    return std::string(s.size() < 4 ? 4 - s.size() : 0, '0') + s;
-}
-
-enum class NetModel { Star, Bound2Bound };
-
-struct InitialRounds {
-    std::size_t accepted = 0;
-    std::size_t framed = 0;
+struct Bounds {
+    Solution lower;
+    Solution upper;
 };
 
-struct Convergence {
+class Convergence {
+public:
+    explicit Convergence(const SimplOptions &options) : opts(options) {}
+
+    [[nodiscard]] bool isReachedAfter(std::size_t iterations, double gap, double upperHpwl) {
+        if (iterations == opts.gapReferenceIter) {
+            gapReference = gap;
+        }
+        stalledFor = upperHpwl < bestUpper ? 0 : stalledFor + 1;
+        bestUpper = std::min(bestUpper, upperHpwl);
+        const double relativeGap =
+            gapReference > 0.0 ? gap / gapReference : std::numeric_limits<double>::max();
+        return iterations > opts.gapReferenceIter &&
+               (relativeGap < opts.gapTightFrac ||
+                (relativeGap <= opts.gapRelaxedFrac && stalledFor >= opts.stallIters));
+    }
+
+private:
+    const SimplOptions &opts;
     double gapReference = 0.0;
     double bestUpper = std::numeric_limits<double>::max();
     std::size_t stalledFor = 0;
-
-    bool update(std::size_t iteration, double gap, double upperHpwl, const SimplOptions &opts);
 };
-
-std::string getScientific(double value) {
-    return std::format("{:.6e}", value);
-}
-
-struct Stats {
-    std::size_t initIters = 0;
-    std::size_t globalIters = 0;
-
-    double hpwlSeed = 0.0;
-    double hpwlInit = 0.0;
-    double hpwlLower = 0.0;
-    double hpwlFinal = 0.0;
-    double gap = 0.0;
-
-    double overflowLower = 0.0;
-    double overflowFinal = 0.0;
-
-    std::size_t fenceRegions = 0;
-    std::size_t fenceViolations = 0;
-};
-
-void report(const Stats &res) {
-    ReportTable table("SimPL solver results");
-    table.setHeaders({"metric", "initial", "final"});
-    table.addRow({"HPWL", getScientific(res.hpwlSeed), getScientific(res.hpwlFinal)});
-    table.addRow({"lower bound", "", getScientific(res.hpwlLower)});
-    table.addRow({"gap", "", getScientific(res.gap)});
-    table.addRow({"scaled overflow (lower)", "", getScientific(res.overflowLower)});
-    table.addRow({"scaled overflow (final)", "", getScientific(res.overflowFinal)});
-    table.addRow({"init iterations", "", std::to_string(res.initIters)});
-    table.addRow({"global iterations", "", std::to_string(res.globalIters)});
-    if (res.fenceRegions > 0) {
-        table.addRow({"fence regions", "", std::to_string(res.fenceRegions)});
-        table.addRow({"fence violations", "", std::to_string(res.fenceViolations)});
-    }
-    table.emit();
-}
 
 }  // namespace
 
 class SimplPlacer {
 public:
-    SimplPlacer(const ktDM &database, const SimplOptions &options, const ProgressHooks &callbacks)
-        : db(database), opts(options), hooks(callbacks) {}
+    SimplPlacer(const ktDM &database, const SimplOptions &options, const ProgressHooks &callbacks);
 
-    Stats run();
-
-    [[nodiscard]] const Solution &getSolution() const {
-        return solution;
-    }
+    [[nodiscard]] Solution run();
+    [[nodiscard]] Solution resume();
 
 private:
-    Solution getInitialPlacement();
-    void initialRounds(Solution &lower, NetModel model, InitialRounds &rounds);
-    Solution getGlobalPlacement(Solution &lower);
-    void finish(const Solution &lower, const Solution &upper);
-
-    void buildLegalizers();
     void measureAverageCell();
+    void buildLegalizers();
+
+    [[nodiscard]] Solution getInitialPlacement();
     void seedUniform(Solution &placement) const;
+
+    [[nodiscard]] Bounds place(Solution lower, std::size_t firstIteration,
+                               std::size_t endIteration);
+    void solve(Solution &placement, const std::string &phase, std::size_t round,
+               std::size_t frameEvery);
+    void lookAheadLegalize(Solution &placement) const;
+    void enforceFences(Solution &placement) const;
 
     [[nodiscard]] LinearSystems getLinearSystems(double springFloor) {
         return {.netlist = netlist,
@@ -113,37 +88,53 @@ private:
                 .floorX = springFloor * averageWidth,
                 .floorY = springFloor * averageHeight};
     }
-    void solve(Solution &placement, const std::string &tag, const std::string &label,
-               std::size_t frameEvery);
-
     [[nodiscard]] double getOverflow(const Solution &placement) const;
-    void lookAheadLegalize(Solution &placement) const;
-
-    void enforceFences(Solution &placement) const;
-
+    void report(const Solution &lower, const Solution &upper) const;
     void writeFrame(const std::string &series, const Solution &placement, const std::string &note,
-                    std::size_t step, std::size_t total) const;
+                    std::size_t step) const;
 
     const ktDM &db;
     const SimplOptions &opts;
     const ProgressHooks &hooks;
     const Graph &graph = db.getGraph();
     const ConstraintMgr &fences = db.getConstraints();
+    const bool hasFences = opts.fences && fences.getNumRegions() > 0;
+    const BBox die = db.getPlacementDieBox();
     const Netlist netlist{graph, db.getMovableCells()};
     const std::vector<std::size_t> &movable = netlist.movable;
-    Solution solution = db.getSolution();
-    Stats result;
 
-    SparseSystem sysX;
-    SparseSystem sysY;
     double averageWidth = 1.0;
     double averageHeight = 1.0;
-
     std::vector<LookAheadLegalizer> legalizers;
-    const BBox die = db.getPlacementDieBox();
+    SparseSystem sysX;
+    SparseSystem sysY;
     std::vector<double> starX;
     std::vector<double> starY;
 };
+
+SimplPlacer::SimplPlacer(const ktDM &database, const SimplOptions &options,
+                         const ProgressHooks &callbacks)
+    : db(database), opts(options), hooks(callbacks) {
+    const ScopedTimer timer("simpl-setup");
+    measureAverageCell();
+    buildLegalizers();
+}
+
+Solution SimplPlacer::run() {
+    return movable.empty() ? db.getSolution()
+                           : place(getInitialPlacement(), 0, opts.maxIters).upper;
+}
+
+Solution SimplPlacer::resume() {
+    if (movable.empty()) {
+        return db.getSolution();
+    }
+    const std::size_t numIters = std::min(opts.resumedIters, opts.maxIters);
+    Solution lower =
+        place(db.getSolution(), opts.resumedIteration, opts.resumedIteration + numIters).lower;
+    enforceFences(lower);
+    return lower;
+}
 
 void SimplPlacer::measureAverageCell() {
     double widthSum = 0.0;
@@ -162,8 +153,8 @@ void SimplPlacer::buildLegalizers() {
     for (Row &row : openRows) {
         row.subrows = getFreeSubrows(row, obstacles, 0.0);
     }
-    const bool hasFences = result.fenceRegions > 0;
-    for (int region = noRegion; region < static_cast<int>(result.fenceRegions); ++region) {
+    const int numRegions = hasFences ? static_cast<int>(fences.getNumRegions()) : 0;
+    for (int region = noRegion; region < numRegions; ++region) {
         std::vector<std::size_t> cells;
         std::ranges::copy_if(movable, std::back_inserter(cells), [&](std::size_t c) {
             return !hasFences || db.getRegionOf(c) == region;
@@ -182,8 +173,51 @@ void SimplPlacer::buildLegalizers() {
             }
         }
         const BBox area = region == noRegion ? die : fences.getRegion(region)->bounds;
-        legalizers.emplace_back(db, std::move(cells), std::move(freeRows), area, opts);
+        legalizers.emplace_back(db, cells, std::move(freeRows), area, opts);
     }
+}
+
+Solution SimplPlacer::getInitialPlacement() {
+    Solution lower = db.getSolution();
+    seedUniform(lower);
+    writeFrame("LSS_init_seed", lower, "Initial placement - random seed", 0);
+
+    std::size_t rounds = 0;
+    double bestHpwl = std::numeric_limits<double>::max();
+    const auto improve = [&](auto buildSystems) {
+        for (std::size_t round = 0; round < opts.initMaxIters; ++round) {
+            const ScopedTimer timer("simpl-init");
+            Solution next = lower;
+            buildSystems(next);
+            solve(next, "initial", rounds, rounds == 0 ? opts.initCgEvery : 0);
+            const double hpwl = db.getHpwl(next);
+            ktlog.trace("initial round {}: hpwl {:.6e}", rounds, hpwl);
+            if (hpwl >= bestHpwl) {
+                return;
+            }
+            bestHpwl = hpwl;
+            lower = std::move(next);
+            ++rounds;
+            writeFrame("LSS_init", lower, std::format("Initial placement - round {}", rounds),
+                       rounds);
+        }
+    };
+
+    LinearSystems systems = getLinearSystems(opts.initialSpringFloor);
+    if (opts.initialNetModel != "b2b") {
+        const std::size_t numStars = systems.buildStar(lower) - movable.size();
+        starX.assign(numStars, die.getCenter().x);
+        starY.assign(numStars, die.getCenter().y);
+        improve([](const Solution &) {});
+        starX.clear();
+        starY.clear();
+    }
+    if (opts.initialNetModel != "star") {
+        improve([&systems](const Solution &placement) {
+            systems.buildB2B(placement, 0.0, placement);
+        });
+    }
+    return lower;
 }
 
 void SimplPlacer::seedUniform(Solution &placement) const {
@@ -198,7 +232,69 @@ void SimplPlacer::seedUniform(Solution &placement) const {
     }
 }
 
-void SimplPlacer::solve(Solution &placement, const std::string &tag, const std::string &label,
+Bounds SimplPlacer::place(Solution lower, std::size_t firstIteration, std::size_t endIteration) {
+    Solution upper;
+    std::vector<BoundsPoint> bounds;
+    Convergence convergence(opts);
+    ReportTable table("convergence");
+    table.setHeaders({"iteration", "lower bound", "upper bound", "gap", "overflow"});
+    for (std::size_t it = firstIteration;; ++it) {
+        {
+            const ScopedTimer timer("simpl-legalize");
+            upper = lower;
+            lookAheadLegalize(upper);
+        }
+        const double lowerHpwl = db.getHpwl(lower);
+        const double upperHpwl = db.getHpwl(upper);
+        const double gap = upperHpwl - lowerHpwl;
+        bounds.push_back({.upper = upperHpwl, .lower = lowerHpwl});
+        ktlog.trace("iter {:3d}: lower {:.6e} upper {:.6e} gap {:.4e}", it, lowerHpwl, upperHpwl,
+                    gap);
+        if (opts.traceEvery > 0 && it % opts.traceEvery == 0) {
+            if (opts.traceSeries != "lal") {
+                writeFrame("LSS", lower,
+                           std::format("Linear system solve (lower bound) - iteration {}", it), it);
+            }
+            if (opts.traceSeries != "lss") {
+                writeFrame("LAL", upper,
+                           std::format("Look-ahead legalization (upper bound) - iteration {}", it),
+                           it);
+            }
+        }
+
+        const bool isLast =
+            convergence.isReachedAfter(it + 1, gap, upperHpwl) || it + 1 >= endIteration;
+        if (opts.reportEvery > 0 && (it % opts.reportEvery == 0 || isLast)) {
+            table.addRow({std::to_string(it), std::format("{:.6e}", lowerHpwl),
+                          std::format("{:.6e}", upperHpwl), std::format("{:.6e}", gap),
+                          std::format("{:.4f}", getOverflow(upper))});
+        }
+        if (isLast) {
+            break;
+        }
+
+        {
+            const ScopedTimer timer("simpl-build");
+            getLinearSystems(opts.springFloor)
+                .buildB2B(lower, opts.alphaBase * static_cast<double>(it + 1), upper);
+        }
+        {
+            const ScopedTimer timer("simpl-solve");
+            solve(lower, "global", it, opts.cgEvery);
+        }
+    }
+
+    if (opts.reportEvery > 0) {
+        table.emit();
+    }
+    if (hooks.onBounds) {
+        hooks.onBounds(bounds);
+    }
+    report(lower, upper);
+    return {.lower = std::move(lower), .upper = std::move(upper)};
+}
+
+void SimplPlacer::solve(Solution &placement, const std::string &phase, std::size_t round,
                         std::size_t frameEvery) {
     const std::size_t m = movable.size();
     std::vector<double> x(m);
@@ -218,28 +314,19 @@ void SimplPlacer::solve(Solution &placement, const std::string &tag, const std::
     const auto observe = [&](std::size_t iterate, const solver::Residuals &residuals, bool last) {
         if (frameEvery > 0 && (iterate % frameEvery == 0 || last)) {
             moveCells();
-            writeFrame("cg_" + tag, placement,
-                       std::format("{} - CG iterate {}, residual {:.1e}", label, iterate,
-                                   std::max(residuals.x, residuals.y)),
-                       iterate, opts.cgMaxIter);
+            writeFrame(std::format("CG_{}{:04}", phase, round), placement,
+                       std::format("CG iterate {} of {} round {}, residual {:.1e}", iterate, phase,
+                                   round, std::max(residuals.x, residuals.y)),
+                       iterate);
         }
     };
     const solver::Residuals residuals =
         solver::solveBothAxes(sysX, x, sysY, y, opts.cgTol, opts.cgMaxIter, observe);
-    ktlog.trace("  cg {}: residual x {:.3e} y {:.3e}", tag, residuals.x, residuals.y);
+    ktlog.trace("  {} round {}: residual x {:.3e} y {:.3e}", phase, round, residuals.x,
+                residuals.y);
     moveCells();
     starX.assign(x.begin() + static_cast<std::ptrdiff_t>(m), x.end());
     starY.assign(y.begin() + static_cast<std::ptrdiff_t>(m), y.end());
-}
-
-double SimplPlacer::getOverflow(const Solution &placement) const {
-    double excess = 0.0;
-    double available = 0.0;
-    for (const LookAheadLegalizer &legalizer : legalizers) {
-        excess += legalizer.getExcessArea(placement);
-        available += legalizer.getGrid().totalAvail;
-    }
-    return available > 0.0 ? excess / available : 0.0;
 }
 
 void SimplPlacer::lookAheadLegalize(Solution &placement) const {
@@ -250,7 +337,7 @@ void SimplPlacer::lookAheadLegalize(Solution &placement) const {
 }
 
 void SimplPlacer::enforceFences(Solution &placement) const {
-    if (result.fenceRegions == 0) {
+    if (!hasFences) {
         return;
     }
     for (const std::size_t c : movable) {
@@ -266,8 +353,28 @@ void SimplPlacer::enforceFences(Solution &placement) const {
     }
 }
 
+double SimplPlacer::getOverflow(const Solution &placement) const {
+    double excess = 0.0;
+    double available = 0.0;
+    for (const LookAheadLegalizer &legalizer : legalizers) {
+        excess += legalizer.getExcessArea(placement);
+        available += legalizer.getGrid().totalAvail;
+    }
+    return available > 0.0 ? excess / available : 0.0;
+}
+
+void SimplPlacer::report(const Solution &lower, const Solution &upper) const {
+    ReportTable table("SimPL results");
+    table.setHeaders({"metric", "lower bound", "upper bound"});
+    table.addRow({"HPWL", std::format("{:.6e}", db.getHpwl(lower)),
+                  std::format("{:.6e}", db.getHpwl(upper))});
+    table.addRow({"scaled overflow", std::format("{:.6e}", getOverflow(lower)),
+                  std::format("{:.6e}", getOverflow(upper))});
+    table.emit();
+}
+
 void SimplPlacer::writeFrame(const std::string &series, const Solution &placement,
-                             const std::string &note, std::size_t step, std::size_t total) const {
+                             const std::string &note, std::size_t step) const {
     if (!hooks.onFrame) {
         return;
     }
@@ -275,202 +382,18 @@ void SimplPlacer::writeFrame(const std::string &series, const Solution &placemen
     info.note = note;
     info.series = series;
     info.step = step;
-    info.numSteps = total;
     info.hpwl = db.getHpwl(placement);
     info.overflow = getOverflow(placement);
     info.mandatory = true;
     hooks.onFrame(placement, info);
 }
 
-Stats SimplPlacer::run() {
-    if (movable.empty()) {
-        return result;
-    }
-    {
-        ScopedTimer setup("simpl-setup");
-        result.fenceRegions = opts.fences ? fences.getNumRegions() : 0;
-        measureAverageCell();
-        buildLegalizers();
-    }
-    Solution lower = getInitialPlacement();
-    Solution upper = getGlobalPlacement(lower);
-    finish(lower, upper);
-    return result;
-}
-
-Solution SimplPlacer::getInitialPlacement() {
-    Solution lower = solution;
-    seedUniform(lower);
-    result.hpwlSeed = db.getHpwl(lower);
-    const BinGrid &grid = legalizers.front().getGrid();
-    ktlog.echo("grid {}x{}, available area {:.4g}, density limit g = {:.2f}, seed {} (HPWL {:.6e})",
-               grid.nx, grid.ny, grid.totalAvail, opts.getDensityLimit(), opts.seed,
-               result.hpwlSeed);
-    writeFrame("LSS_init_seed", lower, "Initial placement - random seed", 0, 0);
-
-    result.hpwlInit = result.hpwlSeed;
-    InitialRounds rounds;
-    if (opts.initialNetModel != "b2b") {
-        initialRounds(lower, NetModel::Star, rounds);
-    }
-    if (opts.initialNetModel != "star") {
-        initialRounds(lower, NetModel::Bound2Bound, rounds);
-    }
-    if (rounds.accepted > 0 && rounds.framed != rounds.accepted) {
-        writeFrame("LSS_init", lower, std::format("Initial placement - round {}", rounds.accepted),
-                   rounds.accepted, 0);
-    }
-    return lower;
-}
-
-void SimplPlacer::initialRounds(Solution &lower, NetModel model, InitialRounds &rounds) {
-    const bool star = model == NetModel::Star;
-    if (star) {
-        ScopedTimer timer("simpl-init");
-        const std::size_t numStars =
-            getLinearSystems(opts.initialSpringFloor).buildStar(lower) - movable.size();
-        starX.assign(numStars, die.getCenter().x);
-        starY.assign(numStars, die.getCenter().y);
-    }
-    for (std::size_t round = 0; round < opts.initMaxIters; ++round) {
-        ScopedTimer timer("simpl-init");
-        Solution next = lower;
-        if (!star) {
-            getLinearSystems(opts.initialSpringFloor).buildB2B(next, 0.0, next);
-        }
-        solve(next, "init" + getFrameStep(result.initIters), "Initial placement",
-              result.initIters == 0 ? opts.initCgEvery : 0);
-        const double roundHpwl = db.getHpwl(next);
-        ktlog.trace("init iter {:2d} ({}): hpwl {:.6e}", result.initIters, star ? "star" : "b2b",
-                    roundHpwl);
-        ++result.initIters;
-        const bool first = star && round == 0;
-        if (!first && !(roundHpwl < result.hpwlInit)) {
-            break;
-        }
-        lower = std::move(next);
-        result.hpwlInit = roundHpwl;
-        rounds.accepted = result.initIters;
-        if ((rounds.accepted & (rounds.accepted - 1)) == 0) {
-            rounds.framed = rounds.accepted;
-            writeFrame("LSS_init", lower,
-                       std::format("Initial placement - round {}", rounds.accepted),
-                       rounds.accepted, 0);
-        }
-    }
-    starX.clear();
-    starY.clear();
-}
-
-bool Convergence::update(std::size_t iteration, double gap, double upperHpwl,
-                         const SimplOptions &opts) {
-    if (iteration == opts.gapReferenceIter) {
-        gapReference = gap;
-    }
-    stalledFor = upperHpwl < bestUpper ? 0 : stalledFor + 1;
-    bestUpper = std::min(bestUpper, upperHpwl);
-    const bool upperStalled = stalledFor >= opts.stallIters;
-    return iteration > opts.gapReferenceIter && gapReference > 0.0 &&
-           (gap < opts.gapTightFrac * gapReference ||
-            (gap <= opts.gapRelaxedFrac * gapReference && upperStalled));
-}
-
-Solution SimplPlacer::getGlobalPlacement(Solution &lower) {
-    Solution upper;
-    std::vector<BoundsPoint> bounds;
-    Convergence convergence;
-    ReportTable convergenceTable("convergence");
-    convergenceTable.setHeaders({"iteration", "lower bound", "upper bound", "gap", "overflow"});
-    for (std::size_t it = 0; it < opts.maxIters; ++it) {
-        result.globalIters = it + 1;
-        {
-            ScopedTimer timer("simpl-legalize");
-            upper = lower;
-            lookAheadLegalize(upper);
-        }
-
-        const double upperHpwl = db.getHpwl(upper);
-        const double lowerHpwl = db.getHpwl(lower);
-        const double gap = upperHpwl - lowerHpwl;
-        const double upperOverflow = getOverflow(upper);
-        bounds.push_back({.upper = upperHpwl, .lower = lowerHpwl});
-        ktlog.trace("iter {:3d}: lower {:.6e} upper {:.6e} gap {:.4e} overflow {:.4f} -> {:.4f}",
-                    it, lowerHpwl, upperHpwl, gap, getOverflow(lower), upperOverflow);
-        if (opts.traceEvery > 0 && it % opts.traceEvery == 0) {
-            if (opts.traceSeries != "lal") {
-                writeFrame("LSS", lower,
-                           std::format("Linear system solve (lower bound) - iteration {}", it), it,
-                           0);
-            }
-            if (opts.traceSeries != "lss") {
-                writeFrame("LAL", upper,
-                           std::format("Look-ahead legalization (upper bound) - iteration {}", it),
-                           it, 0);
-            }
-        }
-
-        const bool converged = convergence.update(it + 1, gap, upperHpwl, opts);
-        if (opts.reportEvery > 0 &&
-            (it % opts.reportEvery == 0 || converged || it + 1 == opts.maxIters)) {
-            convergenceTable.addRow({std::to_string(it), std::format("{:.6e}", lowerHpwl),
-                                     std::format("{:.6e}", upperHpwl), std::format("{:.6e}", gap),
-                                     std::format("{:.4f}", upperOverflow)});
-        }
-        if (converged) {
-            ktlog.trace("converged at iteration {}: gap {:.4e}, reference {:.4e}", it, gap,
-                        convergence.gapReference);
-            break;
-        }
-
-        const double alpha = opts.alphaBase * (1.0 + static_cast<double>(it));
-        {
-            ScopedTimer timer("simpl-build");
-            getLinearSystems(opts.springFloor).buildB2B(lower, alpha, upper);
-        }
-        {
-            ScopedTimer timer("simpl-solve");
-            solve(lower, "g" + getFrameStep(it), std::format("Iteration {}", it), opts.cgEvery);
-        }
-    }
-
-    if (opts.reportEvery > 0) {
-        convergenceTable.emit();
-    }
-    if (upper.x.empty()) {
-        upper = lower;
-        enforceFences(upper);
-    }
-    if (hooks.onBounds) {
-        hooks.onBounds(bounds);
-    }
-    return upper;
-}
-
-void SimplPlacer::finish(const Solution &lower, const Solution &upper) {
-    result.hpwlFinal = db.getHpwl(upper);
-    result.hpwlLower = db.getHpwl(lower);
-    result.gap = result.hpwlFinal - result.hpwlLower;
-    result.overflowLower = getOverflow(lower);
-    result.overflowFinal = getOverflow(upper);
-    if (result.fenceRegions > 0) {
-        result.fenceViolations =
-            static_cast<std::size_t>(std::ranges::count_if(movable, [&](std::size_t c) {
-                return !fences.contains(graph.getCell(c).regionId, upper.getPosition(c));
-            }));
-    }
-    solution = upper;
-
-    writeFrame("FINAL_LAL", upper, "Result - look-ahead legalized placement", result.globalIters,
-               std::max<std::size_t>(result.globalIters, 1));
-}
-
 Solution runSimpl(const ktDM &db, const SimplOptions &options, const ProgressHooks &hooks) {
-    if (!options.fences) {
-        ktlog.echo("SimPL: fence enforcement disabled by 'add_option simpl fences 0'");
-    }
-    SimplPlacer placer(db, options, hooks);
-    report(placer.run());
-    return placer.getSolution();
+    return SimplPlacer(db, options, hooks).run();
+}
+
+Solution resumeSimpl(const ktDM &db, const SimplOptions &options, const ProgressHooks &hooks) {
+    return SimplPlacer(db, options, hooks).resume();
 }
 
 }  // namespace ktplace::simpl

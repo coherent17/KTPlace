@@ -15,7 +15,7 @@
 #include <cstddef>
 #include <format>
 #include <limits>
-#include <numeric>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -35,7 +35,7 @@ struct Segment {
 struct RowTrack {
     double y = 0.0;
     double height = 0.0;
-    double sitePitch = 1.0;
+    SiteGrid sites;
     std::vector<Segment> segments;
 };
 
@@ -57,10 +57,6 @@ struct Stats {
     double hpwlAfter = 0.0;
     double seconds = 0.0;
 };
-
-double snapUp(double x, double pitch) {
-    return std::ceil(x / pitch - eps) * pitch;
-}
 
 void report(const Stats &s) {
     ReportTable t("Legalization (Tetris)");
@@ -124,10 +120,8 @@ std::vector<RowTrack> TetrisLegalizer::buildRows() const {
     std::vector<RowTrack> out;
     const std::vector<BBox> fixedBoxes = db.getFixedCellBoxes();
     for (const Row &info : db.getFencedRows()) {
-        RowTrack track;
-        track.y = info.coordinate;
-        track.height = info.height;
-        track.sitePitch = info.sitePitch > 0.0 ? info.sitePitch : 1.0;
+        RowTrack track{
+            .y = info.coordinate, .height = info.height, .sites = info.sites, .segments = {}};
         for (const Subrow &open : getFreeSubrows(info, fixedBoxes, eps)) {
             track.segments.push_back({.x = open.x, .region = open.region, .gaps = {open.x}});
         }
@@ -135,7 +129,6 @@ std::vector<RowTrack> TetrisLegalizer::buildRows() const {
             out.push_back(std::move(track));
         }
     }
-    std::ranges::stable_sort(out, {}, &RowTrack::y);
     return out;
 }
 
@@ -182,7 +175,7 @@ void TetrisLegalizer::tryRow(std::size_t row, std::size_t cell, double boundary,
         }
         auto gap = std::ranges::upper_bound(segment.gaps, boundary, {}, &Interval::end);
         for (; gap != segment.gaps.end(); ++gap) {
-            const double x = snapUp(std::max(gap->start, boundary), track.sitePitch);
+            const double x = track.sites.getSiteAtOrAfter(std::max(gap->start, boundary));
             if (x + graph.getCell(cell).width > gap->end + eps) {
                 continue;
             }
@@ -203,7 +196,6 @@ void TetrisLegalizer::tryRow(std::size_t row, std::size_t cell, double boundary,
 void TetrisLegalizer::tryNearest(std::size_t row, std::size_t cell, double rowCost,
                                  Candidate &best) const {
     const RowTrack &track = rows[row];
-    const double pitch = track.sitePitch;
     const int region = db.getRegionOf(cell);
     for (std::size_t s = 0; s < track.segments.size(); ++s) {
         const Segment &segment = track.segments[s];
@@ -211,18 +203,15 @@ void TetrisLegalizer::tryNearest(std::size_t row, std::size_t cell, double rowCo
             continue;
         }
         for (std::size_t g = 0; g < segment.gaps.size(); ++g) {
-            const Interval &gap = segment.gaps[g];
-            const double lo = snapUp(gap.start, pitch);
-            const double hi =
-                std::floor((gap.end - graph.getCell(cell).width) / pitch + eps) * pitch;
-            if (hi < lo - eps) {
+            const std::optional<double> x = track.sites.getFittingSite(
+                target.x[cell], graph.getCell(cell).width, segment.gaps[g]);
+            if (!x) {
                 continue;
             }
-            const double x = std::clamp(std::round(target.x[cell] / pitch) * pitch, lo, hi);
-            const double dx = x - target.x[cell];
+            const double dx = *x - target.x[cell];
             const double cost = dx * dx + rowCost;
             if (cost < best.cost) {
-                best = Candidate{.cost = cost, .row = row, .segment = s, .gap = g, .x = x};
+                best = Candidate{.cost = cost, .row = row, .segment = s, .gap = g, .x = *x};
             }
         }
     }

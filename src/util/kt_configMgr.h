@@ -22,7 +22,6 @@ enum class Component : std::uint8_t {
     NtuPlace1,
     Kraftwerk2,
     Abacus,
-    MultiRow,
     Tetris,
     RippleLg,
     FastDp,
@@ -30,9 +29,9 @@ enum class Component : std::uint8_t {
     Flow
 };
 
-inline constexpr std::array<std::string_view, 10> componentNames{
-    "simpl",  "ntuplace1", "kraftwerk2", "abacus",     "multirow",
-    "tetris", "ripplelg",  "fastdp",     "visualizer", "flow"};
+inline constexpr std::array<std::string_view, 9> componentNames{
+    "simpl",    "ntuplace1", "kraftwerk2", "abacus", "tetris",
+    "ripplelg", "fastdp",    "visualizer", "flow"};
 
 static_assert(componentNames.size() == std::to_underlying(Component::Flow) + 1);
 
@@ -215,11 +214,14 @@ struct FlowOptions {
 
     std::string algorithm = "simpl";
     std::string legalizer = "abacus";
+    std::size_t macroRows = 3;
+    double mixedSizeShare = 0.05;
 
     static constexpr auto getConfigurableOptions() {
         return std::tuple{
             option("algorithm", &FlowOptions::algorithm),
             option("legalizer", &FlowOptions::legalizer),
+            option("macro_rows", &FlowOptions::macroRows),
         };
     }
 };

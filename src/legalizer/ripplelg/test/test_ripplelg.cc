@@ -5,13 +5,10 @@
 
 #include "datamodel/kt_dm.h"
 #include "legalizer/ripplelg/ripplelg.h"
-#include "util/kt_configMgr.h"
 
 #include <boost/test/unit_test.hpp>
-#include <cmath>
 #include <cstdint>
 #include <string>
-#include <vector>
 
 using namespace ktplace;
 
@@ -49,22 +46,6 @@ void legalize(ktDM &db) {
     db.setSolution(ripplelg::runRipplelg(db, RipplelgOptions{}));
 }
 
-std::size_t getOverlaps(const ktDM &db) {
-    std::size_t overlaps = 0;
-    for (std::size_t a = 0; a < db.getNumCells(); ++a) {
-        for (std::size_t b = a + 1; b < db.getNumCells(); ++b) {
-            const Vertex &ca = db.getGraph().getCell(a);
-            const Vertex &cb = db.getGraph().getCell(b);
-            const Point pa = db.getCellPosition(a);
-            const Point pb = db.getCellPosition(b);
-            const bool apart = pa.x + ca.width <= pb.x + 1e-9 || pb.x + cb.width <= pa.x + 1e-9 ||
-                               pa.y + ca.height <= pb.y + 1e-9 || pb.y + cb.height <= pa.y + 1e-9;
-            overlaps += apart ? 0 : 1;
-        }
-    }
-    return overlaps;
-}
-
 }  // namespace
 
 BOOST_AUTO_TEST_SUITE(ktplace_ripplelg)
@@ -73,17 +54,10 @@ BOOST_AUTO_TEST_CASE(a_mixed_height_clump_becomes_legal) {
     ktDM db;
     makeMixedClump(db);
     legalize(db);
-    BOOST_TEST(getOverlaps(db) == 0u);
     BOOST_TEST(db.getDefects().empty());
-    for (std::size_t c = 0; c < db.getNumCells(); ++c) {
-        const Point p = db.getCellPosition(c);
-        const double row = p.y / rowHeight;
-        BOOST_TEST(std::abs(row - std::round(row)) < 1e-9);
-        BOOST_TEST(std::abs(p.x - std::round(p.x)) < 1e-9);
-        if (db.getGraph().getCell(c).height > 1.5 * rowHeight) {
-            BOOST_TEST(static_cast<long>(std::round(row)) % 2 == 0,
-                       "double-height cell " << c << " off the P/G parity");
-        }
+    for (const std::size_t c : db.getCellsTallerThan(1)) {
+        const auto row = static_cast<long>(db.getCellPosition(c).y / rowHeight);
+        BOOST_TEST(row % 2 == 0, "double-height cell " << c << " off the P/G parity");
     }
 }
 
@@ -94,9 +68,7 @@ BOOST_AUTO_TEST_CASE(legalization_is_deterministic) {
     ktDM second;
     makeMixedClump(second);
     legalize(second);
-    for (std::size_t c = 0; c < first.getNumCells(); ++c) {
-        BOOST_TEST((first.getCellPosition(c) == second.getCellPosition(c)));
-    }
+    BOOST_TEST((first.getSolution() == second.getSolution()));
 }
 
 BOOST_AUTO_TEST_CASE(every_stage_offers_a_frame) {

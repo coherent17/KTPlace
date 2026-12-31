@@ -7,12 +7,12 @@
 #include "globalPlacer/simpl/simpl_options.h"
 
 #include <cstddef>
-#include <span>
 #include <vector>
 
 namespace ktplace::simpl {
 
 struct Piece {
+    std::size_t cell = 0;
     Point offset;
     double width = 0.0;
     double height = 0.0;
@@ -27,7 +27,7 @@ struct Piece {
 
 class LookAheadLegalizer {
 public:
-    LookAheadLegalizer(const ktDM &db, std::vector<std::size_t> cells,
+    LookAheadLegalizer(const ktDM &db, const std::vector<std::size_t> &cells,
                        std::vector<FreeSpace::Row> freeRows, const BBox &area,
                        const SimplOptions &options);
 
@@ -41,19 +41,12 @@ public:
 private:
     class Pass;
 
-    void cutIntoPieces(const ktDM &db);
+    void cutIntoPieces(const ktDM &db, const std::vector<std::size_t> &cells);
     void buildGrid(const BBox &area);
-
-    [[nodiscard]] std::span<const Piece> getPiecesOf(std::size_t index) const {
-        return std::span(pieces).subspan(firstPiece[index],
-                                         firstPiece[index + 1] - firstPiece[index]);
-    }
 
     const Graph &graph;
     const SimplOptions &opts;
     BBox die;
-    std::vector<std::size_t> cells;
-    std::vector<std::size_t> firstPiece;
     std::vector<Piece> pieces;
     FreeSpace freeSpace;
     BinGrid grid;

@@ -152,7 +152,7 @@ jobs:
           test "$(wc -l < out/adaptec1-a/placed.pl)" -eq 211447
           # Spreading must reduce the overflow; loose because the parallel CG moves
           # the last digits between machines.
-          final=$(awk -F'|' '/scaled overflow \(final\)/ {gsub(/ /, "", $4); print $4}' "$log")
+          final=$(awk -F'|' '/scaled overflow/ {gsub(/ /, "", $4); print $4}' "$log")
           echo "final scaled overflow: $final"
           test -n "$final"
           awk -v v="$final" 'BEGIN { exit !(v < 0.5) }'
@@ -167,19 +167,19 @@ jobs:
           echo "official HPWL $official, ktplace HPWL $logged"
           awk -v a="$official" -v b="$logged" 'BEGIN { d = a - b; if (d < 0) d = -d; exit !(d <= 1e-6 * a) }'
 
-      - name: ibm01 multi-row checks
-        # 246 of ibm01's 12,506 movable cells are taller than a row, so it goes
-        # through the macro step and the multi-row legalizer.
+      - name: ibm01 macro checks
+        # 246 of ibm01's 12,506 movable cells are macros. They are placed twice: first
+        # among themselves, then at the start of legalization, before Abacus places
+        # the other 12,260 cells.
         run: |
           set -euo pipefail
           log=ibm01-a.log
           grep -q "Loaded: 12752 cells (246 terminals), 14111 nets, 50566 pins, 144 rows" "$log"
           test "$(grep -c 'Placement completed successfully' "$log")" -eq 1
           test "$(wc -l < out/ibm01-a/placed.pl)" -eq 12752
-          grep -q "multi-row legalization (246 cell(s) taller than a row)" "$log"
-          test "$(awk -F'|' '/^\| cells placed/ {gsub(/ /,"",$3); print $3}' "$log")" -eq 12506
+          test "$(grep -c "246 of 246 cell(s) taller than a row placed" "$log")" -eq 2
+          test "$(awk -F'|' '/^\| cells placed/ {gsub(/ /,"",$3); print $3}' "$log")" -eq 12260
           test "$(awk -F'|' '/^\| cells unplaced/ {gsub(/ /,"",$3); print $3}' "$log")" -eq 0
-          test "$(awk -F'|' '/^\| of those, placed/ {gsub(/ /,"",$3); print $3}' "$log")" -eq 246
           test "$(grep -c 'verdict *| *PASS' "$log")" -eq 2
           test "$(grep -c 'verdict *| *FAIL' "$log" || true)" -eq 0
 

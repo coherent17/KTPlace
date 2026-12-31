@@ -28,7 +28,9 @@
 #include <cstdint>
 #include <filesystem>
 #include <format>
+#include <functional>
 #include <memory>
+#include <numeric>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -59,21 +61,28 @@ struct AlgorithmEntry {
     Solution (*run)(const ktDM &db, const ProgressHooks &hooks) = nullptr;
     std::string_view frameName = {};
     std::string_view frameDirectory = {};
+    bool runsAgainAroundMacros = false;
     bool placesTallCells = false;
-    bool needsLegalMacros = false;
 };
+
+constexpr AlgorithmEntry kraftwerk2Placer{.name = "kraftwerk2",
+                                          .run = run<kraftwerk2::runKraftwerk2, Kraftwerk2Options>,
+                                          .frameName = "kraftwerk2",
+                                          .frameDirectory = "kraftwerk2"};
+
+constexpr AlgorithmEntry simplAroundMacros{.name = "simpl",
+                                           .run = run<simpl::resumeSimpl, SimplOptions>,
+                                           .frameName = "simpl",
+                                           .frameDirectory = "simpl"};
 
 constexpr std::array globalPlacers{
     AlgorithmEntry{.name = "simpl",
                    .run = run<simpl::runSimpl, SimplOptions>,
                    .frameName = "simpl",
                    .frameDirectory = "simpl",
-                   .needsLegalMacros = true},
+                   .runsAgainAroundMacros = true},
     AlgorithmEntry{.name = "ntuplace1", .run = run<ntuplace1::runNtuplace1, Ntuplace1Options>},
-    AlgorithmEntry{.name = "kraftwerk2",
-                   .run = run<kraftwerk2::runKraftwerk2, Kraftwerk2Options>,
-                   .frameName = "kraftwerk2",
-                   .frameDirectory = "kraftwerk2"},
+    kraftwerk2Placer,
 };
 
 constexpr std::array legalizers{
@@ -87,11 +96,6 @@ constexpr std::array legalizers{
                    .frameName = "legalize_ripple",
                    .placesTallCells = true},
 };
-
-constexpr AlgorithmEntry multiRowLegalizer{.name = "multirow",
-                                           .run = run<multirow::runMultiRow, MultiRowOptions>,
-                                           .frameName = "legalize_multi",
-                                           .placesTallCells = true};
 
 constexpr AlgorithmEntry detailedPlacer{
     .name = "fastdp", .run = run<fastdp::runFastdp, FastdpOptions>, .frameName = "detailplace"};
@@ -112,6 +116,12 @@ const AlgorithmEntry &getChosen(std::span<const AlgorithmEntry> entries, std::st
         ktlog.fatal("unknown {} '{}'; expected {}", kind, name, getNameList(entries));
     }
     return *found;
+}
+
+double getTotalArea(const Graph &graph, const std::vector<std::size_t> &cells) {
+    return std::accumulate(cells.begin(), cells.end(), 0.0, [&graph](double sum, std::size_t c) {
+        return sum + graph.getCell(c).getArea();
+    });
 }
 
 class CellsHeldFixed {
@@ -207,10 +217,10 @@ private:
     void loadDesign(const std::string &dirPath);
     void runScript();
     void runGlobalPlacement();
-    void placeAroundMacros(const std::vector<std::size_t> &macros);
     void runLegalization();
     void runDetailedPlacement();
     void chooseAlgorithms();
+    void runStage(std::string_view name, const std::function<void()> &work);
     void run(const AlgorithmEntry &algorithm);
     void savePlacement(const std::string &outputPath) const;
     void drawPictures();
@@ -472,55 +482,61 @@ void FlowMgr::Impl::run(const AlgorithmEntry &algorithm) {
     db->setSolution(algorithm.run(*db, hooks));
 }
 
-void FlowMgr::Impl::runGlobalPlacement() {
-    const ScopedTimer timer("global placement", true);
-    plots.prepare(options.getPlotDir());
-    run(*globalPlacer);
-    commit("global placement");
-    if (!globalPlacer->needsLegalMacros) {
-        return;
+void FlowMgr::Impl::runStage(std::string_view name, const std::function<void()> &work) {
+    {
+        const ScopedTimer timer(std::string(name), true);
+        work();
     }
-    const std::vector<std::size_t> macros =
-        multirow::getMacros(*db, loadOptions<MultiRowOptions>());
-    if (!macros.empty()) {
-        placeAroundMacros(macros);
-    }
+    commit(name);
 }
 
-void FlowMgr::Impl::placeAroundMacros(const std::vector<std::size_t> &macros) {
-    {
-        const ScopedTimer timer("macro legalization", true);
+void FlowMgr::Impl::runGlobalPlacement() {
+    plots.prepare(options.getPlotDir());
+    const auto flow = loadOptions<FlowOptions>();
+    const std::vector<std::size_t> macros = globalPlacer->runsAgainAroundMacros
+                                                ? db->getCellsTallerThan(flow.macroRows)
+                                                : std::vector<std::size_t>{};
+    const bool isMixedSize =
+        getTotalArea(db->getGraph(), macros) >
+        flow.mixedSizeShare * getTotalArea(db->getGraph(), db->getMovableCells());
+    runStage("global placement", [&] {
+        run(isMixedSize ? kraftwerk2Placer : *globalPlacer);
+    });
+    if (macros.empty()) {
+        return;
+    }
+    runStage("macro legalization", [&] {
         ktlog.beginStep("macros");
-        db->setSolution(multirow::legalizeMacros(*db, loadOptions<MultiRowOptions>()));
-        commit("macro legalization");
-    }
-    const ScopedTimer timer("placement around macros", true);
-    {
+        db->setSolution(multirow::placeTallCells(*db, macros));
+    });
+    runStage("placement around macros", [&] {
         const CellsHeldFixed held(*db, macros);
-        run(*globalPlacer);
-    }
-    commit("placement around macros");
+        run(simplAroundMacros);
+    });
 }
 
 void FlowMgr::Impl::runLegalization() {
-    const ScopedTimer timer("legalization", true);
     plots.prepare(options.getPlotDir());
     plots.releaseHeldFrames();
-    const bool needsMultiRow = !legalizer->placesTallCells && db->getMultiRowCells() > 0;
-    if (needsMultiRow && legalizer->name == "tetris") {
-        ktlog.echo("Tetris places cells of one row height only; using the multi-row legalizer");
-    }
-    run(needsMultiRow ? multiRowLegalizer : *legalizer);
+    runStage("legalization", [this] {
+        const std::vector<std::size_t> tallCells =
+            legalizer->placesTallCells ? std::vector<std::size_t>{} : db->getCellsTallerThan(1);
+        if (!tallCells.empty()) {
+            ktlog.beginStep("tall cells");
+            db->setSolution(multirow::placeTallCells(*db, tallCells));
+        }
+        const CellsHeldFixed held(*db, tallCells);
+        run(*legalizer);
+    });
     db->checkPlacement();
-    commit("legalization");
 }
 
 void FlowMgr::Impl::runDetailedPlacement() {
-    const ScopedTimer timer("detailed placement", true);
     plots.prepare(options.getPlotDir());
-    run(detailedPlacer);
+    runStage("detailed placement", [this] {
+        run(detailedPlacer);
+    });
     db->checkPlacement();
-    commit("detailed placement");
 }
 
 void FlowMgr::Impl::savePlacement(const std::string &outputPath) const {

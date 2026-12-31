@@ -33,6 +33,8 @@ struct SimplOptions {
     double gapRelaxedFrac = 0.25;
     double gapTightFrac = 0.05;
     std::size_t stallIters = 6;
+    std::size_t resumedIteration = 20;
+    std::size_t resumedIters = 40;
     std::size_t cgMaxIter = 60;
     std::size_t traceEvery = 2;
     std::string traceSeries = "lss";

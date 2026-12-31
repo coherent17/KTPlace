@@ -85,43 +85,36 @@ private:
     std::vector<Window> batch;
 };
 
-LookAheadLegalizer::LookAheadLegalizer(const ktDM &db, std::vector<std::size_t> cellsToSpread,
+LookAheadLegalizer::LookAheadLegalizer(const ktDM &db, const std::vector<std::size_t> &cells,
                                        std::vector<FreeSpace::Row> freeRows, const BBox &area,
                                        const SimplOptions &options)
     : graph(db.getGraph()),
       opts(options),
       die(db.getPlacementDieBox()),
-      cells(std::move(cellsToSpread)),
       freeSpace{.rows = std::move(freeRows)} {
-    cutIntoPieces(db);
+    cutIntoPieces(db, cells);
     buildGrid(area);
 }
 
-void LookAheadLegalizer::cutIntoPieces(const ktDM &db) {
-    const double macroHeight = db.getMacroHeight();
-    const double pieceSide = opts.macroPieceRows * db.getRowHeight();
-    const auto getCount = [pieceSide](double size) {
-        return static_cast<std::size_t>(std::max(1.0, std::ceil(size / pieceSide)));
-    };
+void LookAheadLegalizer::cutIntoPieces(const ktDM &db, const std::vector<std::size_t> &cells) {
+    const double rowHeight = db.getRowHeight();
+    const double pieceSide = opts.macroPieceRows * rowHeight;
     pieces.reserve(cells.size());
-    firstPiece.reserve(cells.size() + 1);
-    firstPiece.push_back(0);
     for (const std::size_t c : cells) {
         const Vertex &cell = graph.getCell(c);
-        const bool isMacro = cell.height > macroHeight;
-        const std::size_t columns = isMacro ? getCount(cell.width) : 1;
-        const std::size_t rows = isMacro ? getCount(cell.height) : 1;
-        const double width = cell.width / static_cast<double>(columns);
-        const double height = cell.height / static_cast<double>(rows);
-        for (std::size_t row = 0; row < rows; ++row) {
-            for (std::size_t column = 0; column < columns; ++column) {
-                pieces.push_back({.offset = Point(static_cast<double>(column) * width,
-                                                  static_cast<double>(row) * height),
+        const bool isTall = getRowSpan(cell.height, rowHeight) > 1;
+        const int columns = isTall ? static_cast<int>(std::ceil(cell.width / pieceSide)) : 1;
+        const int rows = isTall ? static_cast<int>(std::ceil(cell.height / pieceSide)) : 1;
+        const double width = cell.width / columns;
+        const double height = cell.height / rows;
+        for (int row = 0; row < rows; ++row) {
+            for (int column = 0; column < columns; ++column) {
+                pieces.push_back({.cell = c,
+                                  .offset = Point(column * width, row * height),
                                   .width = width,
                                   .height = height});
             }
         }
-        firstPiece.push_back(pieces.size());
     }
 }
 
@@ -154,13 +147,10 @@ void LookAheadLegalizer::buildGrid(const BBox &area) {
 
 double LookAheadLegalizer::getExcessArea(const Solution &placement) const {
     std::vector<double> occupied(grid.size(), 0.0);
-    for (std::size_t i = 0; i < cells.size(); ++i) {
-        const Point position = placement.getPosition(cells[i]);
-        for (const Piece &piece : getPiecesOf(i)) {
-            const Point centre(position.x + piece.offset.x + 0.5 * piece.width,
-                               position.y + piece.offset.y + 0.5 * piece.height);
-            occupied[grid.getBinOf(centre)] += piece.getArea();
-        }
+    for (const Piece &piece : pieces) {
+        const Point centre(placement.x[piece.cell] + piece.offset.x + 0.5 * piece.width,
+                           placement.y[piece.cell] + piece.offset.y + 0.5 * piece.height);
+        occupied[grid.getBinOf(centre)] += piece.getArea();
     }
     double excess = 0.0;
     for (std::size_t bin = 0; bin < occupied.size(); ++bin) {
@@ -184,33 +174,29 @@ LookAheadLegalizer::Pass::Pass(const LookAheadLegalizer &owner, const Solution &
       occupied(grid.size(), 0.0),
       largestSize(grid.size()),
       piecesInBin(grid.size()) {
-    for (std::size_t i = 0; i < legalizer.cells.size(); ++i) {
-        const Point position = placement.getPosition(legalizer.cells[i]);
-        for (std::size_t p = legalizer.firstPiece[i]; p < legalizer.firstPiece[i + 1]; ++p) {
-            pieceX[p] = position.x + pieces[p].offset.x;
-            pieceY[p] = position.y + pieces[p].offset.y;
-            addToBin(static_cast<std::uint32_t>(p));
-        }
+    for (std::uint32_t i = 0; i < pieces.size(); ++i) {
+        pieceX[i] = placement.x[pieces[i].cell] + pieces[i].offset.x;
+        pieceY[i] = placement.y[pieces[i].cell] + pieces[i].offset.y;
+        addToBin(i);
     }
 }
 
 void LookAheadLegalizer::Pass::writeTo(Solution &placement) const {
-    const BBox &die = legalizer.die;
-    for (std::size_t i = 0; i < legalizer.cells.size(); ++i) {
-        const std::size_t c = legalizer.cells[i];
-        const std::size_t first = legalizer.firstPiece[i];
-        const std::size_t last = legalizer.firstPiece[i + 1];
+    const Interval dieX = legalizer.die.getX();
+    const Interval dieY = legalizer.die.getY();
+    for (std::size_t first = 0, last = 0; first < pieces.size(); first = last) {
+        const std::size_t c = pieces[first].cell;
         Point sum;
-        for (std::size_t p = first; p < last; ++p) {
-            sum.x += pieceX[p] - pieces[p].offset.x;
-            sum.y += pieceY[p] - pieces[p].offset.y;
+        for (; last < pieces.size() && pieces[last].cell == c; ++last) {
+            sum.x += pieceX[last] - pieces[last].offset.x;
+            sum.y += pieceY[last] - pieces[last].offset.y;
         }
         const Vertex &cell = legalizer.graph.getCell(c);
         const auto count = static_cast<double>(last - first);
-        placement.x[c] = std::clamp(sum.x / count, die.lowerLeft.x,
-                                    std::max(die.lowerLeft.x, die.upperRight.x - cell.width));
-        placement.y[c] = std::clamp(sum.y / count, die.lowerLeft.y,
-                                    std::max(die.lowerLeft.y, die.upperRight.y - cell.height));
+        placement.x[c] =
+            std::clamp(sum.x / count, dieX.start, std::max(dieX.start, dieX.end - cell.width));
+        placement.y[c] =
+            std::clamp(sum.y / count, dieY.start, std::max(dieY.start, dieY.end - cell.height));
     }
 }
 
@@ -406,10 +392,10 @@ void LookAheadLegalizer::Pass::spreadByArea(std::span<const KeyedPiece> sorted, 
     std::vector<double> &position = vertical ? pieceX : pieceY;
     double before = 0.0;
     for (const KeyedPiece &keyed : sorted) {
-        const Piece &piece = pieces[keyed.id];
-        const double size = piece.getSize(vertical);
-        const double centre = getPositionAt(room, span, before + 0.5 * piece.getArea(), totalArea);
-        before += piece.getArea();
+        const double area = pieces[keyed.id].getArea();
+        const double size = pieces[keyed.id].getSize(vertical);
+        const double centre = getPositionAt(room, span, before + 0.5 * area, totalArea);
+        before += area;
         position[keyed.id] =
             std::clamp(centre - 0.5 * size, span.start, std::max(span.start, span.end - size));
     }

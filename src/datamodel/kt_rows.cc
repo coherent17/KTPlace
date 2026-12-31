@@ -5,8 +5,8 @@
 
 namespace ktplace {
 
-std::vector<Subrow> splitRowByFences(const Interval &row, const Interval &band, double grid,
-                                     const std::vector<FenceRect> &rects) {
+std::vector<Subrow> splitRowByFences(const Interval &row, const Interval &band,
+                                     const SiteGrid &sites, const std::vector<FenceRect> &rects) {
     constexpr double eps = 1e-9;
     constexpr int blocked = -2;
     struct Span {
@@ -51,12 +51,6 @@ std::vector<Subrow> splitRowByFences(const Interval &row, const Interval &band, 
         }
         return label;
     };
-    const auto snapLo = [&](double v) {
-        return (v == row.start || !(grid > 0.0)) ? v : std::ceil(v / grid - 1e-9) * grid;
-    };
-    const auto snapHi = [&](double v) {
-        return (v == row.end || !(grid > 0.0)) ? v : std::floor(v / grid + 1e-9) * grid;
-    };
     std::vector<Subrow> out;
     std::size_t k = 0;
     while (k + 1 < cuts.size()) {
@@ -66,7 +60,8 @@ std::vector<Subrow> splitRowByFences(const Interval &row, const Interval &band, 
             ++e;
         }
         if (label != blocked) {
-            const Interval piece(snapLo(cuts[k]), snapHi(cuts[e]));
+            const Interval piece(cuts[k] == row.start ? row.start : sites.getSiteAtOrAfter(cuts[k]),
+                                 cuts[e] == row.end ? row.end : sites.getSiteAtOrBefore(cuts[e]));
             if (piece.end > piece.start + eps) {
                 out.push_back(Subrow{.x = piece, .region = label});
             }
@@ -74,6 +69,10 @@ std::vector<Subrow> splitRowByFences(const Interval &row, const Interval &band, 
         k = e;
     }
     return out;
+}
+
+std::size_t getRowSpan(double cellHeight, double rowHeight) {
+    return static_cast<std::size_t>(std::max(1.0, std::ceil(cellHeight / rowHeight - 1e-6)));
 }
 
 bool isStacked(std::span<const Row> rows, std::size_t bottom, std::size_t count) {
