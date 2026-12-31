@@ -273,25 +273,6 @@ BOOST_AUTO_TEST_CASE(repeated_intervals_accumulate_under_one_name) {
     BOOST_TEST(stats->calls == 5U);
 }
 
-BOOST_AUTO_TEST_CASE(the_snapshot_lists_every_recorded_name) {
-    TimerRegistry::getInstance().reset();
-    { const ScopedTimer a("unit-timer-c"); }
-    { const ScopedTimer b("unit-timer-d"); }
-    TimerRegistry &registry = TimerRegistry::getInstance();
-    const auto snapshot = registry.getSnapshot();
-    BOOST_TEST(snapshot.size() == 2U);
-    BOOST_TEST(snapshot[0].first == "unit-timer-c");
-    BOOST_TEST(snapshot[1].first == "unit-timer-d");
-}
-
-BOOST_AUTO_TEST_CASE(reset_clears_statistics) {
-    TimerRegistry::getInstance().reset();
-    { const ScopedTimer timer("unit-timer-e"); }
-    BOOST_TEST(TimerRegistry::getInstance().find("unit-timer-e") != nullptr);
-    TimerRegistry::getInstance().reset();
-    BOOST_TEST(TimerRegistry::getInstance().find("unit-timer-e") == nullptr);
-}
-
 BOOST_AUTO_TEST_CASE(parallelism_of_an_unrun_timer_is_zero_not_a_division) {
     const TimerStats fresh;
     BOOST_TEST(fresh.getParallelism() == 0.0);

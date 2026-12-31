@@ -36,7 +36,6 @@ public:
 
     [[nodiscard]] static std::string tracePathFor(const std::string &logFilePath);
 
-    // Called with the logger locked, so a sink must not log.
     void setSink(Sink sink);
 
     void throwOnFatal(bool enabled) {
@@ -76,8 +75,6 @@ public:
         fail(std::string(message));
     }
 
-    /// Start a step of the run: print its banner and prefix every later line
-    /// with its name until the next step begins.
     void beginStep(std::string name);
     [[nodiscard]] std::string getCurrentStep() const;
 
@@ -106,7 +103,6 @@ private:
 
 inline Logger &ktlog = Logger::getInstance();
 
-/// The local date and time, e.g. "2026-10-16 13:50:04 CST".
 [[nodiscard]] std::string getLocalDateTime();
 
 }  // namespace ktplace

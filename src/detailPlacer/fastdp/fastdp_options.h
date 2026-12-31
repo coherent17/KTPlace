@@ -1,6 +1,3 @@
-// @file fastdp_options.h
-// FastDP detailed placement options
-
 #pragma once
 
 #include "datamodel/kt_optionDb.h"
@@ -25,7 +22,6 @@ struct FastdpOptions {
     bool clustering = true;
     std::size_t swapCandidates = 64;
     std::size_t verticalCandidates = 3;
-    std::size_t clusterBounds = 16;
     std::size_t verifiedCandidates = 3;
     std::size_t verifyReach = 8;
     std::size_t weakPassLimit = 2;

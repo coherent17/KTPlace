@@ -1,6 +1,8 @@
 #pragma once
 
-#include "globalPlacer/simpl/simpl_parallel.h"
+#include "geometry/kt_geometry.h"
+#include "util/kt_packedLists.h"
+#include "util/kt_parallel.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -17,11 +19,9 @@ struct PinRef {
     std::uint32_t pin = 0;
 };
 
-struct NetPins {
-    std::vector<std::uint32_t> cells;
-    std::vector<double> offX;
-    std::vector<double> offY;
-    double weight = 1.0;
+struct NetPin {
+    std::uint32_t cell = 0;
+    Point offset;
 };
 
 struct Netlist {
@@ -30,7 +30,8 @@ struct Netlist {
     std::vector<std::uint32_t> varOfVertex;
     std::vector<double> fixedX;
     std::vector<double> fixedY;
-    std::vector<NetPins> nets;
+    PackedLists<NetPin> nets;
+    std::vector<double> netWeight;
     std::vector<std::size_t> pinStart;
     std::vector<PinRef> pinsOfCell;
 };
@@ -46,14 +47,12 @@ struct SparseSystem {
         return diag.size();
     }
 
-    void multiply(const std::vector<double> &in, std::vector<double> &out) const {
-        parallelFor(size(), [&](std::size_t i) {
-            double sum = diag[i] * in[i];
-            for (std::size_t e = rowPtr[i]; e < rowPtr[i + 1]; ++e) {
-                sum += val[e] * in[col[e]];
-            }
-            out[i] = sum;
-        });
+    [[nodiscard]] double getRowProduct(std::size_t row, const std::vector<double> &in) const {
+        double sum = diag[row] * in[row];
+        for (std::size_t e = rowPtr[row]; e < rowPtr[row + 1]; ++e) {
+            sum += val[e] * in[col[e]];
+        }
+        return sum;
     }
 };
 

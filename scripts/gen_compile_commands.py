@@ -45,15 +45,6 @@ THIRD_PARTY_INCLUDES = "-isystem %s -isystem %s" % (
 THIRD_PARTY_INCLUDES += " -isystem %s" % os.path.join(ROOT, "third_party", "CImg")
 
 
-def subdirs():
-    out = subprocess.run(
-        ["make", "-s", "-C", SRC, "-f", "Master.make", "print-subdirs"],
-        capture_output=True, text=True, cwd=ROOT,
-    )
-    dirs = [d for d in out.stdout.split() if d]
-    return dirs or []
-
-
 def sources():
     """Every tracked first-party translation unit."""
     out = subprocess.run(

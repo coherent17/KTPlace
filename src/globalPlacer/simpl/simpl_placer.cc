@@ -3,8 +3,8 @@
 #include "globalPlacer/simpl/simpl_grid.h"
 #include "globalPlacer/simpl/simpl_lal.h"
 #include "globalPlacer/simpl/simpl_lss.h"
-#include "globalPlacer/simpl/simpl_parallel.h"
 #include "util/kt_log.h"
+#include "util/kt_parallel.h"
 #include "util/kt_reportTable.h"
 #include "util/kt_scopedTimer.h"
 
@@ -198,13 +198,13 @@ void simplPlacer::Impl::buildGrid(std::size_t perAxis) {
 
     std::vector<FreeSpace::Row> rows;
     double smallestSite = std::numeric_limits<double>::max();
-    for (const RowInfo &row : design.rows) {
+    for (const layout::Row &row : design.rows) {
         if (!(row.height > 0.0) || !(row.getPitch() > 0.0)) {
             continue;
         }
         smallestSite = std::min(smallestSite, row.getPitch() * row.height);
         FreeSpace::Row r{.y = Interval(row.coordinate, row.coordinate + row.height), .spans = {}};
-        for (const Subrow &sub : row.subrows) {
+        for (const layout::Subrow &sub : row.subrows) {
             r.spans.push_back(sub.x);
         }
         rows.push_back(std::move(r));
@@ -236,7 +236,6 @@ void simplPlacer::Impl::seedUniform(std::vector<double> &x, std::vector<double> 
     }
 }
 
-
 void simplPlacer::Impl::solve(std::vector<double> &x, std::vector<double> &y,
                               const std::string &tag, const std::string &label,
                               std::size_t frameEvery) {
@@ -262,13 +261,13 @@ double simplPlacer::Impl::getHpwl(const std::vector<double> &x,
         py[netlist.movVertex[i]] = y[i];
     }
     return getDeterministicSum(netlist.nets.size(), [&](std::size_t n) {
-        const NetPins &net = netlist.nets[n];
-        if (net.cells.size() < 2) {
+        const std::span<const NetPin> net = netlist.nets[n];
+        if (net.size() < 2) {
             return 0.0;
         }
         BBox box = BBox::getEmpty();
-        for (std::size_t q = 0; q < net.cells.size(); ++q) {
-            box.extend(px[net.cells[q]] + net.offX[q], py[net.cells[q]] + net.offY[q]);
+        for (const NetPin &pin : net) {
+            box.extend(px[pin.cell] + pin.offset.x, py[pin.cell] + pin.offset.y);
         }
         return box.getHalfPerimeter();
     });

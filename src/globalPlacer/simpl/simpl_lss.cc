@@ -4,6 +4,7 @@
 #include <cmath>
 #include <numeric>
 #include <oneapi/tbb/parallel_invoke.h>
+#include <span>
 #include <utility>
 
 namespace ktplace::simpl {
@@ -29,38 +30,52 @@ void LinearSystems::buildB2B(const std::vector<double> &x, const std::vector<dou
 void LinearSystems::buildB2BAxis(SparseSystem &sys, const std::vector<double> &pos,
                                  double lengthFloor, double alpha,
                                  const std::vector<double> &anchor, bool vertical) const {
-    const auto pinAt = [&](const NetPins &net, std::size_t q) {
-        return pos[net.cells[q]] + (vertical ? net.offX[q] : net.offY[q]);
+    const auto getOffset = [vertical](const NetPin &pin) {
+        return vertical ? pin.offset.x : pin.offset.y;
     };
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> extremes(netlist.nets.size());
-    parallelFor(netlist.nets.size(), [&](std::size_t n) {
-        const NetPins &net = netlist.nets[n];
+    const auto pinAt = [&](std::span<const NetPin> net, std::size_t q) {
+        return pos[net[q].cell] + getOffset(net[q]);
+    };
+    const auto isMovable = [&](const NetPin &pin) {
+        return netlist.varOfVertex[pin.cell] != noVar;
+    };
+    struct Extremes {
         std::uint32_t lo = 0;
         std::uint32_t hi = 0;
-        for (std::uint32_t q = 1; q < net.cells.size(); ++q) {
+        std::uint32_t movable = 0;
+    };
+    std::vector<Extremes> extremes(netlist.nets.size());
+    parallelFor(netlist.nets.size(), [&](std::size_t n) {
+        const std::span<const NetPin> net = netlist.nets[n];
+        std::uint32_t lo = 0;
+        std::uint32_t hi = 0;
+        for (std::uint32_t q = 1; q < net.size(); ++q) {
             lo = pinAt(net, q) < pinAt(net, lo) ? q : lo;
             hi = pinAt(net, q) > pinAt(net, hi) ? q : hi;
         }
-        extremes[n] = {lo, hi};
+        extremes[n] = {
+            .lo = lo,
+            .hi = hi,
+            .movable = static_cast<std::uint32_t>(std::ranges::count_if(net, isMovable))};
     });
 
     const auto forEachEdge = [&](std::size_t i, auto &&visit) {
         for (std::size_t e = netlist.pinStart[i]; e < netlist.pinStart[i + 1]; ++e) {
             const auto [n, q] = netlist.pinsOfCell[e];
-            const NetPins &net = netlist.nets[n];
-            const auto [lo, hi] = extremes[n];
+            const std::span<const NetPin> net = netlist.nets[n];
+            const auto [lo, hi, movable] = extremes[n];
             if (lo == hi) {
                 continue;
             }
-            const double base = net.weight / static_cast<double>(net.cells.size() - 1);
+            const double base = netlist.netWeight[n] / static_cast<double>(net.size() - 1);
             const double own = pinAt(net, q);
             const auto edge = [&](std::uint32_t other) {
                 const double there = pinAt(net, other);
                 const double w = base / std::max(std::abs(own - there), lengthFloor);
-                visit(net.cells[other], there, own - pos[net.cells[q]], w);
+                visit(net[other].cell, there, own - pos[net[q].cell], w);
             };
             if (q == lo || q == hi) {
-                for (std::uint32_t other = 0; other < net.cells.size(); ++other) {
+                for (std::uint32_t other = 0; other < net.size(); ++other) {
                     if (other != q) {
                         edge(other);
                     }
@@ -75,9 +90,16 @@ void LinearSystems::buildB2BAxis(SparseSystem &sys, const std::vector<double> &p
     sys.rowPtr.assign(netlist.numMovable + 1, 0);
     parallelFor(netlist.numMovable, [&](std::size_t i) {
         std::size_t count = 0;
-        forEachEdge(i, [&](std::uint32_t cell, double, double, double) {
-            count += netlist.varOfVertex[cell] != noVar ? 1 : 0;
-        });
+        for (std::size_t e = netlist.pinStart[i]; e < netlist.pinStart[i + 1]; ++e) {
+            const auto [n, q] = netlist.pinsOfCell[e];
+            const auto [lo, hi, movable] = extremes[n];
+            if (lo != hi) {
+                const std::span<const NetPin> net = netlist.nets[n];
+                count += q == lo || q == hi
+                             ? movable - 1
+                             : (isMovable(net[lo]) ? 1 : 0) + (isMovable(net[hi]) ? 1 : 0);
+            }
+        }
         sys.rowPtr[i + 1] = count;
     });
     std::partial_sum(sys.rowPtr.begin(), sys.rowPtr.end(), sys.rowPtr.begin());
@@ -117,11 +139,11 @@ std::size_t LinearSystems::buildStar() const {
     std::vector<std::uint32_t> starOf(netlist.nets.size(), noVar);
     std::size_t size = netlist.numMovable;
     for (std::size_t n = 0; n < netlist.nets.size(); ++n) {
-        const std::vector<std::uint32_t> &cells = netlist.nets[n].cells;
-        const bool movable = std::ranges::any_of(cells, [&](std::uint32_t c) {
-            return netlist.varOfVertex[c] != noVar;
+        const std::span<const NetPin> net = netlist.nets[n];
+        const bool movable = std::ranges::any_of(net, [&](const NetPin &pin) {
+            return netlist.varOfVertex[pin.cell] != noVar;
         });
-        if (cells.size() >= 3 && movable) {
+        if (net.size() >= 3 && movable) {
             starOf[n] = static_cast<std::uint32_t>(size++);
         }
     }
@@ -162,22 +184,23 @@ void LinearSystems::buildStarAxis(SparseSystem &sys, const std::vector<std::uint
         pull(b, a);
     };
     for (std::size_t n = 0; n < netlist.nets.size(); ++n) {
-        const NetPins &net = netlist.nets[n];
-        const std::size_t p = net.cells.size();
+        const std::span<const NetPin> net = netlist.nets[n];
+        const std::size_t p = net.size();
         if (p < 2) {
             continue;
         }
         const auto end = [&](std::size_t q) {
-            const std::uint32_t c = net.cells[q];
+            const std::uint32_t c = net[q].cell;
             return End{.var = netlist.varOfVertex[c],
-                       .offset = vertical ? net.offX[q] : net.offY[q],
+                       .offset = vertical ? net[q].offset.x : net[q].offset.y,
                        .fixed = vertical ? netlist.fixedX[c] : netlist.fixedY[c]};
         };
         if (p == 2) {
-            spring(end(0), end(1), net.weight);
+            spring(end(0), end(1), netlist.netWeight[n]);
         } else if (starOf[n] != noVar) {
             const End star{.var = starOf[n], .offset = 0.0, .fixed = 0.0};
-            const double w = net.weight * static_cast<double>(p) / static_cast<double>(p - 1);
+            const double w =
+                netlist.netWeight[n] * static_cast<double>(p) / static_cast<double>(p - 1);
             for (std::size_t q = 0; q < p; ++q) {
                 spring(end(q), star, w);
             }
@@ -200,6 +223,19 @@ void LinearSystems::buildStarAxis(SparseSystem &sys, const std::vector<std::uint
     }
 }
 
+namespace {
+
+struct ResidualSums {
+    double rr = 0.0;
+    double rz = 0.0;
+
+    [[nodiscard]] ResidualSums operator+(const ResidualSums &other) const {
+        return {.rr = rr + other.rr, .rz = rz + other.rz};
+    }
+};
+
+}  // namespace
+
 Residuals solveBothAxes(const SparseSystem &sysX, std::vector<double> &x, const SparseSystem &sysY,
                         std::vector<double> &y, double tolerance, std::size_t maxIterations,
                         const IterateObserver &observe) {
@@ -220,9 +256,8 @@ Residuals solveBothAxes(const SparseSystem &sysX, std::vector<double> &x, const 
         ax.r.assign(n, 0.0);
         ax.z.assign(n, 0.0);
         ax.ap.assign(n, 0.0);
-        sys.multiply(sol, ax.ap);
         parallelFor(n, [&](std::size_t i) {
-            ax.r[i] = sys.rhs[i] - ax.ap[i];
+            ax.r[i] = sys.rhs[i] - sys.getRowProduct(i, sol);
             ax.z[i] = ax.r[i] / sys.diag[i];
         });
         ax.bNorm = std::sqrt(getDot(sys.rhs, sys.rhs));
@@ -237,19 +272,25 @@ Residuals solveBothAxes(const SparseSystem &sysX, std::vector<double> &x, const 
 
     const auto step = [](Axis &ax) {
         const SparseSystem &sys = *ax.sys;
-        sys.multiply(ax.p, ax.ap);
-        const double pap = getDot(ax.p, ax.ap);
+        const double pap = getDeterministicSum(sys.size(), [&](std::size_t i) {
+            ax.ap[i] = sys.getRowProduct(i, ax.p);
+            return ax.p[i] * ax.ap[i];
+        });
         if (!(pap > 0.0)) {
             return false;
         }
         const double a = ax.rho / pap;
-        parallelFor(sys.size(), [&](std::size_t i) {
-            (*ax.sol)[i] += a * ax.p[i];
-            ax.r[i] -= a * ax.ap[i];
-            ax.z[i] = ax.r[i] / sys.diag[i];
-        });
-        ax.resid = std::sqrt(getDot(ax.r, ax.r)) / ax.bNorm;
-        const double rhoNext = getDot(ax.r, ax.z);
+        const ResidualSums sums = getDeterministicSum(
+            sys.size(),
+            [&](std::size_t i) {
+                (*ax.sol)[i] += a * ax.p[i];
+                ax.r[i] -= a * ax.ap[i];
+                ax.z[i] = ax.r[i] / sys.diag[i];
+                return ResidualSums{.rr = ax.r[i] * ax.r[i], .rz = ax.r[i] * ax.z[i]};
+            },
+            ResidualSums{});
+        ax.resid = std::sqrt(sums.rr) / ax.bNorm;
+        const double rhoNext = sums.rz;
         if (!(rhoNext > 0.0)) {
             return false;
         }

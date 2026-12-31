@@ -1,20 +1,3 @@
-// @file kt_snapshots.h
-// Recording a run's snapshots while it places, and drawing them once it is done
-//
-// The flow hands every snapshot to a SnapshotWriter, which appends it to one
-// compressed file, so the placer's loops pay for a copy of the positions and
-// nothing else. At the end of the flow replaySnapshots() makes the same Visualizer
-// calls, in the same order, with the same values, so the pictures are the ones
-// drawing during the run would have made.
-//
-// The file is gzip, holding records, each a one-byte tag and its payload:
-//
-//     'S' stage begins    'F' frame    'B' bounds curve    'H' frames held back
-//
-// Little-endian, fixed-width fields; a string is a u32 length and its bytes, an
-// array a u64 count and its elements. The netlist, the fences and the final
-// placement are not recorded: the flow still has them when it draws.
-
 #pragma once
 
 #include "geometry/kt_geometry.h"
@@ -31,8 +14,6 @@ namespace ktplace {
 
 class SnapshotWriter {
 public:
-    /// A file that cannot be opened is fatal: a run that silently drew nothing
-    /// would be worse than one that stops.
     explicit SnapshotWriter(const std::string &path);
     ~SnapshotWriter();
 
@@ -46,7 +27,6 @@ public:
                      std::span<const BoundsSample> curve);
     void holdBack(std::size_t frames);
 
-    /// Flush and close the file; nothing may be recorded after.
     void close();
 
     [[nodiscard]] std::size_t getFrameCount() const noexcept {
@@ -63,9 +43,6 @@ private:
     std::size_t frames = 0;
 };
 
-/// Draw the closed snapshot file at `path` through `viz`, which the caller has
-/// configured. `graph` and `fences` are the netlist the frames were taken of.
-/// Returns the number of frames drawn. A record cut short is fatal.
 std::size_t replaySnapshots(const std::string &path, Visualizer &viz, const Graph &graph,
                             const constraintMgr *fences);
 

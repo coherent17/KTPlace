@@ -6,7 +6,6 @@
 #include "datamodel/kt_dm.h"
 #include "datamodel/kt_optionDb.h"
 #include "globalPlacer/kraftwerk2/kraftwerk2_dm.h"
-#include "globalPlacer/kraftwerk2/kraftwerk2_flowMgr.h"
 #include "globalPlacer/kraftwerk2/kraftwerk2_potential.h"
 
 #include <boost/test/unit_test.hpp>
@@ -72,7 +71,7 @@ void makeMesh(ktDM &db) {
 }
 
 std::vector<Point> place(const ktDM &db) {
-    kraftwerk2::flowMgr flow(db);
+    auto flow = kraftwerk2::buildKraftwerk2DM(db);
     flow.run();
     return flow.getSolution().positions;
 }
@@ -145,8 +144,8 @@ BOOST_AUTO_TEST_CASE(the_gradient_of_a_lump_points_toward_it) {
 BOOST_AUTO_TEST_CASE(a_clump_is_spread_until_little_overlap_is_left) {
     ktDM db;
     makeMesh(db);
-    kraftwerk2::flowMgr initial(db);
-    initial.getDm().getOptions().maxIters = 0;
+    auto initial = kraftwerk2::buildKraftwerk2DM(db);
+    initial.getOptions().maxIters = 0;
     initial.run();
     BOOST_TEST(getOverlapShare(initial.getSolution().positions, 4) > 1.0);
     const std::vector<Point> positions = place(db);
@@ -174,10 +173,10 @@ BOOST_AUTO_TEST_CASE(frames_follow_trace_every) {
         kraftwerk2::kraftwerk2DM dm = kraftwerk2::buildKraftwerk2DM(db);
         dm.getOptions().traceEvery = 0;
         std::size_t frames = 0;
-        dm.setFrameHook([&frames](const std::vector<float> &, const std::vector<float> &,
-                                  const kraftwerk2::FrameInfo &) {
-            ++frames;
-        });
+        dm.setFrameHook(
+            [&frames](const std::vector<float> &, const std::vector<float> &, const FrameInfo &) {
+                ++frames;
+            });
         dm.run();
         return frames;
     };

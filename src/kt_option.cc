@@ -149,7 +149,6 @@ Options:
   --gui                     Open the Qt window instead, placing <input_dir> if
                             given (needs a build with make GUI=1)
 
-
   -h, --help                Show this help message
   -V, --version             Show version information
 

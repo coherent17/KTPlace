@@ -1,6 +1,3 @@
-// @file test_adaptor.cc// Unit tests for the Bookshelf and LEF/DEF input adapters// Every test writes a tiny synthetic design into a scratch directory, so the// suite needs no benchmark data on disk.
-
-
 #define BOOST_TEST_MODULE ktplace_adaptor
 #define BOOST_TEST_DYN_LINK
 #include "adaptor/bookshelfToKTAdaptor.h"
@@ -17,7 +14,6 @@ namespace fs = std::filesystem;
 
 namespace {
 
-/// A scratch directory that removes itself when the test ends.
 class ScratchDir {
 public:
     explicit ScratchDir(const std::string &tag) {
@@ -51,7 +47,6 @@ private:
     fs::path path;
 };
 
-/// Two movable cells, one I/O pad, one two-pin net, one row.
 constexpr const char *nodes = R"(UCLA nodes 1.0
 
 NumNodes : 3
@@ -93,7 +88,6 @@ CoreRow Horizontal
 End
 )";
 
-/// Minimal LEF/DEF pair: one fixed macro, one placed standard cell, one pad.
 constexpr const char *techLef = R"(VERSION 5.8 ;
 UNITS
   DATABASE MICRONS 1000 ;
@@ -200,7 +194,6 @@ BOOST_AUTO_TEST_CASE(placement_file_marks_pads_fixed) {
                                         dir.getFile("tiny/tiny.pl").string()));
 
     ktDM &db = adapter.getDM();
-    // The pad is anchored, the standard cell is free to move.
     BOOST_TEST(db.getGraph().getCell(db.getCellId("pad0")).isFixed);
     BOOST_TEST(!db.getGraph().getCell(db.getCellId("c0")).isFixed);
 }
@@ -215,7 +208,6 @@ BOOST_AUTO_TEST_CASE(terminals_are_fixed_even_without_a_pl_file) {
                                         dir.getFile("tiny/tiny.nets").string()));
 
     ktDM &db = adapter.getDM();
-    // "terminal" in .nodes alone makes a pad immovable.
     BOOST_TEST(db.getGraph().getCell(db.getCellId("pad0")).isFixed);
     BOOST_TEST(!db.getGraph().getCell(db.getCellId("c0")).isFixed);
 }
@@ -253,7 +245,6 @@ BOOST_AUTO_TEST_CASE(reads_macros_cells_pads_and_nets) {
     BOOST_REQUIRE(adapter.readFromDirectory(dir.getStr()));
 
     ktDM &db = adapter.getDM();
-    // Two components plus the pad.
     BOOST_TEST(db.getNumCells() == 3);
     BOOST_TEST(db.getNumTerminals() == 1);
     BOOST_TEST(db.getNumNets() == 1);
@@ -321,11 +312,9 @@ BOOST_AUTO_TEST_CASE(scales_lef_microns_by_the_def_units) {
 
     ktDM &db = adapter.getDM();
     const Graph &g = db.getGraph();
-    // SIZE 10.000 BY 20.000 microns at 1000 units per micron.
     const Vertex &macro = g.getCell(db.getCellId("m1"));
     BOOST_TEST(macro.width == 10000.0);
     BOOST_TEST(macro.height == 20000.0);
-    // SIZE 0.200 BY 0.900 microns.
     const Vertex &std = g.getCell(db.getCellId("u1"));
     BOOST_TEST(std.width == 200.0);
     BOOST_TEST(std.height == 900.0);
@@ -341,7 +330,6 @@ BOOST_AUTO_TEST_CASE(keeps_macro_and_placed_component_coordinates) {
     BOOST_REQUIRE(adapter.readFromDirectory(dir.getStr()));
 
     ktDM &db = adapter.getDM();
-    // "+ FIXED ( 5000 5000 )" is the component origin, not its centre.
     const auto [mx, my] = db.getCellPosition("m1");
     BOOST_TEST(mx == 5000.0);
     BOOST_TEST(my == 5000.0);
@@ -368,7 +356,6 @@ BOOST_AUTO_TEST_CASE(reads_die_area_and_rows) {
     BOOST_TEST(die.lowerLeft.y == 0.0);
     BOOST_TEST(die.upperRight.x == 10000.0);
     BOOST_TEST(die.upperRight.y == 20000.0);
-    // ROW ... STEP 100 0 carries no row height, so the LEF SITE size is used.
     BOOST_TEST(db.getNumRows() == 1);
 }
 
@@ -386,7 +373,6 @@ END DESIGN
 
     LefDefInputAdapter adapter;
     BOOST_REQUIRE(adapter.readFromDirectory(dir.getStr()));
-    // "/" is not usable as a graph key, so it becomes "_".
     BOOST_TEST(adapter.getDM().hasCell("u_1"));
 }
 

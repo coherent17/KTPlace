@@ -3,6 +3,7 @@
 #include "datamodel/kt_hpwl.h"
 #include "globalPlacer/kraftwerk2/kraftwerk2_potential.h"
 #include "util/kt_log.h"
+#include "util/kt_parallel.h"
 #include "util/kt_reportTable.h"
 #include "util/kt_scopedTimer.h"
 
@@ -23,42 +24,6 @@
 namespace ktplace::kraftwerk2 {
 
 namespace {
-
-constexpr std::size_t grain = 4096;
-
-template <typename Body>
-void parallelFor(std::size_t n, Body body) {
-    tbb::parallel_for(tbb::blocked_range<std::size_t>(0, n, grain),
-                      [&](const tbb::blocked_range<std::size_t> &range) {
-                          for (std::size_t i = range.begin(); i < range.end(); ++i) {
-                              body(i);
-                          }
-                      });
-}
-
-template <typename Term>
-double getSum(std::size_t n, Term term) {
-    const std::size_t chunks = (n + grain - 1) / grain;
-    std::vector<double> partial(chunks, 0.0);
-    tbb::parallel_for(tbb::blocked_range<std::size_t>(0, chunks, 1),
-                      [&](const tbb::blocked_range<std::size_t> &range) {
-                          for (std::size_t c = range.begin(); c < range.end(); ++c) {
-                              const std::size_t end = std::min(n, (c + 1) * grain);
-                              double sum = 0.0;
-                              for (std::size_t i = c * grain; i < end; ++i) {
-                                  sum += term(i);
-                              }
-                              partial[c] = sum;
-                          }
-                      });
-    return std::accumulate(partial.begin(), partial.end(), 0.0);
-}
-
-double getDot(const std::vector<double> &a, const std::vector<double> &b) {
-    return getSum(a.size(), [&](std::size_t i) {
-        return a[i] * b[i];
-    });
-}
 
 struct System {
     std::vector<std::size_t> rowStart;
@@ -151,13 +116,6 @@ struct BinGrid {
         return std::min(count - 1, static_cast<std::size_t>(std::max(0.0, (v - origin) / size)));
     }
 
-    [[nodiscard]] BBox getClipped(const BBox &box) const {
-        return BBox(Point(std::max(box.lowerLeft.x, region.lowerLeft.x),
-                          std::max(box.lowerLeft.y, region.lowerLeft.y)),
-                    Point(std::min(box.upperRight.x, region.upperRight.x),
-                          std::min(box.upperRight.y, region.upperRight.y)));
-    }
-
     template <typename Add>
     void rasterizeRow(const BBox &clipped, std::size_t j, Add add) const {
         const double by0 = region.lowerLeft.y + static_cast<double>(j) * binHeight;
@@ -180,7 +138,7 @@ struct BinGrid {
 
     template <typename Add>
     void rasterize(const BBox &box, Add add) const {
-        const BBox clipped = getClipped(box);
+        const BBox clipped = region.getIntersection(box);
         if (!(clipped.upperRight.x > clipped.lowerLeft.x) ||
             !(clipped.upperRight.y > clipped.lowerLeft.y)) {
             return;
@@ -200,7 +158,7 @@ struct BinGrid {
         std::vector<std::size_t> lastRow(count, 0);
         std::vector<char> inside(count, 0);
         parallelFor(count, [&](std::size_t b) {
-            clipped[b] = getClipped(boxOf(b));
+            clipped[b] = region.getIntersection(boxOf(b));
             if (clipped[b].upperRight.x > clipped[b].lowerLeft.x &&
                 clipped[b].upperRight.y > clipped[b].lowerLeft.y) {
                 inside[b] = 1;
@@ -572,17 +530,6 @@ void Kraftwerk2Placer::Impl::writeFrame(const std::string &note, std::size_t ste
     if (!d.onFrame) {
         return;
     }
-    const Cells &cells = d.cells;
-    std::vector<float> fx(d.vertexX.size());
-    std::vector<float> fy(d.vertexY.size());
-    for (std::size_t v = 0; v < fx.size(); ++v) {
-        fx[v] = static_cast<float>(d.vertexX[v]);
-        fy[v] = static_cast<float>(d.vertexY[v]);
-    }
-    for (std::size_t i = 0; i < cells.size(); ++i) {
-        fx[cells.id[i]] = static_cast<float>(cells.x[i]);
-        fy[cells.id[i]] = static_cast<float>(cells.y[i]);
-    }
     FrameInfo info;
     info.note = note;
     info.step = step;
@@ -591,7 +538,7 @@ void Kraftwerk2Placer::Impl::writeFrame(const std::string &note, std::size_t ste
     info.hpwlInitial = hpwlInitial;
     info.overflow = overlap;
     info.mandatory = step == 0;
-    d.onFrame(fx, fy, info);
+    d.offerFrame(d.cells.x, d.cells.y, info);
 }
 
 void Kraftwerk2Placer::Impl::place(const Kraftwerk2Options &options) {
@@ -737,12 +684,12 @@ void Kraftwerk2Placer::Impl::place(const Kraftwerk2Options &options) {
             cells.y[i] += dy[i];
         }
         clampToDie();
-        const double movement = getSum(m,
-                                       [&](std::size_t i) {
-                                           const double ex = cells.x[i] - oldX[i];
-                                           const double ey = cells.y[i] - oldY[i];
-                                           return std::sqrt(ex * ex + ey * ey);
-                                       }) /
+        const double movement = getDeterministicSum(m,
+                                                    [&](std::size_t i) {
+                                                        const double ex = cells.x[i] - oldX[i];
+                                                        const double ey = cells.y[i] - oldY[i];
+                                                        return std::sqrt(ex * ex + ey * ey);
+                                                    }) /
                                 static_cast<double>(m);
         const double ratio = targetMovement / std::max(movement, 1e-12);
         const double kappa = 2.0 * ratio * ratio / (ratio * ratio + 1.0);

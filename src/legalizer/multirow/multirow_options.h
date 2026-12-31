@@ -1,6 +1,3 @@
-// @file multirow_options.h
-// Multi-row legalization options
-
 #pragma once
 
 #include "datamodel/kt_optionDb.h"

@@ -15,7 +15,6 @@ public:
 
     void add(std::string key, std::string value);
 
-
     [[nodiscard]] std::string render() const;
 
     void emit() const;

@@ -1,20 +1,18 @@
 #pragma once
 
 #include "datamodel/kt_constraintMgr.h"
-#include "datamodel/kt_solutionMgr.h"
 #include "geometry/kt_geometry.h"
 #include "globalPlacer/ntuplace1/ntuplace1_options.h"
+#include "stage/kt_stage.h"
+#include "stage/kt_stageModel.h"
 
 #include <cstddef>
 #include <cstdint>
-#include <functional>
-#include <string>
-#include <utility>
 #include <vector>
 
 namespace ktplace {
 class ktDM;
-}  // namespace ktplace
+}
 
 namespace ktplace::ntuplace1 {
 
@@ -38,15 +36,6 @@ struct HyperNet {
     std::size_t fixedPins = 0;
 };
 
-struct FrameInfo {
-    std::string note;
-    std::size_t step = 0;
-    std::size_t numSteps = 0;
-};
-
-using FrameHook = std::function<void(const std::vector<float> &xs, const std::vector<float> &ys,
-                                     const FrameInfo &info)>;
-
 struct Design {
     Cells cells;
     std::vector<HyperNet> hyperNets;
@@ -60,32 +49,15 @@ struct Design {
     BBox die;
     constraintMgr fences;
     FrameHook onFrame;
+
+    [[nodiscard]] std::vector<Point> getPositions() const;
 };
 
-class ntuplace1DM {
+class ntuplace1DM final : public StageModel<Design, Ntuplace1Options> {
 public:
-    ntuplace1DM(Design design, Ntuplace1Options options);
+    using StageModel::StageModel;
 
-    [[nodiscard]] const Ntuplace1Options &getOptions() const noexcept {
-        return opts;
-    }
-    [[nodiscard]] Ntuplace1Options &getOptions() noexcept {
-        return opts;
-    }
-    [[nodiscard]] const Design &getDesign() const noexcept {
-        return d;
-    }
-
-    void setFrameHook(FrameHook hook) {
-        d.onFrame = std::move(hook);
-    }
-
-    void run();
-    [[nodiscard]] ntuplace1Solution getSolution() const;
-
-private:
-    Design d;
-    Ntuplace1Options opts;
+    void run() override;
 };
 
 [[nodiscard]] ntuplace1DM buildNtuplace1DM(const ktDM &db);

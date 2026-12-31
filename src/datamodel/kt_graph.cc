@@ -1,5 +1,3 @@
-// @file kt_graph.cc
-
 #include "datamodel/kt_graph.h"
 
 #include <stdexcept>

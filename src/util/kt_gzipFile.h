@@ -1,6 +1,3 @@
-// @file kt_gzipFile.h
-// An input stream over a file that may be gzip-compressed
-
 #pragma once
 
 #include <array>

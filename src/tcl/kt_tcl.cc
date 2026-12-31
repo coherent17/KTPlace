@@ -1,6 +1,3 @@
-// @file kt_tcl.cc
-// Implementation of the small Tcl interpreter
-
 #include "tcl/kt_tcl.h"
 
 #include "util/kt_log.h"
@@ -52,8 +49,6 @@ bool isVariableChar(char c) {
     return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_' || c == ':';
 }
 
-// A `\` at the end of a line, spaces and all, continues the command onto the
-// next one. Anything else after a backslash is an escape.
 bool isContinuation(const std::string &s, std::size_t at) {
     if (at + 1 >= s.size() || s[at] != '\\') {
         return false;
@@ -65,7 +60,6 @@ bool isContinuation(const std::string &s, std::size_t at) {
     return j < s.size() && s[j] == '\n';
 }
 
-// Whether a list element has to be braced or quoted to survive a round trip.
 bool isQuotingNeeded(const Value &item) {
     if (item.getKind() == Value::Kind::String) {
         const std::string &text = item.asString();
@@ -93,12 +87,6 @@ const std::vector<Value> &emptyList() {
     return empty;
 }
 
-// ---------------------------------------------------------------------------
-// Splitting
-// ---------------------------------------------------------------------------
-
-// Reads one word, starting at cursor. Sets `cursor` just past the word. Returns false
-// when there is no word there (end of input, or a command separator).
 bool readWord(const std::string &s, std::size_t *pos, Word *word) {
     if (*pos >= s.size()) {
         return false;
@@ -121,7 +109,7 @@ bool readWord(const std::string &s, std::size_t *pos, Word *word) {
             ++*pos;
         }
         if (*pos < s.size()) {
-            ++*pos;  // the closing quote
+            ++*pos;
         }
         return true;
     }
@@ -131,7 +119,6 @@ bool readWord(const std::string &s, std::size_t *pos, Word *word) {
         int depth = 1;
         while (*pos < s.size() && depth > 0) {
             if (s[*pos] == '\\' && *pos + 1 < s.size()) {
-                // A backslash-brace is escaped, so it does not change the depth.
                 word->text += s[*pos + 1];
                 *pos += 2;
                 continue;
@@ -150,8 +137,6 @@ bool readWord(const std::string &s, std::size_t *pos, Word *word) {
         }
         return true;
     }
-    // A bracketed command nests: spaces inside [ ... ] belong to the command and
-    // not to this word, so `[expr {a + b}]` is one word and not four.
     int brackets = 0;
     while (*pos < s.size()) {
         const char d = s[*pos];
@@ -177,8 +162,6 @@ bool readWord(const std::string &s, std::size_t *pos, Word *word) {
     return true;
 }
 
-// Splits a command into words. A `#` word with nothing before it is a comment
-// and makes the whole command disappear.
 std::vector<Word> splitCommand(const std::string &script, std::size_t begin, std::size_t end) {
     std::vector<Word> words;
     std::size_t pos = begin;
@@ -205,17 +188,11 @@ std::vector<Word> splitCommand(const std::string &script, std::size_t begin, std
         }
         words.push_back(std::move(word));
     }
-    // A bare '#' where a command name belongs starts a comment and the rest of
-    // the command is not a command. A braced {#} is a word, not a comment.
     if (!words.empty() && !words[0].literal && words[0].text == "#") {
         return {};
     }
     return words;
 }
-
-// ---------------------------------------------------------------------------
-// expr
-// ---------------------------------------------------------------------------
 
 class ExprParser {
 public:
@@ -449,7 +426,6 @@ private:
                 ++cursor;
             }
             const std::string name = source.substr(begin, cursor - begin);
-            // A function call: abs(-1), max(a, b).
             if (cursor < source.size() && source[cursor] == '(') {
                 ++cursor;
                 std::vector<double> args;
@@ -502,13 +478,10 @@ private:
     std::size_t cursor = 0;
 };
 
-// A word already split by the parser becomes a Value: a braced word is the string
-// it holds, anything else is substituted and then read as a literal.
 Value getWordValue(Interpreter &self, const Word &word) {
     return word.literal ? Value::string(word.text) : parseLiteral(self.substitute(word.text));
 }
 
-// A list argument: already a list, or text to be split.
 std::vector<Value> getListValue(Interpreter &self, const Word &word) {
     if (!word.literal) {
         const Value v = parseLiteral(self.substitute(word.text));
@@ -550,10 +523,6 @@ Value runShellCommand(const std::string &command) {
 }
 
 }  // namespace
-
-// --------------------------------------------------------------------------
-// Value
-// --------------------------------------------------------------------------
 
 Value Value::integer(std::int64_t v) {
     Value out;
@@ -631,7 +600,6 @@ bool Value::asBool() const noexcept {
         case Kind::Bool:
             return boolValue;
         case Kind::String: {
-            // Tcl's rule: false, no, off and an empty word are false.
             const std::string low = toLower(stringValue);
             return !(low.empty() || low == "false" || low == "no" || low == "off");
         }
@@ -660,15 +628,11 @@ std::string Value::asString() const {
         case Kind::String:
             return stringValue;
         case Kind::List: {
-            // Tcl's canonical form, so a list survives a round trip through a string
-            // option unchanged.
             std::string out = "{";
             for (std::size_t i = 0; i < listValue.size(); ++i) {
                 if (i > 0) {
                     out += ' ';
                 }
-                // Tcl quotes only what has to be quoted, so a list of plain words
-                // round-trips as {a b} rather than {"a" "b"}.
                 const std::string &item = listValue[i].asString();
                 out += isQuotingNeeded(listValue[i]) ? quote(item) : item;
             }
@@ -677,10 +641,6 @@ std::string Value::asString() const {
     }
     return {};
 }
-
-// --------------------------------------------------------------------------
-// Literal typing
-// --------------------------------------------------------------------------
 
 bool isIntegerLiteral(const std::string &text) {
     if (text.empty()) {
@@ -731,10 +691,6 @@ Value parseLiteral(const std::string &text) {
     }
     return Value::string(text);
 }
-
-// --------------------------------------------------------------------------
-// Interpreter
-// --------------------------------------------------------------------------
 
 Interpreter::Interpreter() {
     installBuiltins();
@@ -826,7 +782,6 @@ void Interpreter::installBuiltins() {
                      .usage = "if <cond> <body> [elseif <cond> <body>] [else <body>]",
                      .summary = "run a body when a condition holds"},
                     [](Interpreter &self, const Arguments &args, Value &) -> int {
-                        // if cond ?then? body elseif cond body ... ?else? body
                         std::size_t i = 1;
                         for (;;) {
                             if (i >= args.size()) {
@@ -876,8 +831,6 @@ void Interpreter::installBuiltins() {
                         if (args.size() != 3) {
                             throw Error("while: expected a condition and a body");
                         }
-                        // The condition is re-substituted every pass: substituting it once would
-                        // freeze the loop variable at its starting value and spin forever.
                         for (int guard = 0; guard < 1000000; ++guard) {
                             const std::string cond = self.substitute(args[1].text, 0);
                             ExprParser parser(
@@ -1210,8 +1163,6 @@ bool Interpreter::hasVariable(const std::string &name) const noexcept {
     return variableTable.contains(name);
 }
 
-// Replaces $name, ${name}, [command] and backslash escapes. Braced words never
-// reach here, which is what makes them literal.
 std::string Interpreter::substitute(const std::string &text, int depth) {
     std::string out;
     for (std::size_t i = 0; i < text.size();) {
@@ -1269,8 +1220,6 @@ std::string Interpreter::substitute(const std::string &text, int depth) {
     return out;
 }
 
-// The ']' that closes the '[' at `open`, skipping nested brackets and quoted
-// text so that `[list {a]b}]` finds the right one.
 std::size_t Interpreter::matchBracket(const std::string &s, std::size_t open) const {
     int depth = 0;
     bool inQuotes = false;
@@ -1298,7 +1247,6 @@ std::size_t Interpreter::matchBracket(const std::string &s, std::size_t open) co
     throw Error("unmatched '['");
 }
 
-// Splits a Tcl list literal into its elements, honouring braces and quotes.
 std::vector<Value> Interpreter::splitList(const std::string &text) const {
     std::vector<Value> out;
     std::string body = text;
@@ -1354,7 +1302,6 @@ std::vector<std::string> Interpreter::parseListNames(const std::string &text) co
 }
 
 bool isGlobMatch(const std::string &pattern, const std::string &text) {
-    // Tcl's match is glob-style: * and ? are wildcards, everything else literal.
     std::size_t p = 0;
     std::size_t t = 0;
     std::size_t star = std::string::npos;
@@ -1396,7 +1343,6 @@ Value Interpreter::eval(const std::string &script, int depth) {
     Value result;
     std::size_t pos = 0;
     while (pos < script.size()) {
-        // Skip separators and comments between commands.
         while (pos < script.size()) {
             const char c = script[pos];
             if (c == ' ' || c == '\t' || c == '\r' || c == ';' || c == '\n') {
@@ -1419,7 +1365,6 @@ Value Interpreter::eval(const std::string &script, int depth) {
         if (pos >= script.size()) {
             break;
         }
-        // One command runs to the next newline or ';' outside quotes and braces.
         const std::size_t begin = pos;
         int braces = 0;
         bool inQuotes = false;
@@ -1469,7 +1414,6 @@ Value Interpreter::run(const Arguments &words, int depth) {
             return Value::string(getHelpText(name));
         }
     }
-    // The command name and each argument in turn, so `[a [b c]]` composes.
     Arguments args;
     args.reserve(words.size());
     for (std::size_t i = 0; i < words.size(); ++i) {

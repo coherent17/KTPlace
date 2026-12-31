@@ -1,13 +1,4 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// @file test_abacus.cc
-// Unit tests for the Abacus legalizer's fence handling.
-//
-// Fences are exclusive (ISPD 2015): a region's members must end up inside it and
-// every other cell outside. Abacus enforces that by labelling each piece of a row
-// with its region and only offering a cell pieces of its own label. These tests
-// put members far outside their fence and non-members inside it -- the state a
-// global placer that ignores fences hands over -- and check that legalization
-// alone puts both right, without leaving anyone unplaced.
 
 #define BOOST_TEST_MODULE ktplace_abacus
 #define BOOST_TEST_DYN_LINK
@@ -16,7 +7,6 @@
 #include "datamodel/kt_dm.h"
 #include "datamodel/kt_optionDb.h"
 #include "legalizer/abacus/abacus_dm.h"
-#include "legalizer/abacus/abacus_flowMgr.h"
 
 #include <boost/test/unit_test.hpp>
 #include <cmath>
@@ -48,8 +38,6 @@ std::vector<std::size_t> addCells(ktDM &db, const std::string &prefix, int n, do
     return ids;
 }
 
-/// Fence "f0" over [x0,x1] x [y0,y1], binding every cell whose name starts with
-/// `prefix`. Installed after the cells exist, as the LEF/DEF reader does.
 void addFence(ktDM &db, double x0, double y0, double x1, double y1, const std::string &prefix) {
     constraintMgr mgr;
     const int id = mgr.addRegion("f0", {Point(x0, y0), Point(x1, y1)});
@@ -58,10 +46,10 @@ void addFence(ktDM &db, double x0, double y0, double x1, double y1, const std::s
 }
 
 void legalize(ktDM &db) {
-    abacus::flowMgr flow(db);
-    flow.getDm().getOptions() = AbacusOptions{};
+    auto flow = abacus::buildAbacusDM(db);
+    flow.getOptions() = AbacusOptions{};
     flow.run();
-    db.setAbacusSolution(flow.getSolution());
+    db.setSolution(flow.getSolution());
 }
 
 bool isEveryCellOnARow(const ktDM &db) {
@@ -116,7 +104,6 @@ BOOST_AUTO_TEST_SUITE(ktplace_abacus)
 BOOST_AUTO_TEST_CASE(members_far_outside_are_brought_into_their_fence) {
     ktDM db;
     addRows(db);
-    // Fence over rows 2..5, x 20..50. Members start in the far corner, outside.
     const auto members = addCells(db, "m", 40, 90.0, 85.0);
     addFence(db, 20.0, 20.0, 50.0, 60.0, "m");
 
@@ -131,7 +118,7 @@ BOOST_AUTO_TEST_CASE(non_members_inside_a_fence_are_moved_out) {
     ktDM db;
     addRows(db);
     const auto members = addCells(db, "m", 5, 30.0, 30.0);
-    const auto others = addCells(db, "o", 30, 30.0, 30.0);  // dropped inside the fence
+    const auto others = addCells(db, "o", 30, 30.0, 30.0);
     addFence(db, 20.0, 20.0, 50.0, 60.0, "m");
 
     legalize(db);
@@ -145,9 +132,6 @@ BOOST_AUTO_TEST_CASE(non_members_inside_a_fence_are_moved_out) {
 }
 
 BOOST_AUTO_TEST_CASE(a_fence_whose_edge_overflows_is_filled_from_the_left) {
-    // A one-row fence of 12 sites, and 12 members all aiming past its right edge.
-    // Appending each at the right edge fills it after one; sliding the placed
-    // clusters left into the free sites is what fits all twelve.
     ktDM db;
     addRows(db);
     const auto members = addCells(db, "m", 12, 95.0, 40.0);
@@ -162,7 +146,6 @@ BOOST_AUTO_TEST_CASE(a_fence_whose_edge_overflows_is_filled_from_the_left) {
 }
 
 BOOST_AUTO_TEST_CASE(an_unfenced_design_is_legalized_as_before) {
-    // No fences: every piece is open space and every cell may use it.
     ktDM db;
     addRows(db);
     const auto cells = addCells(db, "c", 50, 50.0, 50.0);
@@ -179,10 +162,10 @@ BOOST_AUTO_TEST_CASE(frame_count_is_abacus_own_option) {
         (void)addCells(db, "c", 30, 30.0, 30.0);
         abacus::abacusDM dm = abacus::buildAbacusDM(db);
         std::size_t frames = 0;
-        dm.setFrameHook([&frames](const std::vector<float> &, const std::vector<float> &,
-                                  const abacus::FrameInfo &) {
-            ++frames;
-        });
+        dm.setFrameHook(
+            [&frames](const std::vector<float> &, const std::vector<float> &, const FrameInfo &) {
+                ++frames;
+            });
         dm.run();
         return frames;
     };
@@ -192,6 +175,16 @@ BOOST_AUTO_TEST_CASE(frame_count_is_abacus_own_option) {
     }
     const ScopedOption five(Component::Abacus, "frames", OptionValue{5});
     BOOST_TEST(framesOffered() == 2u + 5u);
+}
+
+BOOST_AUTO_TEST_CASE(a_cell_goes_to_the_nearest_row_in_either_direction) {
+    for (const auto &[y, nearest] : {std::pair(39.0, 40.0), std::pair(31.0, 30.0)}) {
+        ktDM db;
+        addRows(db);
+        const std::vector<std::size_t> ids = addCells(db, "c", 1, 30.0, y);
+        legalize(db);
+        BOOST_TEST(db.getCellPosition(ids.front()).y == nearest);
+    }
 }
 
 BOOST_AUTO_TEST_SUITE_END()

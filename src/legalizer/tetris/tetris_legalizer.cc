@@ -111,45 +111,15 @@ private:
 
 std::vector<RowTrack> TetrisLegalizer::Impl::buildRows() const {
     std::vector<RowTrack> out;
-    for (const RowInfo &info : design.rows) {
+    for (const Row &info : design.rows) {
         RowTrack track;
         track.y = info.coordinate;
         track.height = info.height;
         track.sitePitch = info.sitePitch > 0.0 ? info.sitePitch : 1.0;
-        const auto addSegment = [&track](double start, double end, int region) {
-            if (end - start > eps) {
-                Segment segment;
-                segment.x = Interval(start, end);
-                segment.region = region;
-                segment.gaps.push_back(segment.x);
-                track.segments.push_back(std::move(segment));
-            }
-        };
-        for (const Subrow &subrow : info.subrows) {
-            std::vector<Interval> blocked;
-            for (const BBox &box : design.fixedBoxes) {
-                if (box.upperRight.y <= track.y + eps ||
-                    box.lowerLeft.y >= track.y + track.height - eps) {
-                    continue;
-                }
-                const double start = std::max(box.lowerLeft.x, subrow.x.start);
-                const double end = std::min(box.upperRight.x, subrow.x.end);
-                if (end > start) {
-                    blocked.emplace_back(start, end);
-                }
-            }
-            std::stable_sort(blocked.begin(), blocked.end());
-            double from = subrow.x.start;
-            for (const Interval &block : blocked) {
-                addSegment(from, block.start, subrow.region);
-                from = std::max(from, block.end);
-            }
-            addSegment(from, subrow.x.end, subrow.region);
+        for (const Subrow &open : layout::getFreeSubrows(info, design.fixedBoxes, eps)) {
+            track.segments.push_back({.x = open.x, .region = open.region, .gaps = {open.x}});
         }
         if (!track.segments.empty()) {
-            std::ranges::stable_sort(track.segments, {}, [](const Segment &segment) {
-                return segment.x.start;
-            });
             out.push_back(std::move(track));
         }
     }
@@ -310,16 +280,6 @@ double TetrisLegalizer::Impl::getHpwlOf(const std::vector<double> &xs,
 void TetrisLegalizer::Impl::writeFrame(const std::vector<double> &xs, const std::vector<double> &ys,
                                        const std::string &note, std::size_t step) const {
     const Cells &cells = design.cells;
-    std::vector<float> fx(design.vertexX.size());
-    std::vector<float> fy(design.vertexY.size());
-    for (std::size_t v = 0; v < fx.size(); ++v) {
-        fx[v] = static_cast<float>(design.vertexX[v]);
-        fy[v] = static_cast<float>(design.vertexY[v]);
-    }
-    for (std::size_t i = 0; i < cells.size(); ++i) {
-        fx[cells.id[i]] = static_cast<float>(xs[i]);
-        fy[cells.id[i]] = static_cast<float>(ys[i]);
-    }
     FrameInfo info;
     info.note = note;
     info.step = step;
@@ -327,7 +287,7 @@ void TetrisLegalizer::Impl::writeFrame(const std::vector<double> &xs, const std:
     info.hpwl = getHpwlOf(xs, ys);
     info.hpwlInitial = getHpwlOf(cells.x, cells.y);
     info.mandatory = true;
-    design.onFrame(fx, fy, info);
+    design.offerFrame(xs, ys, info);
 }
 
 Stats TetrisLegalizer::Impl::run(const TetrisOptions &options) {

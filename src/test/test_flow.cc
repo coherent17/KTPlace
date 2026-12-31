@@ -1,10 +1,5 @@
-// @file test_flow.cc// End-to-end tests for the load -> place -> write flow// These drive FlowMgr exactly the way main() does, on tiny synthetic designs,// so the whole pipeline is covered without any benchmark data on disk.
-
-
 #define BOOST_TEST_MODULE ktplace_flow
 #define BOOST_TEST_DYN_LINK
-#include <boost/test/unit_test.hpp>
-// Death tests verify the ktlog::fatal paths, which end the process on purpose.
 #include "kt_batch.h"
 #include "kt_flowMgr.h"
 #include "kt_option.h"
@@ -16,6 +11,7 @@
 #include "util/kt_history.h"
 
 #include <algorithm>
+#include <boost/test/unit_test.hpp>
 #include <boost/test/unit_test_suite.hpp>
 #include <cstdio>
 #include <cstdlib>
@@ -77,22 +73,14 @@ public:
         out << content;
     }
 
-
 private:
     fs::path path;
 };
 
-/// Four movable cells, a pad on each side, and two nets, so the solver has
-/// real work to do on a die that is large enough to spread into.
-/// The design lives in its own directory, because that directory's name is what
-/// the reader takes the design name from.
 std::filesystem::path getDesignDir(const ScratchDir &dir) {
     return dir.getFile("tiny");
 }
 
-/// The options a run under test gets: a design to read and a work directory to
-/// write into. The output and plot paths are derived from the latter, so tests
-/// read them back off the options rather than naming them twice.
 kt_option getOptionsFor(const ScratchDir &dir, const std::string &inputPath) {
     kt_option opt;
     opt.inputPath = inputPath;
@@ -144,13 +132,6 @@ End
 )");
 }
 
-/// Run `fn` in a child process and require that it terminates the process with
-/// EXIT_FAILURE after printing `needle` on stderr.
-///
-/// Boost.Test 1.83 ships no death-test macros. The child re-runs this test
-/// binary on the current case alone rather than calling `fn` straight after
-/// fork(2): the parent has oneTBB worker threads by then, and a forked copy of
-/// a threaded process cannot use them on macOS.
 bool isFatalChild() {
     const auto &suite = boost::unit_test::framework::master_test_suite();
     for (int i = 1; i < suite.argc; ++i) {
@@ -219,8 +200,6 @@ std::size_t countNonEmptyLines(const fs::path &file) {
 
 }  // namespace
 
-// One run, three properties of the one file it produces. These were three tests
-// and three runs of the same design, which is most of this suite's runtime.
 BOOST_AUTO_TEST_CASE(flow_places_a_bookshelf_design_and_writes_pl) {
     const ScratchDir dir("place");
     writeBookshelfDesign(dir);
@@ -230,7 +209,6 @@ BOOST_AUTO_TEST_CASE(flow_places_a_bookshelf_design_and_writes_pl) {
     flow.run(opt);
 
     BOOST_REQUIRE(fs::exists(opt.getOutputPath()));
-    // One record per cell vertex, terminals included.
     BOOST_TEST(countNonEmptyLines(opt.getOutputPath()) == 6);
 
     std::vector<std::string> lines;
@@ -263,11 +241,6 @@ BOOST_AUTO_TEST_CASE(flow_places_a_bookshelf_design_and_writes_pl) {
     BOOST_TEST(fixedPads == 2);
     BOOST_TEST(fixedCells == 0);
 
-    // The Bookshelf seed is degenerate (every cell at the origin), so a movable
-    // cell has to have been given a real coordinate. c0 is seeded exactly where
-    // padA is and fixed cells are blockages, so it must also end up clear of padA
-    // (x in [0,1]); a non-zero y instead would be arbitrary, since sliding right
-    // off a pad legitimately leaves y at 0.
     const bool movedFromSeed = c0x != 0.0 || c0y != 0.0;
     BOOST_TEST(movedFromSeed);
     BOOST_TEST(c0x >= 1.0);
@@ -286,14 +259,9 @@ BOOST_AUTO_TEST_CASE(flow_writes_visualization_output_when_asked) {
     }
     OptionDb::getInstance().clear();
 
-    // SimPL plots the LSS/HPWL bound it converges against, not the raw
-    // per-iteration HPWL series the quadratic placer emitted.
     BOOST_REQUIRE(fs::exists(plots / "simpl_convergence.png"));
 
     std::size_t stills = 0;
-    // SimPL's default stills are SVG (simpl_*.svg) under <plotDir>/simpl, nested
-    // so they do not collide with the bounds curve. The raster
-    // frame_*.ppm stills only appear when a CG trace cadence is requested.
     for (const auto &entry : fs::directory_iterator(plots / "simpl")) {
         const std::string name = entry.path().filename().string();
         if (name.starts_with("simpl_") && entry.path().extension() == ".svg") {
@@ -359,11 +327,10 @@ END DESIGN
     const kt_option opt = getOptionsFor(dir, dir.getStr());
 
     FlowMgr flow;
-    // Format auto-detection picks LEF/DEF because the directory holds a .def.
     flow.run(opt);
 
     BOOST_REQUIRE(fs::exists(opt.getOutputPath()));
-    BOOST_TEST(countNonEmptyLines(opt.getOutputPath()) == 4);  // 3 components + 1 pad
+    BOOST_TEST(countNonEmptyLines(opt.getOutputPath()) == 4);
 }
 
 BOOST_AUTO_TEST_CASE(flow_exits_on_an_unknown_algorithm) {
@@ -561,8 +528,6 @@ BOOST_AUTO_TEST_CASE(flow_exits_when_the_input_directory_is_missing) {
 
 BOOST_AUTO_TEST_CASE(flow_exits_when_the_design_files_are_missing) {
     const ScratchDir dir("nofiles");
-    // The directory exists but holds no .nodes, which must not be mistaken for
-    // an empty design.
     expectFatalExit(
         [&] {
             FlowMgr flow;

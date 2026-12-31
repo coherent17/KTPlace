@@ -1,6 +1,3 @@
-// @file kt_gzipFile.cc
-// An input stream over a file that may be gzip-compressed
-
 #include "util/kt_gzipFile.h"
 
 #include <zlib.h>

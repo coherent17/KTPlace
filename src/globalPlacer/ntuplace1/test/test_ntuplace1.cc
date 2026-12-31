@@ -1,13 +1,4 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// @file test_ntuplace1.cc
-// Unit tests for the ratio-partitioning global placer.
-//
-// Global placement may overlap -- legalization is a later stage -- so these do
-// not assert legality. They assert the three things the partitioner is for, each
-// of which a previous version silently did not do: cells stay off fixed macros
-// (whitespace distribution sees obstacles, terminals included), cells are pulled
-// towards the pins they connect to (terminal propagation), and every cell lands
-// inside the rows rather than in the pad ring around them.
 
 #define BOOST_TEST_MODULE ktplace_ntuplace1
 #define BOOST_TEST_DYN_LINK
@@ -15,7 +6,6 @@
 #include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
 #include "globalPlacer/ntuplace1/ntuplace1_dm.h"
-#include "globalPlacer/ntuplace1/ntuplace1_flowMgr.h"
 
 #include <boost/test/unit_test.hpp>
 #include <string>
@@ -30,7 +20,6 @@ constexpr double rowHeight = 10.0;
 constexpr int rowCount = 10;
 constexpr double rowWidth = 100.0;
 
-/// rowCount rows of rowWidth unit sites, stacked from y = 0.
 void addRows(ktDM &db) {
     for (int r = 0; r < rowCount; ++r) {
         const std::size_t row = db.addRow(r * rowHeight, rowHeight, 1.0, 1.0);
@@ -38,10 +27,8 @@ void addRows(ktDM &db) {
     }
 }
 
-/// A fixed block. Bookshelf marks fixed macros and pads as terminals, which is
-/// exactly the case the placer once ignored, so these are terminals too.
 std::size_t addFixed(ktDM &db, const std::string &name, double x, double y, double w, double h) {
-    const std::size_t id = db.addCell(name, w, h, /*isTerminal=*/true);
+    const std::size_t id = db.addCell(name, w, h, true);
     db.setCellPosition(id, Point(x, y));
     db.setCellFixed(id, true);
     return id;
@@ -63,7 +50,7 @@ void addNet(ktDM &db, const std::string &net, const std::vector<std::string> &ce
 }
 
 struct Placed {
-    ntuplace1Solution solution;
+    Solution solution;
 
     [[nodiscard]] Point at(std::size_t id) const {
         return solution.positions[id];
@@ -71,15 +58,14 @@ struct Placed {
 };
 
 Placed place(const ktDM &db, const Ntuplace1Options &params) {
-    ntuplace1::flowMgr flow(db);
-    flow.getDm().getOptions() = params;
+    auto flow = ntuplace1::buildNtuplace1DM(db);
+    flow.getOptions() = params;
     Placed out;
     flow.run();
     out.solution = flow.getSolution();
     return out;
 }
 
-/// Every cell (1 wide, one row tall) lies inside the rows.
 void expectInRows(const Placed &placed, const std::vector<std::size_t> &ids) {
     for (const std::size_t id : ids) {
         const auto [x, y] = placed.at(id);
@@ -90,8 +76,6 @@ void expectInRows(const Placed &placed, const std::vector<std::size_t> &ids) {
     }
 }
 
-/// Small leaves, so the recursion goes deep enough on a toy design to show
-/// where it sends things.
 Ntuplace1Options getSmallLeaves() {
     Ntuplace1Options p;
     p.targetLeafCells = 4;
@@ -105,7 +89,6 @@ BOOST_AUTO_TEST_SUITE(ktplace_ntuplace1)
 BOOST_AUTO_TEST_CASE(cells_avoid_a_macro_marked_as_terminal) {
     ktDM db;
     addRows(db);
-    // A macro over the whole left half of the rows: the only room is on the right.
     addFixed(db, "macro", 0.0, 0.0, 50.0, rowCount * rowHeight);
     const auto ids = addCells(db, "c", 60);
     for (int i = 0; i + 1 < 60; ++i) {
@@ -124,17 +107,13 @@ BOOST_AUTO_TEST_CASE(cells_avoid_a_macro_marked_as_terminal) {
 BOOST_AUTO_TEST_CASE(cells_follow_their_pads) {
     ktDM db;
     addRows(db);
-    // Pads outside the rows, left and right, as in a Bookshelf pad ring.
     addFixed(db, "padL", -20.0, 45.0, 1.0, 1.0);
     addFixed(db, "padR", rowWidth + 20.0, 45.0, 1.0, 1.0);
-    // Created alternately (a0, b0, a1, b1, ...), so a split by netlist order
-    // mixes the groups and only the pads can tell them apart.
     std::vector<std::size_t> a, b;
     for (int i = 0; i < 16; ++i) {
         a.push_back(db.addCell("a" + std::to_string(i), 1.0, rowHeight));
         b.push_back(db.addCell("b" + std::to_string(i), 1.0, rowHeight));
     }
-    // Each group is a chain, and each group's ends are tied to its pad.
     for (int i = 0; i + 1 < 16; ++i) {
         addNet(db, "na" + std::to_string(i),
                {"a" + std::to_string(i), "a" + std::to_string(i + 1)});
@@ -164,12 +143,8 @@ BOOST_AUTO_TEST_CASE(cells_follow_their_pads) {
 BOOST_AUTO_TEST_CASE(split_follows_free_area_and_stays_in_rows) {
     ktDM db;
     addRows(db);
-    // A macro over the left quarter: the first cut (vertical, at x = 50) has
-    // 25 units of free width on the left and 50 on the right, so a third of the
-    // cells should land left of it and two thirds right.
     addFixed(db, "macro", 0.0, 0.0, 25.0, rowCount * rowHeight);
     const auto ids = addCells(db, "c", 300);
-    // A pad far outside the rows: it must not drag the placement area with it.
     addFixed(db, "pad", 400.0, 400.0, 1.0, 1.0);
 
     Ntuplace1Options p;
@@ -198,19 +173,14 @@ BOOST_AUTO_TEST_CASE(tiny_designs_do_not_fail) {
     const auto ids = addCells(db, "c", 3);
     addNet(db, "n", {"c0", "c1", "c2"});
     Ntuplace1Options p;
-    p.targetLeafCells = 1;  // forces cuts down to single cells
+    p.targetLeafCells = 1;
     const Placed placed = place(db, p);
     expectInRows(placed, ids);
 }
 
-// Fences (ISPD 2015) are exclusive: members inside their region, every other
-// cell outside. Members here are wired to pads far from the fence and other
-// cells to a pad inside it, so wirelength alone would put both on the wrong
-// side.
 BOOST_AUTO_TEST_CASE(fenced_cells_are_placed_in_their_region_and_others_kept_out) {
     ktDM db;
     addRows(db);
-    // Fence over x 10..40, rows 2..7 (y 20..80).
     constexpr double fx0 = 10.0, fy0 = 20.0, fx1 = 40.0, fy1 = 80.0;
     addFixed(db, "padR", rowWidth + 20.0, 50.0, 1.0, 1.0);
     addFixed(db, "padIn", 25.0, 50.0, 1.0, 1.0);
@@ -231,8 +201,6 @@ BOOST_AUTO_TEST_CASE(fenced_cells_are_placed_in_their_region_and_others_kept_out
     }
 
     const Placed placed = place(db, getSmallLeaves());
-    // The engine's own containment test is on the lower-left corner, and that is
-    // what global placement promises; whole cells are the legalizer's job.
     const auto inside = [&](std::size_t id) {
         const auto [x, y] = placed.at(id);
         return x >= fx0 && x <= fx1 && y >= fy0 && y <= fy1;
@@ -254,18 +222,18 @@ BOOST_AUTO_TEST_CASE(frame_hook_sees_every_cut_and_does_not_change_the_placement
     }
     const Placed plain = place(db, getSmallLeaves());
 
-    ntuplace1::flowMgr flow(db);
+    auto flow = ntuplace1::buildNtuplace1DM(db);
     std::size_t frames = 0;
     bool wholeDesign = true;
     bool depthInRange = true;
-    flow.getDm().setFrameHook([&](const std::vector<float> &xs, const std::vector<float> &ys,
-                                  const ntuplace1::FrameInfo &info) {
-        ++frames;
-        wholeDesign =
-            wholeDesign && xs.size() == db.getGraph().getNumCells() && ys.size() == xs.size();
-        depthInRange = depthInRange && info.step <= info.numSteps && !info.note.empty();
-    });
-    flow.getDm().getOptions() = getSmallLeaves();
+    flow.setFrameHook(
+        [&](const std::vector<float> &xs, const std::vector<float> &ys, const FrameInfo &info) {
+            ++frames;
+            wholeDesign =
+                wholeDesign && xs.size() == db.getGraph().getNumCells() && ys.size() == xs.size();
+            depthInRange = depthInRange && info.step <= info.numSteps && !info.note.empty();
+        });
+    flow.getOptions() = getSmallLeaves();
     flow.run();
 
     BOOST_TEST(frames > 0u);

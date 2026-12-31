@@ -1,6 +1,3 @@
-// @file kt_optionDb.h
-// Where a run's options live, addressed by component.
-
 #pragma once
 
 #include <array>
@@ -27,14 +24,15 @@ enum class Component : std::uint8_t {
     Abacus,
     MultiRow,
     Tetris,
+    RippleLg,
     FastDp,
     Visualizer,
     Flow
 };
 
-inline constexpr std::array<std::string_view, 9> componentNames{
-    "simpl",  "ntuplace1", "kraftwerk2", "abacus", "multirow",
-    "tetris", "fastdp",    "visualizer", "flow"};
+inline constexpr std::array<std::string_view, 10> componentNames{
+    "simpl",  "ntuplace1", "kraftwerk2", "abacus",     "multirow",
+    "tetris", "ripplelg",  "fastdp",     "visualizer", "flow"};
 
 static_assert(componentNames.size() == std::to_underlying(Component::Flow) + 1);
 

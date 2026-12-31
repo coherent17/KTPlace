@@ -1,6 +1,3 @@
-// @file kt_optionDb.cc
-// Implementation of the option store
-
 #include "datamodel/kt_optionDb.h"
 
 #include "util/kt_log.h"

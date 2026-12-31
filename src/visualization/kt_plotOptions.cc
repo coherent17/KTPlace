@@ -1,6 +1,3 @@
-// @file kt_plotOptions.cc
-// Plot settings, from defaults and the run's visualizer options
-
 #include "visualization/kt_plotOptions.h"
 
 #include "visualization/visualizer_options.h"

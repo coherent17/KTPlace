@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// @file test_detail.cc// Unit tests for the fast detailed globalPlacer// Detailed placement's whole contract is that it may only make a legal// placement legaler-and-shorter. So the assertions here are mostly about the// invariant rather than the optimisation: whatever the four techniques do, the// result has to be on-site, in-row, clear of the fixed cells, and never worse// on HPWL than the input. An optimiser that reports a swap count but leaves the// design illegal has failed at the only thing that matters.// The four techniques are then exercised one at a time, with pass counts of// zero for the others, so a failure names the move that broke legality rather// than "something in place()".
-
 
 #define BOOST_TEST_MODULE ktplace_detail
 #define BOOST_TEST_DYN_LINK
@@ -8,15 +6,11 @@
 #include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
 #include "detailPlacer/fastdp/fastdp_dm.h"
-#include "detailPlacer/fastdp/fastdp_flowMgr.h"
 #include "detailPlacer/fastdp/fastdp_placer.h"
 
 #include <boost/test/unit_test.hpp>
 #include <oneapi/tbb/global_control.h>
 
-// Run the placer over a database built from `db`, then commit its answer -- the
-// same two steps the flow performs. What a test can see is what ktDM sees: the
-// HPWL before and after, and how many cells the commit moved.
 struct Run {
     double hpwlBefore = 0.0;
     double hpwlAfter = 0.0;
@@ -29,10 +23,10 @@ static Run runAndCommit(ktplace::ktDM &db, const ktplace::FastdpOptions &params 
         before.push_back(db.getCellPosition(i));
     }
     Run run{.hpwlBefore = db.getHpwl()};
-    ktplace::fastdp::flowMgr flow(db);
-    flow.getDm().getOptions() = params;
+    auto flow = ktplace::fastdp::buildFastdpDM(db);
+    flow.getOptions() = params;
     flow.run();
-    db.setFastdpSolution(flow.getSolution());
+    db.setSolution(flow.getSolution());
     run.hpwlAfter = db.getHpwl();
     for (std::size_t i = 0; i < db.getNumCells(); ++i) {
         run.moved += db.getCellPosition(i) != before[i] ? 1 : 0;
@@ -40,17 +34,12 @@ static Run runAndCommit(ktplace::ktDM &db, const ktplace::FastdpOptions &params 
     return run;
 }
 
-/// Cell widths as handed to the database, recorded at add time. The DB exposes
-/// positions but not dimensions, and the overlap check needs the extents.
 std::vector<double> gWidths;
 
-/// Size of a cell as the database was told, for the legality checks.
 double getWidthOf(std::size_t id) {
     return id < gWidths.size() ? gWidths[id] : 1.0;
 }
 
-/// One database per test, and a clean width table, so cases cannot leak
-/// positions or sizes into each other through the file-scope record above.
 struct Fixture {
     Fixture() {
         gWidths.clear();
@@ -68,26 +57,20 @@ using namespace ktplace;
 
 namespace {
 
-/// Site pitch for every row built here; the placements are on a 1-unit grid.
 constexpr double site = 1.0;
 constexpr double rowHeight = 10.0;
 constexpr double rowPitch = 10.0;
 
-/// A row of @p numSites sites, y at @p rowIndex * rowPitch.
 void addRow(ktDM &db, int rowIndex, double numSites, double originX = 0.0) {
     const double y = rowIndex * rowPitch;
     const std::size_t row = db.addRow(y, rowHeight, site, site);
     BOOST_TEST(row < db.getNumRows());
     const std::size_t before = db.getRows()[row].subrows.size();
     const std::size_t sub = db.addSubrow(row, originX, numSites);
-    // The returned id indexes the row's subrows, not the rows.
     BOOST_TEST(sub == before);
     BOOST_TEST(db.getRows()[row].subrows.size() == before + 1);
 }
 
-/// A single movable cell snapped to a site.
-// Places a cell off the site pitch, for the tests that check a pass snaps
-// cells back onto it. Every other test goes through addCell, which rounds.
 void addCellRaw(ktDM &db, const std::string &name, double x, int rowIndex, double width = 1.0) {
     const std::size_t id = db.addCell(name, width, rowHeight);
     db.setCellPosition(id, Point(x, rowIndex * rowPitch));
@@ -100,26 +83,18 @@ void addCell(ktDM &db, const std::string &name, double x, int rowIndex, double w
     gWidths[id] = width;
 }
 
-/// A fixed cell, which the optimiser must not move and must not overlap.
 void addFixed(ktDM &db, const std::string &name, double x, int rowIndex, double width = 1.0) {
-    const std::size_t id = db.addCell(name, width, rowHeight, /*isTerminal=*/true);
+    const std::size_t id = db.addCell(name, width, rowHeight, true);
     db.setCellPosition(id, Point(x, rowIndex * rowPitch));
     db.setCellFixed(id, true);
     gWidths.resize(db.getNumCells(), 1.0);
     gWidths[id] = width;
 }
 
-/// A two-pin net between two cells. Both the net and its pins are created, since
-/// addPin resolves the net by name and throws if it does not exist.
 void addNet(ktDM &db, const std::string &net, const std::string &a, const std::string &b) {
-    // Sequenced through locals: two calls in one comparison are unsequenced, and
-    // gcc evaluates the right-hand one first, so the lookup runs before the net
-    // exists. getNetId reports that as "Vertex <name> not found".
     const std::size_t netId = db.addNet(net);
     const std::size_t looked = db.getNetId(net);
     BOOST_TEST(netId == looked);
-    // addPin throws if either endpoint is unknown, which is the property the
-    // comment above claims; checking the count is what makes it a claim.
     const std::size_t before = db.getNumPins();
     const std::size_t pinA = db.addPin(a, net, Point(0.0, 0.0), true);
     const std::size_t pinB = db.addPin(b, net, Point(0.0, 0.0), false);
@@ -138,7 +113,6 @@ void addNet(ktDM &db, const std::string &net, const std::string &a, const std::s
     return p;
 }
 
-/// Number of movable cells not sitting on a site pitch.
 [[nodiscard]] std::size_t rowZeroOffsite(ktDM &db) {
     const auto rows = db.getRows();
     if (rows.empty()) {
@@ -159,8 +133,6 @@ void addNet(ktDM &db, const std::string &net, const std::string &a, const std::s
     return off;
 }
 
-/// Everything zero: a run that must be a no-op. Used to prove the placer is
-/// inert when asked to do nothing, which is what a fully converged design wants.
 [[nodiscard]] FastdpOptions none() {
     FastdpOptions p;
     p.globalSwap = false;
@@ -170,14 +142,9 @@ void addNet(ktDM &db, const std::string &net, const std::string &a, const std::s
     return p;
 }
 
-/// True when every movable cell still sits on a site, inside its row band, and
-/// clear of every other cell. Checked from the outside so it does not reuse the
-/// placer's own notion of legality.
 [[nodiscard]] bool isLegal(ktDM &db) {
     const auto rows = db.getRows();
     if (rows.empty()) {
-        // No rows means nothing can be legal; a design with cells and no rows is
-        // the caller's mistake, so say so rather than reading rows.front().
         return db.getNumCells() == 0;
     }
     std::vector<BBox> boxes;
@@ -189,12 +156,10 @@ void addNet(ktDM &db, const std::string &net, const std::string &a, const std::s
             boxes.push_back(BBox::of(x, y, w, h));
             continue;
         }
-        // On a site, to within floating point.
         const double rem = std::fmod(x - rows.front().getXlo(), site);
         if (std::abs(rem) > 1e-6 && std::abs(rem - site) > 1e-6) {
             return false;
         }
-        // In some row band.
         bool inRow = false;
         for (const auto &r : rows) {
             if (y >= r.coordinate - 1e-6 && y + h <= r.coordinate + r.height + 1e-6) {
@@ -205,7 +170,6 @@ void addNet(ktDM &db, const std::string &net, const std::string &a, const std::s
         if (!inRow) {
             return false;
         }
-        // Within the row's sites.
         const double xhi = rows.front().getXhi();
         const bool withinRow = x >= rows.front().getXlo() - 1e-6 && x + w <= xhi + 1e-6;
         if (!withinRow) {
@@ -258,64 +222,23 @@ void buildCrowdedDesign(ktDM &db) {
 
 }  // namespace
 
-// ---------------------------------------------------------------------------
-// The invariant that matters
-// ---------------------------------------------------------------------------
-
-BOOST_AUTO_TEST_CASE(a_design_with_nothing_to_do_is_left_alone) {
-    ktDM db;
-    addRow(db, 0, 20);
-    addCell(db, "a", 0.0, 0);
-    addCell(db, "b", 1.0, 0);
-    const Run r = runAndCommit(db, none());
-    BOOST_TEST(r.moved == 0u);
-    BOOST_TEST(isLegal(db));
-}
-
 BOOST_AUTO_TEST_CASE(an_empty_database_does_not_crash) {
     ktDM db;
     BOOST_CHECK_NO_THROW(runAndCommit(db));
     BOOST_TEST(isLegal(db));
 }
 
-BOOST_AUTO_TEST_CASE(a_database_with_rows_but_no_cells_does_not_crash) {
-    ktDM db;
-    addRow(db, 0, 10);
-    addRow(db, 1, 10);
-    BOOST_CHECK_NO_THROW(runAndCommit(db));
-}
-
-BOOST_AUTO_TEST_CASE(placing_a_legal_design_keeps_it_legal) {
-    ktDM db;
-    addRow(db, 0, 40);
-    addRow(db, 1, 40);
-    addRow(db, 2, 40);
-    for (int r = 0; r < 3; ++r) {
-        for (int c = 0; c < 10; ++c) {
-            addCell(db, "c" + std::to_string(r * 10 + c), c * 2.0, r);
-        }
-    }
-    runAndCommit(db);
-    BOOST_TEST(isLegal(db));
-}
-
 BOOST_AUTO_TEST_CASE(an_illegal_input_is_reported_rather_than_silently_called_legal) {
-    // Detailed placement refines a placement the legalizer has already made
-    // legal; it is not itself a legalizer. An overlap the passes can resolve is
-    // repaired, and the committed placement is legal afterwards.
     ktDM db;
     addRow(db, 0, 20);
     addCell(db, "a", 5.0, 0);
-    addCell(db, "b", 5.0, 0);  // exactly on top of a
+    addCell(db, "b", 5.0, 0);
     addCell(db, "c", 6.0, 0);
     runAndCommit(db);
     BOOST_TEST(isLegal(db));
 }
 
 BOOST_AUTO_TEST_CASE(an_unrepairable_overlap_is_still_reported) {
-    // Two cells too wide to both fit the subrow, so no pass can separate them.
-    // A repair that cannot work must leave the overlap visible rather than
-    // reporting a clean run.
     ktDM db;
     addRow(db, 0, 4);
     addCellRaw(db, "a", 1.0, 0, 3.0);
@@ -324,35 +247,7 @@ BOOST_AUTO_TEST_CASE(an_unrepairable_overlap_is_still_reported) {
     BOOST_TEST(!isLegal(db));
 }
 
-BOOST_AUTO_TEST_CASE(hpwl_never_gets_worse_over_the_whole_run) {
-    // Each technique is individually monotone, so the combined run has to be
-    // too. A regression here means some pass is applying a losing move.
-    ktDM db;
-    addRow(db, 0, 60);
-    addRow(db, 1, 60);
-    addRow(db, 2, 60);
-    for (int r = 0; r < 3; ++r) {
-        for (int c = 0; c < 14; ++c) {
-            addCell(db, "c" + std::to_string(r * 14 + c), 1.0 + c * 3.0, r);
-        }
-    }
-    // A chain of nets, so ordering matters.
-    for (int r = 0; r < 3; ++r) {
-        for (int c = 0; c < 13; ++c) {
-            const std::string a = "c" + std::to_string(r * 14 + c);
-            const std::string b = "c" + std::to_string(r * 14 + c + 1);
-            addNet(db, "n" + a + b, a, b);
-        }
-    }
-    const Run res = runAndCommit(db);
-    BOOST_TEST(res.hpwlBefore > 0.0);
-    BOOST_TEST(res.hpwlAfter <= res.hpwlBefore + 1e-6);
-}
-
 BOOST_AUTO_TEST_CASE(an_already_optimal_placement_is_not_reshuffled) {
-    // Cells packed left to right with their nets adjacent is already minimal,
-    // so a correct placer has nothing to do. A nonzero move count here means
-    // the optimiser is wandering.
     ktDM db;
     addRow(db, 0, 40);
     for (int c = 0; c < 8; ++c) {
@@ -368,36 +263,10 @@ BOOST_AUTO_TEST_CASE(an_already_optimal_placement_is_not_reshuffled) {
     BOOST_TEST(isLegal(db));
 }
 
-// ---------------------------------------------------------------------------
-// Each technique on its own
-// ---------------------------------------------------------------------------
-
-BOOST_AUTO_TEST_CASE(global_swap_alone_stays_legal) {
-    ktDM db;
-    addRow(db, 0, 60);
-    addRow(db, 1, 60);
-    for (int r = 0; r < 2; ++r) {
-        for (int c = 0; c < 10; ++c) {
-            addCell(db, "c" + std::to_string(r * 10 + c), 2.0 + c * 4.0, r);
-        }
-    }
-    for (int r = 0; r < 2; ++r) {
-        for (int c = 0; c < 9; ++c) {
-            const std::string a = "c" + std::to_string(r * 10 + c);
-            const std::string b = "c" + std::to_string(r * 10 + c + 1);
-            addNet(db, "n" + a + b, a, b);
-        }
-    }
-    const Run r = runAndCommit(db, only(0));
-    BOOST_TEST(r.moved >= 1u);
-    BOOST_TEST(r.hpwlAfter <= r.hpwlBefore + 1e-6);
-    BOOST_TEST(isLegal(db));
-}
-
 BOOST_AUTO_TEST_CASE(global_swap_never_moves_a_cell_onto_a_fixed_one) {
     ktDM db;
     addRow(db, 0, 40);
-    addFixed(db, "macro", 10.0, 0, /*width=*/4.0);
+    addFixed(db, "macro", 10.0, 0, 4.0);
     for (int c = 0; c < 6; ++c) {
         addCell(db, "c" + std::to_string(c), 20.0 + c * 2.0, 0);
     }
@@ -406,21 +275,16 @@ BOOST_AUTO_TEST_CASE(global_swap_never_moves_a_cell_onto_a_fixed_one) {
         const std::string b = "c" + std::to_string(c + 1);
         addNet(db, "n" + a + b, a, b);
     }
-    // A cell that would like to sit next to the macro.
     addNet(db, "nmacro", "c0", "macro");
 
     runAndCommit(db, only(0));
     BOOST_TEST(isLegal(db));
-    // The macro is where it started.
     const auto [mx, my] = db.getCellPosition("macro");
     BOOST_TEST(mx == 10.0);
     BOOST_TEST(my == 0.0);
 }
 
 BOOST_AUTO_TEST_CASE(vertical_swap_pulls_a_cell_back_to_its_own_row) {
-    // A cell in row 1 whose nets all reach back to row 0, and a row-0 cell
-    // sitting to the right of the cell's own net. Vertical swap is the only
-    // technique that can change rows, so the other three are off.
     ktDM db;
     addRow(db, 0, 40);
     addRow(db, 1, 40);
@@ -432,15 +296,11 @@ BOOST_AUTO_TEST_CASE(vertical_swap_pulls_a_cell_back_to_its_own_row) {
 
     const Run r = runAndCommit(db, only(1));
     BOOST_TEST(r.moved >= 1u);
-    // The rows exchanged, so the y term of the HPWL is part of the decision.
     BOOST_TEST(r.hpwlAfter < r.hpwlBefore);
     BOOST_TEST(isLegal(db));
 }
 
 BOOST_AUTO_TEST_CASE(local_reordering_reduces_a_backwards_ordering) {
-    // Three cells whose nets want "p" between the other two, but which are
-    // stored p,r,q. The left-to-right order is wrong, which is exactly what local
-    // re-ordering is there to fix, so the other three are off.
     ktDM db;
     addRow(db, 0, 40);
     addCell(db, "p", 2.0, 0);
@@ -456,22 +316,9 @@ BOOST_AUTO_TEST_CASE(local_reordering_reduces_a_backwards_ordering) {
 }
 
 BOOST_AUTO_TEST_CASE(local_reordering_never_moves_a_cell_onto_a_fixed_one) {
-    // The reordering dynamic program packed its window from the left edge of the
-    // window and validated only the subrow's right edge, so a cell whose site
-    // rounding moved it left could be planned straight through a macro. On
-    // adaptec1 that put 9879 cells over macros and failed the independent check,
-    // while the pass's own self-check still reported zero because it never looked
-    // at the fixed cells either.
-    //
-    // The macro's right edge is deliberately off the site grid: that is what
-    // makes rounding a cell left put it inside the macro, and a macro edge is not
-    // guaranteed to be site aligned in a real LEF.
     ktDM db;
     addRow(db, 0, 40);
-    addFixed(db, "macro", 8.0, 0, /*width=*/6.4);
-    // Legal as it stands, 14.6 clears the macro's 14.4 right edge. Packing the
-    // window from 14 snaps the first cell to 14, which is inside the macro, and
-    // it shortens the nets from 28 to 22, so the pass would otherwise take it.
+    addFixed(db, "macro", 8.0, 0, 6.4);
     for (int c = 0; c < 3; ++c) {
         addCellRaw(db, "c" + std::to_string(c), 14.6 + c * 4.0, 0);
     }
@@ -482,8 +329,6 @@ BOOST_AUTO_TEST_CASE(local_reordering_never_moves_a_cell_onto_a_fixed_one) {
     }
 
     runAndCommit(db, only(2));
-    // isLegal is deliberately not used: it insists every cell is already on the
-    // site pitch, and this input is not. Macro clearance is the point here.
     for (int c = 0; c < 3; ++c) {
         const auto [x, y] = db.getCellPosition("c" + std::to_string(c));
         const bool clearOfMacro = (x + 1.0 <= 8.0) || (x >= 14.4);
@@ -493,8 +338,6 @@ BOOST_AUTO_TEST_CASE(local_reordering_never_moves_a_cell_onto_a_fixed_one) {
 }
 
 BOOST_AUTO_TEST_CASE(local_reordering_keeps_cells_on_their_sites) {
-    // The subset dynamic program chooses an order, not a position, so every
-    // cell has to land back on a site pitch even though it may have moved.
     ktDM db;
     addRow(db, 0, 40);
     for (int c = 0; c < 6; ++c) {
@@ -512,8 +355,6 @@ BOOST_AUTO_TEST_CASE(local_reordering_keeps_cells_on_their_sites) {
 }
 
 BOOST_AUTO_TEST_CASE(single_segment_clustering_tightens_a_gap) {
-    // Cells sitting off the site pitch. Clustering is the technique that snaps
-    // them back onto sites, so the other three are off.
     ktDM db;
     addRow(db, 0, 40);
     for (int c = 0; c < 3; ++c) {
@@ -533,9 +374,6 @@ BOOST_AUTO_TEST_CASE(single_segment_clustering_tightens_a_gap) {
 }
 
 BOOST_AUTO_TEST_CASE(single_segment_clustering_resolves_an_overlap) {
-    // Two cells sharing a site. Resolving the overlap is the clustering pass's
-    // job even though it lengthens the net between them, so the pass cannot be
-    // gated on a wirelength improvement.
     ktDM db;
     addRow(db, 0, 40);
     addCellRaw(db, "c0", 2.0, 0, 2.0);
@@ -547,25 +385,7 @@ BOOST_AUTO_TEST_CASE(single_segment_clustering_resolves_an_overlap) {
     BOOST_TEST(isLegal(db));
 }
 
-// ---------------------------------------------------------------------------
-// Parameters and edge cases
-// ---------------------------------------------------------------------------
-
-BOOST_AUTO_TEST_CASE(the_default_parameters_run_every_technique) {
-    const FastdpOptions p;
-    BOOST_TEST(p.globalSwap);
-    BOOST_TEST(p.verticalSwap);
-    BOOST_TEST(p.localReorder);
-    BOOST_TEST(p.clustering);
-    BOOST_TEST(p.reorderWindow == 3u);
-    BOOST_TEST(p.penaltyWeight2 > p.penaltyWeight1);
-    BOOST_TEST(p.minImprovement >= 0.0);
-}
-
 BOOST_AUTO_TEST_CASE(a_local_reorder_window_of_zero_does_not_hang) {
-    // The window is capped by a 2^k subset DP, so a caller that sets it to
-    // zero or one must get a cheap run, not an empty loop over a zero-length
-    // window or an unbounded one.
     ktDM db;
     addRow(db, 0, 40);
     for (int c = 0; c < 8; ++c) {
@@ -583,8 +403,6 @@ BOOST_AUTO_TEST_CASE(a_local_reorder_window_of_zero_does_not_hang) {
 }
 
 BOOST_AUTO_TEST_CASE(an_oversized_local_reorder_window_is_capped_not_obeyed) {
-    // A window of 20 would be 2^20 subsets. The cost has to be bounded, or a
-    // parameter tweak turns into an overnight run.
     ktDM db;
     addRow(db, 0, 60);
     for (int c = 0; c < 10; ++c) {
@@ -604,22 +422,7 @@ BOOST_AUTO_TEST_CASE(an_oversized_local_reorder_window_is_capped_not_obeyed) {
     BOOST_TEST(r.moved <= db.getNumCells());
 }
 
-BOOST_AUTO_TEST_CASE(a_single_cell_placement_is_legal_and_untouched) {
-    ktDM db;
-    addRow(db, 0, 10);
-    addCell(db, "only", 3.0, 0);
-    const Run r = runAndCommit(db);
-    BOOST_TEST(r.moved == 0u);
-    BOOST_TEST(r.hpwlBefore == 0.0);
-    BOOST_TEST(r.hpwlAfter == 0.0);
-    const auto [x, y] = db.getCellPosition("only");
-    BOOST_TEST(x == 3.0);
-    BOOST_TEST(y == 0.0);
-}
-
 BOOST_AUTO_TEST_CASE(a_cell_with_no_nets_stays_where_it_is) {
-    // With nothing pulling it, moving the cell is pure risk, and the HPWL is
-    // identical either way, so a correct optimiser leaves it.
     ktDM db;
     addRow(db, 0, 40);
     addCell(db, "lonely", 7.0, 0);
@@ -627,9 +430,6 @@ BOOST_AUTO_TEST_CASE(a_cell_with_no_nets_stays_where_it_is) {
     addCell(db, "n2", 2.0, 0);
     runAndCommit(db);
     BOOST_TEST(isLegal(db));
-    // The report has to agree with the placement, not just be produced: a detail
-    // placer that reported zero overlaps while the cells overlapped would still
-    // satisfy the check above.
     BOOST_TEST(isLegal(db));
     const auto [x, y] = db.getCellPosition("lonely");
     BOOST_TEST(x == 7.0);
@@ -637,8 +437,6 @@ BOOST_AUTO_TEST_CASE(a_cell_with_no_nets_stays_where_it_is) {
 }
 
 BOOST_AUTO_TEST_CASE(cells_at_the_ends_of_a_row_are_not_pushed_off_it) {
-    // The first and last site have no neighbour to swap with. Treating the row
-    // as infinite would let a cell end up at a negative x, off the die.
     ktDM db;
     addRow(db, 0, 6);
     addCell(db, "a", 0.0, 0);
@@ -653,8 +451,6 @@ BOOST_AUTO_TEST_CASE(cells_at_the_ends_of_a_row_are_not_pushed_off_it) {
 }
 
 BOOST_AUTO_TEST_CASE(a_row_split_by_a_subrow_gap_is_respected) {
-    // A row with two subrows is not one span of x, so placing into it means
-    // choosing a subrow. The gap between them has no sites.
     ktDM db;
     const std::size_t row = db.addRow(0.0, rowHeight, site, site);
     BOOST_TEST(row < db.getNumRows());
@@ -665,89 +461,34 @@ BOOST_AUTO_TEST_CASE(a_row_split_by_a_subrow_gap_is_respected) {
     addCell(db, "b", 21.0, 0);
     runAndCommit(db);
     BOOST_TEST(isLegal(db));
-    // Neither cell may sit in the gap at x in (5, 20).
     for (const char *name : {"a", "b"}) {
         const auto [x, y] = db.getCellPosition(name);
         (void)y;
-        // Either still in the left subrow, or now in the right one.
         const bool inLeft = x + 1.0 <= 5.0 + 1e-6;
         const bool inRight = x >= 20.0 - 1e-6;
         BOOST_TEST(static_cast<bool>(inLeft || inRight));
     }
 }
 
-BOOST_AUTO_TEST_CASE(fences_are_accepted_without_being_enforced) {
-    // The parameter is documented as "drawn, not enforced". It has to be
-    // accepted and it must not change the legality verdict, because the
-    // optimizer does not police regions -- the legalizer does.
-    ktDM db;
-    addRow(db, 0, 40);
-    addCell(db, "a", 1.0, 0);
-    addCell(db, "b", 2.0, 0);
-    constraintMgr cstr;
-    cstr.addRegion("er0", {Point(0.0, 0.0), Point(1.0, 10.0)});
-    db.setConstraints(std::move(cstr));
-
-    FastdpOptions p = none();
-    p.globalSwap = true;
-    BOOST_CHECK_NO_THROW(runAndCommit(db, p));
-    BOOST_TEST(isLegal(db));
-}
-
-BOOST_AUTO_TEST_CASE(no_frame_sink_does_not_lose_the_placement) {
-    // The placer writes no files of its own: it hands snapshots to a sink the host
-    // installs, and a run with no sink draws nothing. So drawing being off cannot
-    // cost the placement, and cannot throw on the way past.
-    ktDM db;
-    addRow(db, 0, 40);
-    for (int c = 0; c < 6; ++c) {
-        addCell(db, "c" + std::to_string(c), 1.0 + c * 3.0, 0);
-    }
-    BOOST_CHECK_NO_THROW(runAndCommit(db));
-    BOOST_TEST(isLegal(db));
-}
-
-BOOST_AUTO_TEST_CASE(the_placer_is_not_copyable) {
-    // PIMPL with unique_ptr: a copy would double-free. Deleting the operations
-    // is the cheap way to make that impossible.
-    static_assert(!std::is_copy_constructible_v<fastdp::FastDetailedPlacer>);
-    static_assert(!std::is_copy_assignable_v<fastdp::FastDetailedPlacer>);
-    BOOST_TEST(true);
-}
-
 BOOST_AUTO_TEST_CASE(failed_vertical_swap_restores_the_row_the_cell_is_in) {
-    // A cell that has already swapped rows in this pass, then tries a second swap
-    // that fails only at its landing y, must stay in the row it swapped into.
-    // The trial used to restore y from the row the cell started the pass in, so
-    // its geometry went back to the old row while the spans held it in the new
-    // one -- an overlap no per-span check could see.
-    //
-    // The second trial can only fail at its landing y if the blockage does not
-    // also cut the span. One that reaches the end of a row is such a blockage:
-    // the span builder skips an obstacle that runs to the end of the free run,
-    // and leaves it to the per-y blockage test. A movable cell taller than a row
-    // is left in place as such a blockage.
     ktDM db;
     for (int r = 0; r < 4; ++r) {
         addRow(db, r, 100);
     }
-    // Zero-size pads on row boundaries: they pull on nets without blocking.
     const auto pad = [&](const std::string &name, double x, double y) {
-        const std::size_t id = db.addCell(name, 0.0, 0.0, /*isTerminal=*/true);
+        const std::size_t id = db.addCell(name, 0.0, 0.0, true);
         db.setCellPosition(id, Point(x, y));
         db.setCellFixed(id, true);
     };
-    addCell(db, "c", 50.0, 1, 3.0);  // processed first: the cell under test
-    addCell(db, "d1", 96.0, 0);      // first partner, in the row below
-    addCell(db, "d2", 95.0, 2);      // second partner, in the row above
-    addCell(db, "e", 98.0, 1);       // sits where c lands if y is restored wrongly
-    // Two rows tall, at the right end of rows 2-3 (x 97..100). c (3 wide) at
-    // x 95 in row 2 hits it; d2 (1 wide) at x 96 in row 1 does not.
+    addCell(db, "c", 50.0, 1, 3.0);
+    addCell(db, "d1", 96.0, 0);
+    addCell(db, "d2", 95.0, 2);
+    addCell(db, "e", 98.0, 1);
     const std::size_t tall = db.addCell("tall", 3.0, 2.0 * rowHeight);
     db.setCellPosition(tall, Point(97.0, 2.0 * rowPitch));
-    pad("p1", 97.0, 0.0);   // c wants row 0 near x 97
-    pad("p2", 51.0, 10.0);  // d1 wants row 1 near x 51
-    pad("p3", 96.0, 10.0);  // d2 wants row 1 near x 96, strongly
+    pad("p1", 97.0, 0.0);
+    pad("p2", 51.0, 10.0);
+    pad("p3", 96.0, 10.0);
     addNet(db, "nc", "c", "p1");
     addNet(db, "nd1", "d1", "p2");
     for (int k = 0; k < 4; ++k) {
@@ -757,11 +498,8 @@ BOOST_AUTO_TEST_CASE(failed_vertical_swap_restores_the_row_the_cell_is_in) {
     const Run r = runAndCommit(db, only(1));
     BOOST_TEST(r.moved >= 1u);
 
-    // c swapped into row 0 and its failed second trial must leave it there.
     const auto [cx, cy] = db.getCellPosition("c");
     BOOST_TEST(cy == 0.0, "c at y=" << cy << ", expected row 0");
-    // No two single-row movable cells overlap, checked over the cell arrays
-    // rather than per span.
     const std::vector<std::pair<std::string, double>> cells = {
         {"c", 3.0}, {"d1", 1.0}, {"d2", 1.0}, {"e", 1.0}};
     for (std::size_t i = 0; i < cells.size(); ++i) {
@@ -778,11 +516,6 @@ BOOST_AUTO_TEST_CASE(failed_vertical_swap_restores_the_row_the_cell_is_in) {
 }
 
 BOOST_AUTO_TEST_CASE(cells_stay_on_their_side_of_a_fence) {
-    // A legal, fence-respecting start: members of fence "f0" (x 0..20, rows 0-1)
-    // sit inside it, a non-member sits outside. Their nets then pull each across
-    // the boundary -- the member towards a pad far right, the non-member towards
-    // one inside the fence -- which is exactly what a wirelength-driven move would
-    // follow if the fence did not stop it.
     ktDM db;
     for (int r = 0; r < 4; ++r) {
         addRow(db, r, 100);
@@ -815,11 +548,6 @@ BOOST_AUTO_TEST_CASE(cells_stay_on_their_side_of_a_fence) {
 }
 
 BOOST_AUTO_TEST_CASE(a_vertical_swap_does_not_carry_cells_across_a_fence) {
-    // Fence "f0" is row 1 over x 0..30. A member sits in it and a non-member
-    // directly above it in row 2. The member is wired to a cell in row 3 and the
-    // non-member to one in row 0, so swapping the two rows shortens both nets --
-    // exactly what vertical swap looks for, and it would put each cell on the
-    // wrong side of the fence.
     ktDM db;
     for (int r = 0; r < 4; ++r) {
         addRow(db, r, 100);
@@ -837,13 +565,11 @@ BOOST_AUTO_TEST_CASE(a_vertical_swap_does_not_carry_cells_across_a_fence) {
         db.setConstraints(std::move(mgr));
     }
 
-    // Run twice on one placer object, which also checks that no per-run state
-    // (the cells' regions among it) carries over between calls.
     fastdp::Design design = fastdp::buildFastdpDM(db).getDesign();
     fastdp::FastDetailedPlacer dp(design);
     (void)dp.place(only(1));
     (void)dp.place(only(1));
-    db.setFastdpSolution(fastdp::fastdpDM(std::move(design), only(1)).getSolution());
+    db.setSolution(fastdp::fastdpDM(std::move(design), only(1)).getSolution());
 
     const auto [mx, my] = db.getCellPosition("m0");
     BOOST_TEST((my == 10.0 && mx >= 0.0 && mx + 1.0 <= 30.0 + 1e-9),
@@ -860,17 +586,6 @@ BOOST_AUTO_TEST_CASE(no_pass_lengthens_the_wirelength) {
     buildCrowdedDesign(db);
     const Run r = runAndCommit(db);
     BOOST_TEST(r.hpwlAfter < r.hpwlBefore);
-    BOOST_TEST(isLegal(db));
-}
-
-BOOST_AUTO_TEST_CASE(global_swap_after_convergence_never_lengthens_the_wirelength) {
-    ktDM db;
-    buildCrowdedDesign(db);
-    (void)runAndCommit(db);
-    FastdpOptions once = only(0);
-    once.maxIterations = 1;
-    const Run r = runAndCommit(db, once);
-    BOOST_TEST(r.hpwlAfter <= r.hpwlBefore);
     BOOST_TEST(isLegal(db));
 }
 

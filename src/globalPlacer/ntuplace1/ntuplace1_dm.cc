@@ -2,12 +2,14 @@
 
 #include "datamodel/kt_die.h"
 #include "datamodel/kt_dm.h"
-#include "datamodel/kt_stageReport.h"
 #include "globalPlacer/ntuplace1/ntuplace1_placer.h"
+#include "stage/kt_stageLayout.h"
+#include "stage/kt_stageReport.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <utility>
 
 namespace ktplace::ntuplace1 {
 
@@ -15,9 +17,9 @@ namespace {
 
 constexpr std::uint32_t noIndex = 0xFFFFFFFFu;
 
-std::size_t collectCells(const ktplace::Graph &graph, Design &design) {
+void collectCells(const Graph &graph, Design &design) {
     for (std::size_t v = 0; v < graph.getNumCells(); ++v) {
-        const ktplace::Vertex &vert = graph.getCell(v);
+        const Vertex &vert = graph.getCell(v);
         design.vertexX.push_back(vert.position.x);
         design.vertexY.push_back(vert.position.y);
         if (vert.isFixed || vert.isTerminal) {
@@ -36,10 +38,9 @@ std::size_t collectCells(const ktplace::Graph &graph, Design &design) {
         cells.x.push_back(vert.position.x);
         cells.y.push_back(vert.position.y);
     }
-    return design.cells.size();
 }
 
-void collectHyperNets(const ktplace::Graph &graph, Design &design) {
+void collectHyperNets(const Graph &graph, Design &design) {
     const Cells &cells = design.cells;
     std::vector<std::uint32_t> indexOf(graph.getNumCells(), noIndex);
     for (std::size_t i = 0; i < cells.size(); ++i) {
@@ -50,7 +51,7 @@ void collectHyperNets(const ktplace::Graph &graph, Design &design) {
     for (std::size_t v = 0; v < graph.getNumNets(); ++v) {
         HyperNet n;
         for (const std::size_t pinId : graph.getNetPins(v)) {
-            const ktplace::Pin &e = graph.getPin(pinId);
+            const Pin &e = graph.getPin(pinId);
             if (indexOf[e.cellId] != noIndex) {
                 const std::uint32_t c = indexOf[e.cellId];
                 if (lastNet[c] != v) {
@@ -59,7 +60,7 @@ void collectHyperNets(const ktplace::Graph &graph, Design &design) {
                 }
                 continue;
             }
-            const ktplace::Vertex &pin = graph.getCell(e.cellId);
+            const Vertex &pin = graph.getCell(e.cellId);
             const double px = pin.position.x + e.offset.x;
             const double py = pin.position.y + e.offset.y;
             n.fixedPinBox.extend(px, py);
@@ -76,10 +77,10 @@ void collectHyperNets(const ktplace::Graph &graph, Design &design) {
     }
 }
 
-void collectRows(const std::vector<ktplace::RowInfo> &rows, Design &design) {
+void collectRows(const std::vector<RowInfo> &rows, Design &design) {
     design.rowBox = BBox::getEmpty();
-    for (const ktplace::RowInfo &r : rows) {
-        for (const ktplace::SubrowInfo &s : r.subrows) {
+    for (const RowInfo &r : rows) {
+        for (const SubrowInfo &s : r.subrows) {
             const BBox rr(Point(s.getXlo(), r.coordinate),
                           Point(s.getXhi(r.getPitch()), r.coordinate + r.height));
             if (rr.upperRight.x <= rr.lowerLeft.x) {
@@ -104,43 +105,26 @@ void collectRows(const std::vector<ktplace::RowInfo> &rows, Design &design) {
 
 }  // namespace
 
-ntuplace1DM::ntuplace1DM(Design design, Ntuplace1Options options)
-    : d(std::move(design)), opts(std::move(options)) {}
-
-void ntuplace1DM::run() {
-    RatioPlacer placer(d);
-    placer.place(opts);
+std::vector<Point> Design::getPositions() const {
+    return layout::getMergedPositions(vertexX, vertexY, cells.id, cells.x, cells.y);
 }
 
-ntuplace1Solution ntuplace1DM::getSolution() const {
-    ntuplace1Solution out;
-    out.positions.reserve(d.vertexX.size());
-    for (std::size_t v = 0; v < d.vertexX.size(); ++v) {
-        out.positions.push_back(Point(d.vertexX[v], d.vertexY[v]));
-    }
-    for (std::size_t i = 0; i < d.cells.size(); ++i) {
-        out.positions[d.cells.id[i]] = Point(d.cells.x[i], d.cells.y[i]);
-    }
-    return out;
+void ntuplace1DM::run() {
+    RatioPlacer placer(design);
+    placer.place(options);
 }
 
 ntuplace1DM buildNtuplace1DM(const ktDM &db) {
     Design design;
-    const ktplace::Graph &graph = db.getGraph();
-    const std::size_t movable = collectCells(graph, design);
+    const Graph &graph = db.getGraph();
+    collectCells(graph, design);
     collectHyperNets(graph, design);
-    design.die = getPlacementDieBox(db.getDie(), graph);
+    design.die = db.getPlacementDieBox();
     collectRows(db.getRows(), design);
     design.fences = db.getConstraints();
+    const std::size_t movable = design.cells.size();
 
-    const StageCounts counts{.cells = graph.getNumCells(),
-                             .movable = movable,
-                             .nets = graph.getNumNets(),
-                             .pins = graph.getNumPins(),
-                             .rows = db.getRows().size()};
-    ntuplace1DM dm(std::move(design), loadOptions<Ntuplace1Options>());
-    reportStageBuild(counts, db.getChecksum(), dm.getOptions());
-    return dm;
+    return makeStageModel<ntuplace1DM>(db, std::move(design), movable);
 }
 
 }  // namespace ktplace::ntuplace1

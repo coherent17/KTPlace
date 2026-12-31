@@ -19,7 +19,7 @@ namespace {
 
 struct RatioRegion {
     BBox box;
-    std::vector<std::uint32_t> cells;  // indices into the placer's movable array
+    std::vector<std::uint32_t> cells;
     std::size_t depth = 0;
 };
 
@@ -104,10 +104,10 @@ private:
     Stats result;
 
     std::uint32_t gen = 0;
-    std::vector<std::uint32_t> localGen, localOf;         // per movable
-    std::vector<std::uint32_t> netGen;                    // per net
-    std::vector<std::uint8_t> anchor;                     // per net: bit s = a fixed pin on side s
-    std::vector<std::array<std::uint32_t, 2>> sideCount;  // per net: pins on each side
+    std::vector<std::uint32_t> localGen, localOf;
+    std::vector<std::uint32_t> netGen;
+    std::vector<std::uint8_t> anchor;
+    std::vector<std::array<std::uint32_t, 2>> sideCount;
     std::vector<std::uint32_t> regionNets;
 };
 
@@ -226,10 +226,10 @@ std::size_t RatioPlacer::Impl::getBipartition(const std::vector<std::uint32_t> &
                 continue;
             }
             if (sideCount[e][s] == 1) {
-                ++g;  // the last pin on its side: moving it un-cuts the net
+                ++g;
             }
             if (sideCount[e][t] == 0) {
-                --g;  // the net was whole on this side and moving it cuts it
+                --g;
             }
         }
         return g;
@@ -341,7 +341,7 @@ std::size_t RatioPlacer::Impl::getBipartition(const std::vector<std::uint32_t> &
         }
         a0 = cur;
         if (bestLen == 0) {
-            break;  // no improving prefix: a further pass would find the same
+            break;
         }
     }
 
@@ -403,7 +403,11 @@ void RatioPlacer::Impl::writeFrame(std::size_t depth, const char *note) const {
         xs[mov[i]] = static_cast<float>(posX[i] - 0.5 * design.cells.width[i]);
         ys[mov[i]] = static_cast<float>(posY[i] - 0.5 * design.cells.height[i]);
     }
-    design.onFrame(xs, ys, FrameInfo{.note = note, .step = depth, .numSteps = opts.maxLevels});
+    FrameInfo info;
+    info.note = note;
+    info.step = depth;
+    info.numSteps = opts.maxLevels;
+    design.onFrame(xs, ys, info);
 }
 
 int RatioPlacer::Impl::getForcedSide(int region, const RatioRegion &r0,

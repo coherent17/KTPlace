@@ -1,6 +1,3 @@
-// @file bookshelfToKTAdaptor.cc// Implementation of Bookshelf format adapter// - Boosts Iostreams (gzip_decompressor) transparently decompresses .gz inputs// - oneTBB (parallel_for / blocked_range) parallelizes the node and net parsing
-
-
 #include "adaptor/bookshelfToKTAdaptor.h"
 
 #include "util/kt_gzipFile.h"
@@ -10,14 +7,10 @@
 #include <algorithm>
 #include <cstring>
 #include <filesystem>
-#include <sstream>
-#include <unordered_map>
-
-// Boost.Iostreams - transparent gzip input
-
-// oneTBB - parallel parsing
 #include <oneapi/tbb/blocked_range.h>
 #include <oneapi/tbb/parallel_for.h>
+#include <sstream>
+#include <unordered_map>
 
 #ifdef _WIN32
 #include <io.h>
@@ -30,7 +23,6 @@
 namespace ktplace {
 
 namespace {
-/// Case-insensitive token comparison, for .scl field names.
 bool isEqualIgnoringCase(const std::string &a, const char *b) {
     if (a.size() != std::strlen(b)) {
         return false;
@@ -44,9 +36,6 @@ bool isEqualIgnoringCase(const std::string &a, const char *b) {
     return true;
 }
 
-
-// Gzip-aware text file: a ".gz" path is decompressed as it is read, anything
-// else is read as plain text.
 class InputTextFile {
 public:
     explicit InputTextFile(const std::string &path) : gzFile(path) {}
@@ -62,7 +51,6 @@ private:
     GzipInputFile gzFile;
 };
 
-// Parsed node record produced by the parallel parsing phase.
 struct NodeRec {
     std::string name;
     double width = 0.0;
@@ -71,14 +59,12 @@ struct NodeRec {
     bool valid = false;
 };
 
-// Parsed pin record produced by the parallel parsing phase.
 struct PinRec {
     std::string cellName;
     Point offset;
     bool isInput = false;
 };
 
-// Net header information gathered during the serial pre-scan.
 struct NetStub {
     std::string name;
     std::size_t degree = 0;
@@ -86,20 +72,17 @@ struct NetStub {
 
 }  // namespace
 
-// Helper to strip comments and whitespace
 std::string BookshelfInputAdapter::stripComments(const std::string &line) {
     std::string result = line;
     size_t commentPos = result.find('#');
     if (commentPos != std::string::npos) {
         result = result.substr(0, commentPos);
     }
-    // Trim whitespace
     result.erase(0, result.find_first_not_of(" \t\r\n"));
     result.erase(result.find_last_not_of(" \t\r\n") + 1);
     return result;
 }
 
-// Tokenize a line
 std::vector<std::string> BookshelfInputAdapter::tokenize(const std::string &line) {
     std::vector<std::string> tokens;
     std::istringstream iss(line);
@@ -120,7 +103,6 @@ BookshelfInputAdapter &BookshelfInputAdapter::operator=(BookshelfInputAdapter &&
     default;
 
 bool BookshelfInputAdapter::isRecognised(const std::string &dirPath) const {
-    // The design's files are named after the directory holding them.
     const std::string stem = std::filesystem::path(dirPath).filename().string();
     if (stem.empty()) {
         return false;
@@ -136,8 +118,6 @@ std::unique_ptr<ktDM> BookshelfInputAdapter::read(const std::string &dirPath) {
 }
 
 bool BookshelfInputAdapter::readFromDirectory(const std::string &dirPath) {
-    // The design's files are named after the design, and the design after its
-    // directory, so one name covers all five.
     const std::string baseName = std::filesystem::path(dirPath).filename().string();
     std::string nodesFile = dirPath + "/" + baseName + ".nodes";
     std::string netsFile = dirPath + "/" + baseName + ".nets";
@@ -145,7 +125,6 @@ bool BookshelfInputAdapter::readFromDirectory(const std::string &dirPath) {
     std::string sclFile = dirPath + "/" + baseName + ".scl";
     std::string wtsFile = dirPath + "/" + baseName + ".wts";
 
-    // Check for gzipped versions
     if (access((nodesFile + ".gz").c_str(), F_OK) == 0) {
         nodesFile += ".gz";
     }
@@ -168,16 +147,8 @@ bool BookshelfInputAdapter::readFromDirectory(const std::string &dirPath) {
 bool BookshelfInputAdapter::readFromFiles(const std::string &nodesFile, const std::string &netsFile,
                                           const std::string &plFile, const std::string &sclFile,
                                           const std::string &wtsFile) {
-    // Clear existing data
     db->clear();
 
-    // Each file is timed on its own. Parsing dominates the load phase on a large
-    // design, and the four files cost very different amounts: .nodes and .nets are
-    // O(cells + pins) and slow, .scl and .pl are small and instant. When a load
-    // takes minutes, "which file" is the first question, and the answer should not
-    // require a profiler to get.
-    //
-    // Parse nodes file (required)
     {
         ScopedTimer timer("bookshelf-nodes");
         if (!parseNodesFile(nodesFile)) {
@@ -186,13 +157,11 @@ bool BookshelfInputAdapter::readFromFiles(const std::string &nodesFile, const st
         }
     }
 
-    // Parse weights file (optional) BEFORE nets so net weights are honored
     if (!wtsFile.empty()) {
         ScopedTimer timer("bookshelf-wts");
         parseWtsFile(wtsFile);
     }
 
-    // Parse nets file (required)
     {
         ScopedTimer timer("bookshelf-nets");
         if (!parseNetsFile(netsFile)) {
@@ -201,17 +170,12 @@ bool BookshelfInputAdapter::readFromFiles(const std::string &nodesFile, const st
         }
     }
 
-    // Parse placement file (optional)
     if (!plFile.empty()) {
         ScopedTimer timer("bookshelf-pl");
         parsePlacementFile(plFile);
     }
 
-    // Parse scl file (optional)
     if (!sclFile.empty()) {
-        // Timed last, and separately, because it is the file that decides the
-        // rows. If it is empty the design has no legal placement at all, which is
-        // worth being able to confirm from the log rather than deduce.
         ScopedTimer timer("bookshelf-scl");
         parseSclFile(sclFile);
     }
@@ -226,7 +190,6 @@ bool BookshelfInputAdapter::parseNodesFile(const std::string &filePath) {
         return false;
     }
 
-    // Read all lines once
     std::vector<std::string> lines;
     lines.reserve(1u << 18);
     std::string line;
@@ -234,7 +197,6 @@ bool BookshelfInputAdapter::parseNodesFile(const std::string &filePath) {
         lines.push_back(std::move(line));
     }
 
-    // Serial pre-scan: locate the end of the header ("NumTerminals" line).
     std::size_t bodyStart = 0;
     while (bodyStart < lines.size()) {
         std::string stripped = stripComments(lines[bodyStart]);
@@ -250,7 +212,6 @@ bool BookshelfInputAdapter::parseNodesFile(const std::string &filePath) {
         return true;
     }
 
-    // Parallel phase: tokenize + validate every node line independently.
     std::vector<NodeRec> recs(nNodes);
     tbb::parallel_for(
         tbb::blocked_range<std::size_t>(0, nNodes), [&](const tbb::blocked_range<std::size_t> &r) {
@@ -279,14 +240,11 @@ bool BookshelfInputAdapter::parseNodesFile(const std::string &filePath) {
             }
         });
 
-    // Serial merge phase: insert records into the DB (Graph is not thread-safe).
     for (NodeRec &rec : recs) {
         if (!rec.valid)
             continue;
         try {
             const std::size_t id = db->addCell(rec.name, rec.width, rec.height, rec.terminal);
-            // Terminals are die I/O pads: they are anchored on the die edge and
-            // must never take part in spreading.
             if (rec.terminal) {
                 db->setCellFixed(id, true);
             }
@@ -305,18 +263,15 @@ bool BookshelfInputAdapter::parseNetsFile(const std::string &filePath) {
         return false;
     }
 
-    // Read all lines once
     std::vector<std::string> lines;
     std::string line;
     while (std::getline(file.getStream(), line)) {
         lines.push_back(std::move(line));
     }
 
-    // Serial pre-scan: pull out "NetDegree" headers, count pins per net, and
-    // record the global index of every pin line.
     std::vector<NetStub> netStubs;
-    std::vector<std::size_t> pinsInNet;     // pins observed per net (serial order)
-    std::vector<std::size_t> pinLineIndex;  // global line index of each pin
+    std::vector<std::size_t> pinsInNet;
+    std::vector<std::size_t> pinLineIndex;
     bool inHeader = true;
 
     for (std::size_t i = 0; i < lines.size(); ++i) {
@@ -325,7 +280,6 @@ bool BookshelfInputAdapter::parseNetsFile(const std::string &filePath) {
             continue;
 
         if (inHeader) {
-            // Skip header lines: "UCLA nets 1.0", "NumNets : N", "NumPins : N"
             if (stripped.compare(0, 5, "UCLA") == 0 || stripped.compare(0, 7, "NumNets") == 0 ||
                 stripped.compare(0, 7, "NumPins") == 0) {
                 continue;
@@ -334,8 +288,6 @@ bool BookshelfInputAdapter::parseNetsFile(const std::string &filePath) {
         }
 
         if (stripped.compare(0, 9, "NetDegree") == 0) {
-            // Formats: "NetDegree <degree> <name>", "NetDegree : <degree> <name>",
-            // or "NetDegree : <degree>" (name-less IBM style).
             const std::vector<std::string> tokens = tokenize(stripped);
             std::size_t nameIdx = 1;
             for (; nameIdx < tokens.size(); ++nameIdx) {
@@ -354,15 +306,12 @@ bool BookshelfInputAdapter::parseNetsFile(const std::string &filePath) {
             continue;
         }
 
-        // Everything else after the header is a pin line belonging to the
-        // current (last) net.
         if (!netStubs.empty()) {
             pinLineIndex.push_back(i);
             pinsInNet.back() += 1;
         }
     }
 
-    // Prefix offsets: global pin ranges [pinStart[i], pinStart[i] + count)
     std::vector<std::size_t> pinStart(netStubs.size());
     std::size_t totalPins = 0;
     for (std::size_t i = 0; i < netStubs.size(); ++i) {
@@ -370,8 +319,6 @@ bool BookshelfInputAdapter::parseNetsFile(const std::string &filePath) {
         totalPins += std::min(pinsInNet[i], netStubs[i].degree);
     }
 
-    // Parallel phase: parse each net's pins independently into disjoint
-    // per-net buffers.
     std::vector<std::vector<PinRec>> netPins(netStubs.size());
     tbb::parallel_for(tbb::blocked_range<std::size_t>(0, netStubs.size()),
                       [&](const tbb::blocked_range<std::size_t> &r) {
@@ -408,10 +355,7 @@ bool BookshelfInputAdapter::parseNetsFile(const std::string &filePath) {
                           }
                       });
 
-    // Serial merge phase: create nets and pins in the DB.
     for (std::size_t i = 0; i < netStubs.size(); ++i) {
-        // IBM-style net lists omit net names; synthesize a unique one so
-        // name-less nets do not all collapse onto a single shared key.
         const std::string baseNetName = netStubs[i].name;
         std::string netName = baseNetName.empty() ? ("n" + std::to_string(i)) : baseNetName;
         double weight = 1.0;
@@ -441,7 +385,6 @@ bool BookshelfInputAdapter::parseNetsFile(const std::string &filePath) {
 bool BookshelfInputAdapter::parsePlacementFile(const std::string &filePath) {
     InputTextFile file(filePath);
     if (!file) {
-        // Placement file is optional
         return true;
     }
 
@@ -453,7 +396,6 @@ bool BookshelfInputAdapter::parsePlacementFile(const std::string &filePath) {
             continue;
 
         if (inHeader) {
-            // Skip "UCLA pl 1.0" style header lines
             if (stripped.find("UCLA") != std::string::npos) {
                 continue;
             }
@@ -467,8 +409,6 @@ bool BookshelfInputAdapter::parsePlacementFile(const std::string &filePath) {
 }
 
 bool BookshelfInputAdapter::parsePlacementLine(const std::string &line) {
-    // Format: "<cell_name> <x> <y> : <N|S|E|W|FN|FS|FE|FW>"
-    // Or: "<cell_name> <x> <y>"
     std::vector<std::string> tokens = tokenize(line);
     if (tokens.size() < 3) {
         return false;
@@ -491,7 +431,6 @@ bool BookshelfInputAdapter::parsePlacementLine(const std::string &line) {
             db->setCellFixed(cellName, true);
         }
     } catch (const std::exception &e) {
-        // Cell might not exist yet, skip
         return false;
     }
 
@@ -501,7 +440,6 @@ bool BookshelfInputAdapter::parsePlacementLine(const std::string &line) {
 bool BookshelfInputAdapter::parseSclFile(const std::string &filePath) {
     InputTextFile file(filePath);
     if (!file) {
-        // SCL file is optional
         return true;
     }
 
@@ -541,10 +479,6 @@ bool BookshelfInputAdapter::parseSclRow(const std::vector<std::string> &tokens) 
     double height = 0.0;
     double sitewidth = 1.0;
     double sitespacing = 1.0;
-    // A CoreRow block may carry several SubrowOrigin/NumSites pairs, one per
-    // contiguous run of sites. Keeping only the last one silently discarded the
-    // rest of the row, so a row interrupted by a macro was modelled as one span
-    // and cells were placed across the blockage.
     struct Subrow {
         double originX;
         double numSites;
@@ -554,15 +488,11 @@ bool BookshelfInputAdapter::parseSclRow(const std::vector<std::string> &tokens) 
     double pendingNumSites = 0.0;
     bool haveOrigin = false;
 
-    // Parse row parameters from tokens (each token is one "key : value" line)
     for (const std::string &token : tokens) {
         const std::vector<std::string> parts = tokenize(token);
         if (parts.size() < 2)
             continue;
 
-        // Field names are matched case-insensitively: the ISPD 2005 .scl files
-        // write "NumSites" but the ICCAD 2004 ones write "Numsites", and a
-        // case-sensitive match silently dropped every row of the latter.
         const std::string key = [&] {
             std::string k = parts[0];
             for (char &ch : k) {
@@ -570,7 +500,6 @@ bool BookshelfInputAdapter::parseSclRow(const std::vector<std::string> &tokens) 
             }
             return k;
         }();
-        // Skip an optional ":" separator to reach the value token
         std::size_t valIdx = 1;
         while (valIdx < parts.size() && parts[valIdx] == ":") {
             ++valIdx;
@@ -588,9 +517,6 @@ bool BookshelfInputAdapter::parseSclRow(const std::vector<std::string> &tokens) 
             } else if (key == "sitespacing") {
                 sitespacing = std::stod(parts[valIdx]);
             } else if (key == "subroworigin") {
-                // Format: "SubrowOrigin : <x> NumSites : <count>". The x is the
-                // subrow's first site and anchors the site grid; dropping it
-                // left rows with no origin and no capacity.
                 if (haveOrigin && pendingNumSites > 0.0) {
                     subrows.push_back(
                         Subrow{.originX = pendingOrigin, .numSites = pendingNumSites});
@@ -598,7 +524,6 @@ bool BookshelfInputAdapter::parseSclRow(const std::vector<std::string> &tokens) 
                 pendingOrigin = std::stod(parts[valIdx]);
                 haveOrigin = true;
                 pendingNumSites = 0.0;
-                // Format: "SubrowOrigin : <value> NumSites : <count>"
                 for (std::size_t p = 0; p + 1 < parts.size(); ++p) {
                     if (isEqualIgnoringCase(parts[p], "numsites")) {
                         std::size_t m = p + 1;
@@ -613,7 +538,6 @@ bool BookshelfInputAdapter::parseSclRow(const std::vector<std::string> &tokens) 
                 }
             }
         } catch (const std::exception &) {
-            // Malformed row field; keep defaults
         }
     }
 
@@ -621,7 +545,7 @@ bool BookshelfInputAdapter::parseSclRow(const std::vector<std::string> &tokens) 
         subrows.push_back(Subrow{.originX = pendingOrigin, .numSites = pendingNumSites});
     }
     if (subrows.empty()) {
-        return true;  // a row with no subrow has no placeable sites
+        return true;
     }
     const std::size_t rowId = db->addRow(coordinate, height, sitewidth, sitespacing);
     for (const Subrow &sr : subrows) {
@@ -634,7 +558,6 @@ bool BookshelfInputAdapter::parseSclRow(const std::vector<std::string> &tokens) 
 bool BookshelfInputAdapter::parseWtsFile(const std::string &filePath) {
     InputTextFile file(filePath);
     if (!file) {
-        // Weights file is optional
         return true;
     }
 
@@ -646,7 +569,6 @@ bool BookshelfInputAdapter::parseWtsFile(const std::string &filePath) {
             continue;
 
         if (inHeader) {
-            // Skip "UCLA wts 1.0" style header lines
             if (stripped.find("UCLA") != std::string::npos) {
                 continue;
             }
@@ -662,7 +584,6 @@ bool BookshelfInputAdapter::parseWtsFile(const std::string &filePath) {
             double weight = std::stod(tokens[1]);
             netWeights[netName] = weight;
         } catch (const std::exception &) {
-            // Not a "netname weight" line; skip
         }
     }
 

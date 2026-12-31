@@ -1,6 +1,3 @@
-// @file ntuplace1_options.h
-// NTUPlace1's options
-
 #pragma once
 
 #include "datamodel/kt_optionDb.h"
