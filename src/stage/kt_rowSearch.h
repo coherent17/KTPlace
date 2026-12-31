@@ -7,8 +7,8 @@ namespace ktplace::layout {
 enum class TieBreak { Above, Below };
 
 template <typename GetDistance, typename IsWorthTrying, typename Visit>
-void visitNearestRows(std::size_t numRows, std::size_t firstAbove, TieBreak tieBreak, GetDistance getDistance,
-                      IsWorthTrying isWorthTrying, Visit visit) {
+void visitNearestRows(std::size_t numRows, std::size_t firstAbove, TieBreak tieBreak,
+                      GetDistance getDistance, IsWorthTrying isWorthTrying, Visit visit) {
     std::size_t above = firstAbove;
     std::size_t below = firstAbove;
     while (above < numRows || below > 0) {

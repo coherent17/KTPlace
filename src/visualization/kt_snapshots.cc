@@ -1,6 +1,3 @@
-// @file kt_snapshots.cc
-// The snapshot file: writing it during a run, replaying it into a Visualizer
-
 #include "visualization/kt_snapshots.h"
 
 #include "util/kt_log.h"
@@ -20,7 +17,6 @@ enum class Tag : std::uint8_t {
     HoldBack = 'H',
 };
 
-// gzwrite and gzread take an unsigned count, so a big array goes in pieces.
 constexpr std::size_t chunkSize = std::size_t{1} << 30;
 
 class In {
@@ -96,7 +92,6 @@ private:
 
 class SnapshotWriter::Out {
 public:
-    // Level 1: the solver waits on this, and coordinates gain little from more.
     explicit Out(const std::string &path) : file(path), f(gzopen(path.c_str(), "wb1")) {
         if (f == nullptr) {
             ktlog.fatal("cannot open snapshot file {} for writing", path);
@@ -167,7 +162,6 @@ void SnapshotWriter::beginStage(const StageVisual &stage) {
     out->put(Tag::Stage);
     out->putString(stage.stage);
     out->putString(stage.subdir);
-    out->putSize(stage.cadence);
 }
 
 void SnapshotWriter::frame(const std::vector<float> &x, const std::vector<float> &y,
@@ -213,7 +207,6 @@ std::size_t replaySnapshots(const std::string &path, Visualizer &viz, const Grap
                 StageVisual stage;
                 stage.stage = in.getString();
                 stage.subdir = in.getString();
-                stage.cadence = in.getSize();
                 viz.beginStage(std::move(stage));
                 break;
             }

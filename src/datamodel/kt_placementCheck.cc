@@ -22,8 +22,8 @@ public:
         : graph(cellGraph),
           origin(die.lowerLeft),
           binsPerAxis(std::clamp<std::size_t>(
-              static_cast<std::size_t>(std::sqrt(static_cast<double>(cellGraph.getNumCells()))),
-              1, 1024)),
+              static_cast<std::size_t>(std::sqrt(static_cast<double>(cellGraph.getNumCells()))), 1,
+              1024)),
           binWidth(std::max(die.getWidth(), 1.0) / static_cast<double>(binsPerAxis)),
           binHeight(std::max(die.getHeight(), 1.0) / static_cast<double>(binsPerAxis)) {
         firstOfBin.assign(binsPerAxis * binsPerAxis + 1, 0);
@@ -62,8 +62,7 @@ private:
     std::vector<std::size_t> cellsOfBin;
 
     [[nodiscard]] std::size_t getClamped(double bin) const {
-        return static_cast<std::size_t>(
-            std::clamp(bin, 0.0, static_cast<double>(binsPerAxis - 1)));
+        return static_cast<std::size_t>(std::clamp(bin, 0.0, static_cast<double>(binsPerAxis - 1)));
     }
     [[nodiscard]] std::size_t getColumn(double x) const {
         return getClamped(std::floor((x - origin.x) / binWidth));
@@ -99,9 +98,9 @@ private:
                               boxB.lowerLeft.x < boxA.upperRight.x - tolerance &&
                               boxA.lowerLeft.y < boxB.upperRight.y - tolerance &&
                               boxB.lowerLeft.y < boxA.upperRight.y - tolerance;
-        return overlaps && bin == getRow(std::max(boxA.lowerLeft.y, boxB.lowerLeft.y)) *
-                                          binsPerAxis +
-                                      getColumn(std::max(boxA.lowerLeft.x, boxB.lowerLeft.x));
+        return overlaps &&
+               bin == getRow(std::max(boxA.lowerLeft.y, boxB.lowerLeft.y)) * binsPerAxis +
+                          getColumn(std::max(boxA.lowerLeft.x, boxB.lowerLeft.x));
     }
 
     [[nodiscard]] std::size_t getPairsIn(std::size_t bin) const {

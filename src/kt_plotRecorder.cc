@@ -20,14 +20,6 @@ std::string getSnapshotFile(const std::string &plotDir) {
     return (std::filesystem::path(plotDir) / "snapshots.ktsnap").string();
 }
 
-std::vector<float> getCellCoordinates(const Graph &graph, double Point::*axis) {
-    std::vector<float> out(graph.getNumCells());
-    for (std::size_t v = 0; v < out.size(); ++v) {
-        out[v] = static_cast<float>(graph.getCell(v).position.*axis);
-    }
-    return out;
-}
-
 VisualFrame toVisualFrame(const FrameInfo &info) {
     return {info.series, info.step,        info.numSteps, info.note,
             info.hpwl,   info.hpwlInitial, info.overflow, info.mandatory};
@@ -44,11 +36,9 @@ void recordBounds(SnapshotWriter &snapshots, std::span<const BoundsPoint> curve)
 }
 
 void finishAnimation(const ktDM &db) {
-    const Graph &graph = db.getGraph();
     Visualizer &viz = Visualizer::getInstance();
-    const bool written = viz.finish(graph, getCellCoordinates(graph, &Point::x),
-                                    getCellCoordinates(graph, &Point::y), db.getPlacementDieBox(),
-                                    &db.getConstraints(), db.getHpwl());
+    const bool written =
+        viz.finish(db.getGraph(), db.getPlacementDieBox(), &db.getConstraints(), db.getHpwl());
     if (written) {
         ktlog.echo(
             "animation: {} frames -> {}/placement.gif (global placement, then "
@@ -70,7 +60,7 @@ void PlotRecorder::prepare(const std::string &plotDir) {
     }
     isPrepared = true;
     options = PlotOptions::fromOptions(plotDir);
-    Visualizer::getInstance().configure(options.dir, options);
+    Visualizer::getInstance().configure(options);
     if (options.isEnabled()) {
         snapshots = std::make_unique<SnapshotWriter>(getSnapshotFile(options.dir));
         snapshots->holdBack(options.frameBudget * 2 / 5);
@@ -90,9 +80,8 @@ void PlotRecorder::watch(Stage &stage, const StageEntry &entry, const ktDM &db,
     }
     SnapshotWriter *writer = snapshots.get();
     if (writer != nullptr) {
-        writer->beginStage({.stage = std::string(entry.frameName),
-                            .subdir = std::string(entry.frameDirectory),
-                            .cadence = 0});
+        writer->beginStage(
+            {.stage = std::string(entry.frameName), .subdir = std::string(entry.frameDirectory)});
         stage.setBoundsHook([writer](std::span<const BoundsPoint> curve) {
             recordBounds(*writer, curve);
         });

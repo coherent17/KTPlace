@@ -1,6 +1,3 @@
-// @file visualizer_options.h
-// What a run draws, and how
-
 #pragma once
 
 #include "datamodel/kt_optionDb.h"
