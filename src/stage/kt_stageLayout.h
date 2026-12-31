@@ -97,6 +97,12 @@ struct CellLayout {
 [[nodiscard]] std::vector<Row> copyRows(const std::vector<RowInfo> &rows);
 [[nodiscard]] std::vector<Row> copyFencedRows(const ktDM &db);
 
+[[nodiscard]] bool isStacked(std::span<const Row> rows, std::size_t bottom, std::size_t count);
+[[nodiscard]] std::vector<Interval> getBlockedX(const Interval &band, std::span<const BBox> boxes,
+                                                double tolerance);
+[[nodiscard]] std::vector<Subrow> getFreeSubrows(const Row &row, std::span<const BBox> blockages,
+                                                 double tolerance);
+
 void copySlotLayout(const ktDM &db, SlotLayout &out);
 void copyCellLayout(const ktDM &db, CellLayout &out);
 

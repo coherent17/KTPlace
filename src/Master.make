@@ -295,6 +295,9 @@ TEST_BINS += $(BIN_DIR)/test_tetris
 TEST_ripplelg := legalizer/ripplelg/test/test_ripplelg.cc
 TEST_BINS += $(BIN_DIR)/test_ripplelg
 
+TEST_multirow := legalizer/multirow/test/test_multirow.cc
+TEST_BINS += $(BIN_DIR)/test_multirow
+
 # Builds the test binaries without running them. `make coverage` needs this:
 # the coverage driver wants to run the binaries itself, once, under the
 # instrumented build, rather than have make run them before gcov is ready.
@@ -367,6 +370,10 @@ $(BIN_DIR)/test_tetris: $(TEST_tetris) $(LIB_OBJS) $(BUNDLED_LIBS) | dirs
 $(BIN_DIR)/test_ripplelg: $(TEST_ripplelg) $(LIB_OBJS) $(BUNDLED_LIBS) | dirs
 	@echo "  Building test_ripplelg..."
 	@$(CXX) $(CXXFLAGS) $(INCLUDES) $(TEST_INCLUDES) -o $@ $(TEST_ripplelg) $(LIB_OBJS) $(LIBS) $(COVERAGE_LDFLAGS) $(TEST_LIBS)
+
+$(BIN_DIR)/test_multirow: $(TEST_multirow) $(LIB_OBJS) $(BUNDLED_LIBS) | dirs
+	@echo "  Building test_multirow..."
+	@$(CXX) $(CXXFLAGS) $(INCLUDES) $(TEST_INCLUDES) -o $@ $(TEST_multirow) $(LIB_OBJS) $(LIBS) $(COVERAGE_LDFLAGS) $(TEST_LIBS)
 
 # The Tcl tests read the example scripts next to them, so the source tree's
 # location is compiled in rather than guessed from the working directory the

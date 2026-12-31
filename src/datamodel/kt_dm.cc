@@ -6,6 +6,7 @@
 #include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_graph.h"
 #include "datamodel/kt_hpwl.h"
+#include "datamodel/kt_placementCheck.h"
 #include "datamodel/kt_solution.h"
 #include "util/kt_log.h"
 #include "util/kt_reportTable.h"
@@ -13,12 +14,10 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstring>
 #include <format>
 #include <iterator>
 #include <limits>
-#include <map>
 #include <utility>
 
 // oneTBB - parallel stats
@@ -266,169 +265,19 @@ void ktDM::report() const {
 }
 
 std::vector<ktDM::Defect> ktDM::getDefects() const {
-    std::vector<Defect> defects;
-    const Graph &g = getGraph();
-
-    // The same notion of "the die" the placer used. Two different ones would fail
-    // a legal placement: the placer spreads over the union of the fixed geometry
-    // and the rows, so a checker built from the
-    // fixed geometry alone fails every cell in a row that reaches past the pads.
-    const BBox box = getPlacementDieBox();
-    std::size_t outOfDie = 0;
-    std::size_t offFence = 0;
-    std::size_t inForeignFence = 0;
-    const std::size_t nv = g.getNumCells();
-    // Row height, for deciding what counts as a tall cell below.
-    double rowHeight = 0.0;
-    for (const RowInfo &ri : dieInfo.getRows()) {
-        if (ri.height > rowHeight) {
-            rowHeight = ri.height;
-        }
-    }
-    for (std::size_t v = 0; v < nv; ++v) {
-        const Vertex &vert = g.getCell(v);
-        const double eps = 1e-6;
-        if (vert.position.x < box.lowerLeft.x - eps || vert.position.y < box.lowerLeft.y - eps ||
-            vert.position.x + vert.width > box.upperRight.x + eps ||
-            vert.position.y + vert.height > box.upperRight.y + eps) {
-            ++outOfDie;
-        }
-        if (!hasFences()) {
-            continue;
-        }
-        const BBox footprint = BBox::of(vert.position.x, vert.position.y, vert.width, vert.height);
-        if (vert.regionId != constraintMgr::noRegion) {
-            offFence += getConstraints().containsBox(vert.regionId, footprint) ? 0 : 1;
-        } else if (!vert.isFixed && !vert.isTerminal) {
-            inForeignFence += getConstraints().overlapsAnyRegion(footprint) ? 1 : 0;
-        }
-    }
-
-    // Overlaps. Bulk cells go in a grid with a bin sized for a typical cell, and
-    // each pair is examined once, in its bucket and the four forward neighbours.
-    // The bin must NOT be sized from the largest cell: ibm01 has one cell 12752
-    // units tall, so that makes the bin the size of the die and the check a
-    // 12500^2 comparison. Tall cells are outside the grid for the same reason and
-    // are compared against everything directly.
-    std::size_t overlaps = 0;
-    {
-        double bin = 0.0;
-        std::size_t nTall = 0;
-        for (std::size_t v = 0; v < nv; ++v) {
-            const Vertex &vert = g.getCell(v);
-            // "Tall" against the rows, not an absolute height: a cell more than
-            // four rows high cannot be found by a standard-cell-sized bin.
-            const double tall = rowHeight > 0.0 ? vert.height / rowHeight : vert.height;
-            if (tall > 4.0) {
-                ++nTall;
-                continue;
-            }
-            bin += vert.width * vert.height;
-        }
-        const double meanArea = nv > 0 ? bin / std::max<std::size_t>(1, nv - nTall) : 0.0;
-        double cell = meanArea > 0.0 ? std::sqrt(meanArea) : 1.0;
-        const double dieW = std::max(box.getWidth(), 1.0);
-        const double dieH = std::max(box.getHeight(), 1.0);
-        // A few cells per bucket: enough that the map does not dominate, coarse
-        // enough that a standard cell does not span many bins (which is what made
-        // the original miss pairs).
-        const std::size_t target = 64;
-        cell = std::max(cell, std::max(dieW, dieH) / 512.0);
-        cell = std::max(cell, 1e-9);
-        (void)target;
-
-        std::map<std::pair<long long, long long>, std::vector<std::size_t>> buckets;
-        std::vector<std::size_t> tallCells;
-        for (std::size_t v = 0; v < nv; ++v) {
-            const Vertex &vert = g.getCell(v);
-            const double tall = rowHeight > 0.0 ? vert.height / rowHeight : vert.height;
-            if (tall > 4.0) {
-                tallCells.push_back(v);
-                continue;
-            }
-            const auto bx = static_cast<long long>(std::floor(vert.position.x / cell));
-            const auto by = static_cast<long long>(std::floor(vert.position.y / cell));
-            buckets[{bx, by}].push_back(v);
-        }
-        const double eps = 1e-9;
-        const auto hits = [&](std::size_t a, std::size_t b) {
-            const Vertex &p = g.getCell(a);
-            const Vertex &q = g.getCell(b);
-            // Two fixed cells overlapping is the input's business, not ours, and an I/O pin
-            // is a routing-layer shape that blocks no placement site.
-            if ((p.isFixed && q.isFixed) || p.isIoPin || q.isIoPin) {
-                return false;
-            }
-            return p.position.x < q.position.x + q.width - eps &&
-                   q.position.x < p.position.x + p.width - eps &&
-                   p.position.y < q.position.y + q.height - eps &&
-                   q.position.y < p.position.y + p.height - eps;
-        };
-        // Only forward neighbours: all eight examines each cross-bucket pair twice.
-        static const int fwd[4][2] = {{1, 0}, {-1, 1}, {0, 1}, {1, 1}};
-        for (const auto &kv : buckets) {
-            const std::vector<std::size_t> &mine = kv.second;
-            for (std::size_t a = 0; a < mine.size(); ++a) {
-                for (std::size_t b = a + 1; b < mine.size(); ++b) {
-                    overlaps += hits(mine[a], mine[b]) ? 1u : 0u;
-                }
-            }
-            for (const auto &d : fwd) {
-                auto it = buckets.find({kv.first.first + d[0], kv.first.second + d[1]});
-                if (it == buckets.end()) {
-                    continue;
-                }
-                for (const std::size_t a : mine) {
-                    for (const std::size_t b : it->second) {
-                        overlaps += hits(a, b) ? 1u : 0u;
-                    }
-                }
-            }
-        }
-        double widest = 0.0;
-        double highest = 0.0;
-        for (const auto &kv : buckets) {
-            for (const std::size_t v : kv.second) {
-                widest = std::max(widest, g.getCell(v).width);
-                highest = std::max(highest, g.getCell(v).height);
-            }
-        }
-        for (std::size_t i = 0; i < tallCells.size(); ++i) {
-            const std::size_t a = tallCells[i];
-            const Vertex &t = g.getCell(a);
-            const auto x0 = static_cast<long long>(std::floor((t.position.x - widest) / cell));
-            const auto x1 = static_cast<long long>(std::floor((t.position.x + t.width) / cell));
-            const auto y0 = static_cast<long long>(std::floor((t.position.y - highest) / cell));
-            const auto y1 = static_cast<long long>(std::floor((t.position.y + t.height) / cell));
-            for (long long bx = x0; bx <= x1; ++bx) {
-                for (auto it = buckets.lower_bound({bx, y0});
-                     it != buckets.end() && it->first.first == bx && it->first.second <= y1; ++it) {
-                    for (const std::size_t b : it->second) {
-                        overlaps += hits(a, b) ? 1u : 0u;
-                    }
-                }
-            }
-            for (std::size_t j = i + 1; j < tallCells.size(); ++j) {
-                overlaps += hits(a, tallCells[j]) ? 1u : 0u;
-            }
-        }
-    }
-
-    if (outOfDie > 0) {
-        defects.push_back({.what = "cells outside the die", .count = outOfDie});
-    }
-    if (overlaps > 0) {
-        defects.push_back({.what = "overlapping cell pairs", .count = overlaps});
-    }
-    if (offFence > 0) {
-        defects.push_back({.what = "cells outside their fence", .count = offFence});
-    }
-    if (inForeignFence > 0) {
-        defects.push_back({.what = "non-member cells inside a fence", .count = inForeignFence});
-    }
+    const BBox die = getPlacementDieBox();
+    const FenceDefects fence = getFenceDefects(graph, fences);
+    std::vector<Defect> defects{
+        {.what = "cells outside the die", .count = getCellsOutside(graph, die)},
+        {.what = "overlapping cell pairs", .count = getOverlappingPairs(graph, die)},
+        {.what = "cells outside their fence", .count = fence.outsideOwn},
+        {.what = "non-member cells inside a fence", .count = fence.insideForeign},
+    };
+    std::erase_if(defects, [](const Defect &defect) {
+        return defect.count == 0;
+    });
     return defects;
 }
-
 
 void ktDM::setSolution(const Solution &solution) {
     const std::size_t n = std::min(solution.positions.size(), graph.getNumCells());
@@ -525,10 +374,6 @@ void ktDM::checkPlacement() const {
         ktlog.warning("the placement that will be written is not legal; see the check above");
     }
 }
-
-}  // namespace ktplace
-
-namespace ktplace {
 
 std::uint32_t ktDM::getChecksum() const {
     std::uint32_t h = 2166136261U;

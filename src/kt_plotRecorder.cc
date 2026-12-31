@@ -29,8 +29,8 @@ std::vector<float> getCellCoordinates(const Graph &graph, double Point::*axis) {
 }
 
 VisualFrame toVisualFrame(const FrameInfo &info) {
-    return {info.series,      info.step,     info.numSteps, info.note, info.hpwl,
-            info.hpwlInitial, info.overflow, info.mandatory};
+    return {info.series, info.step,        info.numSteps, info.note,
+            info.hpwl,   info.hpwlInitial, info.overflow, info.mandatory};
 }
 
 void recordBounds(SnapshotWriter &snapshots, std::span<const BoundsPoint> curve) {
@@ -97,17 +97,16 @@ void PlotRecorder::watch(Stage &stage, const StageEntry &entry, const ktDM &db,
             recordBounds(*writer, curve);
         });
     }
-    stage.setFrameHook([writer, frame = observer.frame, name = entry.frameName,
-                        die = db.getPlacementDieBox()](const std::vector<float> &xs,
-                                                       const std::vector<float> &ys,
-                                                       const FrameInfo &info) {
-        if (writer != nullptr) {
-            writer->frame(xs, ys, die, true, toVisualFrame(info));
-        }
-        if (frame) {
-            frame(name, xs, ys, info.hpwl);
-        }
-    });
+    stage.setFrameHook(
+        [writer, frame = observer.frame, name = entry.frameName, die = db.getPlacementDieBox()](
+            const std::vector<float> &xs, const std::vector<float> &ys, const FrameInfo &info) {
+            if (writer != nullptr) {
+                writer->frame(xs, ys, die, true, toVisualFrame(info));
+            }
+            if (frame) {
+                frame(name, xs, ys, info.hpwl);
+            }
+        });
 }
 
 void PlotRecorder::draw(const ktDM &db) {

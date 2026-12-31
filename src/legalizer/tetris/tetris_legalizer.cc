@@ -116,40 +116,10 @@ std::vector<RowTrack> TetrisLegalizer::Impl::buildRows() const {
         track.y = info.coordinate;
         track.height = info.height;
         track.sitePitch = info.sitePitch > 0.0 ? info.sitePitch : 1.0;
-        const auto addSegment = [&track](double start, double end, int region) {
-            if (end - start > eps) {
-                Segment segment;
-                segment.x = Interval(start, end);
-                segment.region = region;
-                segment.gaps.push_back(segment.x);
-                track.segments.push_back(std::move(segment));
-            }
-        };
-        for (const Subrow &subrow : info.subrows) {
-            std::vector<Interval> blocked;
-            for (const BBox &box : design.fixedBoxes) {
-                if (box.upperRight.y <= track.y + eps ||
-                    box.lowerLeft.y >= track.y + track.height - eps) {
-                    continue;
-                }
-                const double start = std::max(box.lowerLeft.x, subrow.x.start);
-                const double end = std::min(box.upperRight.x, subrow.x.end);
-                if (end > start) {
-                    blocked.emplace_back(start, end);
-                }
-            }
-            std::stable_sort(blocked.begin(), blocked.end());
-            double from = subrow.x.start;
-            for (const Interval &block : blocked) {
-                addSegment(from, block.start, subrow.region);
-                from = std::max(from, block.end);
-            }
-            addSegment(from, subrow.x.end, subrow.region);
+        for (const Subrow &open : layout::getFreeSubrows(info, design.fixedBoxes, eps)) {
+            track.segments.push_back({.x = open.x, .region = open.region, .gaps = {open.x}});
         }
         if (!track.segments.empty()) {
-            std::ranges::stable_sort(track.segments, {}, [](const Segment &segment) {
-                return segment.x.start;
-            });
             out.push_back(std::move(track));
         }
     }

@@ -13,7 +13,7 @@ OBJ_DIR ?= ../../build/obj/datamodel
 
 # Source files in this directory
 SRCS := kt_die.cc kt_dm.cc kt_graph.cc kt_optionDb.cc kt_constraintMgr.cc \
-        kt_routingDemand.cc
+        kt_routingDemand.cc kt_placementCheck.cc
 
 # Only include files that exist
 EXISTING_SRCS := $(foreach src,$(SRCS),$(if $(wildcard $(src)),$(src),))

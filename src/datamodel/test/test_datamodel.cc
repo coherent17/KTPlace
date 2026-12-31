@@ -408,4 +408,21 @@ BOOST_AUTO_TEST_CASE(a_net_on_one_line_still_adds_its_whole_unit) {
     BOOST_TEST(total == 1.0, boost::test_tools::tolerance(1e-4));
 }
 
+BOOST_AUTO_TEST_CASE(overlap_with_the_far_end_of_a_wide_cell_is_a_defect) {
+    ktplace::ktDM db;
+    const std::size_t row = db.addRow(0.0, 10.0, 1.0, 1.0);
+    (void)db.addSubrow(row, 0.0, 200.0);
+    const std::size_t wide = db.addCell("wide", 100.0, 10.0);
+    const std::size_t small = db.addCell("small", 1.0, 10.0);
+    db.setCellPosition(wide, ktplace::Point(0.0, 0.0));
+    db.setCellPosition(small, ktplace::Point(90.0, 0.0));
+    const auto defects = db.getDefects();
+    BOOST_REQUIRE(defects.size() == 1u);
+    BOOST_TEST(defects.front().what == "overlapping cell pairs");
+    BOOST_TEST(defects.front().count == 1u);
+
+    db.setCellPosition(small, ktplace::Point(100.0, 0.0));
+    BOOST_TEST(db.getDefects().empty());
+}
+
 BOOST_AUTO_TEST_SUITE_END()

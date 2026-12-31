@@ -193,4 +193,14 @@ BOOST_AUTO_TEST_CASE(frame_count_is_abacus_own_option) {
     BOOST_TEST(framesOffered() == 2u + 5u);
 }
 
+BOOST_AUTO_TEST_CASE(a_cell_goes_to_the_nearest_row_in_either_direction) {
+    for (const auto &[y, nearest] : {std::pair(39.0, 40.0), std::pair(31.0, 30.0)}) {
+        ktDM db;
+        addRows(db);
+        const std::vector<std::size_t> ids = addCells(db, "c", 1, 30.0, y);
+        legalize(db);
+        BOOST_TEST(db.getCellPosition(ids.front()).y == nearest);
+    }
+}
+
 BOOST_AUTO_TEST_SUITE_END()

@@ -2,6 +2,8 @@
 
 #include <compare>
 #include <limits>
+#include <span>
+#include <vector>
 
 namespace ktplace {
 
@@ -30,6 +32,11 @@ struct Interval {
 
     friend constexpr auto operator<=>(const Interval &, const Interval &) = default;
 };
+
+[[nodiscard]] std::vector<Interval> getUncovered(const Interval &span,
+                                                 std::span<const Interval> sortedCovers);
+[[nodiscard]] std::vector<Interval> getIntersections(std::span<const Interval> sortedA,
+                                                     std::span<const Interval> sortedB);
 
 struct BBox {
     Point lowerLeft;

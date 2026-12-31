@@ -34,8 +34,7 @@ constexpr std::array globalPlacers{
 };
 
 constexpr std::array legalizers{
-    StageEntry{
-        .name = "abacus", .build = build<abacus::buildAbacusDM>, .frameName = "legalize"},
+    StageEntry{.name = "abacus", .build = build<abacus::buildAbacusDM>, .frameName = "legalize"},
     StageEntry{
         .name = "tetris", .build = build<tetris::buildTetrisDM>, .frameName = "legalize_tetris"},
     StageEntry{.name = "ripplelg",

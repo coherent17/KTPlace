@@ -3,6 +3,7 @@
 #include "geometry/kt_geometry.h"
 
 #include <boost/test/unit_test.hpp>
+#include <vector>
 
 using namespace ktplace;
 
@@ -77,6 +78,17 @@ BOOST_AUTO_TEST_CASE(an_interval_contains_its_ends_and_the_tolerance_widens_it) 
     BOOST_TEST(span.contains(3.0));
     BOOST_TEST(!span.contains(3.1));
     BOOST_TEST(span.contains(3.1, 0.2));
+}
+
+BOOST_AUTO_TEST_CASE(uncovered_and_common_intervals) {
+    using ktplace::Interval;
+    const std::vector<Interval> covers{Interval(-5.0, 2.0), Interval(4.0, 6.0), Interval(5.0, 5.5),
+                                       Interval(9.0, 20.0)};
+    const std::vector<Interval> open = ktplace::getUncovered(Interval(0.0, 10.0), covers);
+    BOOST_TEST((open == std::vector<Interval>{Interval(2.0, 4.0), Interval(6.0, 9.0)}));
+    const std::vector<Interval> other{Interval(0.0, 3.0), Interval(4.0, 7.0)};
+    BOOST_TEST((ktplace::getIntersections(open, other) ==
+                std::vector<Interval>{Interval(2.0, 3.0), Interval(6.0, 7.0)}));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

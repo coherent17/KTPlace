@@ -22,7 +22,7 @@ make docs               # live preview of docs/ at http://127.0.0.1:8000/KTPlace
 make docs-build         # mkdocs build --strict into site/, as the Docs workflow runs it
 ```
 
-Each component has its own test binary: `test_datamodel`, `test_adaptor`, `test_flow`, `test_util`, `test_constraint`, `test_option`, `test_viz`, `test_detail`, `test_ntuplace1`, `test_abacus`, `test_tetris`, `test_ripplelg`, `test_tcl`, `test_simpl` and `test_geometry`. To run one suite or one case, build the tests and then call Boost.Test directly:
+Each component has its own test binary: `test_datamodel`, `test_adaptor`, `test_flow`, `test_util`, `test_constraint`, `test_option`, `test_viz`, `test_detail`, `test_ntuplace1`, `test_abacus`, `test_tetris`, `test_ripplelg`, `test_multirow`, `test_tcl`, `test_simpl` and `test_geometry`. To run one suite or one case, build the tests and then call Boost.Test directly:
 
 ```sh
 make -C src -f Master.make ../build/bin/test_abacus   # path is relative to src/
@@ -78,7 +78,7 @@ load → report → global place → legalize → detailed place → final image
 
   A stage never reads ktDM after building its DM.
 
-  `stage/kt_stageLayout.h` (`ktplace::layout`) holds what several stages copy the same way: `Row`/`Subrow` (`copyRows`, `copyFencedRows`), `SlotLayout` (movable cells in arrays indexed by slot: Abacus, Tetris, FastDP) and `CellLayout` (one `Cell` per vertex: multi-row, RippleLG), with their frames and positions. A stage's `Design` derives from one of them, or stands alone (SimPL, NTUplace1), and adds its own netlist; `layout::packNets` packs the nets with the stage's own `NetPin`.
+  `stage/kt_stageLayout.h` (`ktplace::layout`) holds what several stages copy the same way: `Row`/`Subrow` (`copyRows`, `copyFencedRows`), `SlotLayout` (movable cells in arrays indexed by slot: Abacus, Tetris, FastDP) and `CellLayout` (one `Cell` per vertex: multi-row, RippleLG), with their frames and positions. A stage's `Design` derives from one of them, or stands alone (SimPL, NTUplace1), and adds its own netlist; `layout::packNets` packs the nets with the stage's own `NetPin`. `getFreeSubrows` cuts a row's subrows at blockages, and `stage/kt_rowSearch.h` (`layout::visitNearestRows`) walks rows outwards from a position; the legalizers use both. `datamodel/kt_placementCheck` is the independent legality check behind `ktDM::getDefects`.
 
   `kt_stageCatalog.cc` is the table of stages: each `StageEntry` has the Tcl name, the builder, the name its frames are recorded under and whether it places cells taller than a row. A new placer or legalizer is one entry there; the unknown-name message lists the table.
 
