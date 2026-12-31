@@ -18,6 +18,7 @@
 #include <random>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ktplace::simpl {
@@ -503,6 +504,9 @@ Solution SimplPlacer::getGlobalPlacement(Solution &lower) {
 void SimplPlacer::refine(Solution &lower, Solution &upper) {
     const std::size_t done = result.globalIters;
     buildGrid(grid.nx * opts.refineGridFactor);
+    double bestHpwl = std::numeric_limits<double>::max();
+    Solution bestLower;
+    Solution bestUpper;
     for (std::size_t r = 0; r < opts.refineIters; ++r) {
         const double alpha = opts.alphaBase * (1.0 + static_cast<double>(done + r));
         getLinearSystems().buildB2B(lower, alpha, upper);
@@ -510,9 +514,17 @@ void SimplPlacer::refine(Solution &lower, Solution &upper) {
         upper = lower;
         lookAheadLegalize(upper);
         enforceFences(upper);
+        const double upperHpwl = db.getHpwl(upper);
+        if (upperHpwl < bestHpwl) {
+            bestHpwl = upperHpwl;
+            bestLower = lower;
+            bestUpper = upper;
+        }
         ktlog.trace("refine {:2d} on {}x{} bins: lower {:.6e} upper {:.6e} overflow {:.4f}", r,
-                    grid.nx, grid.ny, db.getHpwl(lower), db.getHpwl(upper), getOverflow(upper));
+                    grid.nx, grid.ny, db.getHpwl(lower), upperHpwl, getOverflow(upper));
     }
+    lower = std::move(bestLower);
+    upper = std::move(bestUpper);
 }
 
 void SimplPlacer::finish(const Solution &lower, const Solution &upper) {
