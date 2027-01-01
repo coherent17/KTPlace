@@ -219,7 +219,7 @@ void PlotRecorder::Impl::animatePlacement(const FrameScene &scene, std::size_t n
 void PlotRecorder::Impl::animateDemand(const FrameScene &scene, const Graph &graph) const {
     const ScopedTimer timer("draw-demand");
     const NetlistPins pins = NetlistPins::of(graph);
-    std::vector<RoutingDemand> demands(snapshots.size());
+    std::vector<HeatMap> demands(snapshots.size());
     tbb::parallel_for(std::size_t{0}, snapshots.size(), [&](std::size_t i) {
         const CellPositions cells = readPositions(i, graph.getNumCells());
         demands[i] = getRoutingDemand(pins, cells.x, cells.y, scene.die, options.congestionBins);
@@ -227,10 +227,10 @@ void PlotRecorder::Impl::animateDemand(const FrameScene &scene, const Graph &gra
     const std::vector<AnimationFrame> frames = getAnimationFrames(snapshots.size(), options);
     animate("routing_demand.gif", frames.size(), [&](std::size_t i) {
         const auto [snapshot, progress] = frames[i];
-        RoutingDemand demand = demands[snapshot];
+        HeatMap demand = demands[snapshot];
         if (progress < 1.0F) {
-            const RoutingDemand &from = demands[snapshot - 1];
-            blend(demand.demand, from.demand, progress);
+            const HeatMap &from = demands[snapshot - 1];
+            blend(demand.values, from.values, progress);
             demand.p99 = std::lerp(from.p99, demand.p99, progress);
         }
         return drawDemand(scene, demand, snapshots[snapshot], options.animZoom);

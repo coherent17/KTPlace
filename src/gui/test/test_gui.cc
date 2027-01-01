@@ -15,6 +15,7 @@
 #include "gui/kt_theme.h"
 #include "gui/kt_windowSettings.h"
 #include "io/kt_inputReader.h"
+#include "util/kt_configMgr.h"
 #include "util/kt_log.h"
 
 #include <boost/test/unit_test.hpp>
@@ -27,9 +28,9 @@
 #include <functional>
 #include <imgui_internal.h>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <thread>
 #include <unistd.h>
 #include <utility>
@@ -215,7 +216,7 @@ public:
         ImGuiIO &io = ImGui::GetIO();
         const int modifiers = chord & ImGuiMod_Mask_;
         for (const bool isDown : {true, false}) {
-            for (const ImGuiKey modifier : {ImGuiMod_Ctrl, ImGuiMod_Shift}) {
+            for (const ImGuiKey modifier : {ImGuiMod_Ctrl, ImGuiMod_Shift, ImGuiMod_Alt}) {
                 if ((modifiers & modifier) != 0) {
                     io.AddKeyEvent(modifier, isDown);
                 }
@@ -340,6 +341,18 @@ BOOST_AUTO_TEST_CASE(the_layout_knows_its_cells_nets_and_rows) {
     BOOST_TEST(frame.getCellsBounds(Ids{0, block}).upperRight.x == 38.0);
 }
 
+BOOST_AUTO_TEST_CASE(heat_maps_show_the_room_cells_take_and_where_the_pins_are) {
+    const LayoutFrame frame = ScratchDir("heat").readFrame();
+    const HeatMap cells = frame.getHeatMap(Heat::CellDensity);
+    BOOST_TEST(cells.binSize == 2.5);
+    BOOST_TEST(std::abs(cells.at(0, 0) - 0.48F) < 1e-5F);
+    BOOST_TEST(std::abs(cells.at(5, 1) - 1.0F) < 1e-5F);
+    BOOST_TEST(cells.at(12, 0) == 0.0F);
+    const HeatMap pins = frame.getHeatMap(Heat::PinDensity);
+    BOOST_TEST(std::accumulate(pins.values.begin(), pins.values.end(), 0.0F) == 10.0F);
+    BOOST_TEST(pins.at(0, 0) == 2.0F);
+}
+
 BOOST_AUTO_TEST_CASE(a_selection_stays_sorted_and_counts_its_changes) {
     SelectionSet selection;
     selection.selectCells({5, 1, 5});
@@ -357,13 +370,6 @@ BOOST_AUTO_TEST_CASE(a_selection_stays_sorted_and_counts_its_changes) {
     BOOST_TEST(selection.getVersion() != version);
 }
 
-BOOST_AUTO_TEST_CASE(every_layer_has_a_key_that_finds_it) {
-    for (const Layer layer : layers) {
-        BOOST_TEST((getLayerNamed(getKey(layer)) == layer));
-    }
-    BOOST_TEST(!getLayerNamed("bogus").has_value());
-}
-
 BOOST_AUTO_TEST_CASE(the_picture_shows_each_layer_until_it_is_hidden) {
     Picture picture(ScratchDir("picture").readFrame());
     const Color die = picture.getColorAt(Point(25.1, 4.9));
@@ -378,7 +384,7 @@ BOOST_AUTO_TEST_CASE(the_picture_shows_each_layer_until_it_is_hidden) {
     }
 }
 
-BOOST_AUTO_TEST_CASE(nets_demand_and_the_selection_are_drawn_on_top) {
+BOOST_AUTO_TEST_CASE(nets_heat_and_the_selection_are_drawn_on_top) {
     Picture picture(ScratchDir("overlays").readFrame());
     const Point onNet(19.0, 1.01);
     const Color plain = picture.getColorAt(onNet);
@@ -394,11 +400,13 @@ BOOST_AUTO_TEST_CASE(nets_demand_and_the_selection_are_drawn_on_top) {
     const Color edge = picture.getColorAt(Point(30.01, 3.0));
     BOOST_TEST(std::abs(edge.red - picture.style[Layer::Selection].color.red) < 0.02F);
 
-    const Point empty(25.1, 4.9);
-    const Color before = picture.getColorAt(empty);
-    picture.renderer.setDemand(std::make_shared<RoutingDemand>(picture.frame.getDemand(64)));
-    picture.style[Layer::RoutingDemand].isShown = true;
-    BOOST_TEST((picture.getColorAt(empty) != before));
+    const Point full(13.9, 3.3);
+    const Color before = picture.getColorAt(full);
+    picture.renderer.setHeatMap(
+        std::make_shared<HeatMap>(picture.frame.getHeatMap(Heat::CellDensity)), 1.0);
+    BOOST_TEST((picture.getColorAt(full) == before));
+    picture.style.heat = Heat::CellDensity;
+    BOOST_TEST(picture.getColorAt(full).red > before.red + 0.2F);
 }
 
 BOOST_AUTO_TEST_CASE(a_run_streams_frames_and_writes_the_placement) {
@@ -531,6 +539,49 @@ BOOST_AUTO_TEST_CASE(the_mouse_moves_and_zooms_the_view) {
     BOOST_TEST(session.getSelected().empty());
 }
 
+BOOST_AUTO_TEST_CASE(views_can_be_gone_back_to) {
+    Session session("views");
+    session.open();
+    const LayoutView &view = session.getView();
+    const auto getMiddle = [&view] {
+        return view.getOnWindow(Point(20.0, 4.0)).x;
+    };
+    const auto rest = [&session] {
+        session.draw(20);
+    };
+    rest();
+    const float whole = getMiddle();
+    session.drag(view.getOnWindow(Point(0.0, 6.0)), view.getOnWindow(Point(8.0, 0.0)),
+                 ImGuiMod_Shift);
+    rest();
+    const float left = getMiddle();
+    BOOST_TEST(left != whole);
+    session.press(ImGuiMod_Alt | ImGuiKey_LeftArrow);
+    BOOST_TEST(getMiddle() == whole);
+    session.press(ImGuiMod_Alt | ImGuiKey_RightArrow);
+    BOOST_TEST(getMiddle() == left);
+}
+
+BOOST_AUTO_TEST_CASE(a_box_selects_cells_and_a_ruler_measures) {
+    Session session("box");
+    session.open();
+    const LayoutView &view = session.getView();
+    const ImVec2 from = view.getOnWindow(Point(1.5, 3.0));
+    const ImVec2 to = view.getOnWindow(Point(18.5, -0.5));
+    session.drag(from, to, ImGuiMod_Ctrl);
+    BOOST_TEST(session.getSelected() == (Ids{1, 2, 3, 4}));
+
+    session.press(ImGuiKey_M);
+    BOOST_TEST(view.isMeasuring());
+    session.drag(from, to);
+    BOOST_TEST(view.getNumRulers() == 1U);
+    BOOST_TEST(view.getOnWindow(Point(1.5, 3.0)).x == from.x);
+    session.press(ImGuiKey_Escape);
+    BOOST_TEST(!view.isMeasuring());
+    session.press(ImGuiMod_Shift | ImGuiKey_M);
+    BOOST_TEST(view.getNumRulers() == 0U);
+}
+
 BOOST_AUTO_TEST_CASE(single_keys_work_except_while_typing) {
     Session session("keys");
     session.open();
@@ -543,7 +594,7 @@ BOOST_AUTO_TEST_CASE(single_keys_work_except_while_typing) {
     session.press(ImGuiKey_N);
     session.press(ImGuiKey_D);
     BOOST_TEST(!style.showsNets());
-    BOOST_TEST(!style[Layer::RoutingDemand].isShown);
+    BOOST_TEST((style.heat == Heat::None));
 }
 
 BOOST_AUTO_TEST_CASE(the_command_search_runs_what_it_finds) {
@@ -584,6 +635,25 @@ BOOST_AUTO_TEST_CASE(escape_closes_a_menu_and_keeps_the_selection) {
     BOOST_TEST(session.getSelected() == Ids{block});
 }
 
+BOOST_AUTO_TEST_CASE(the_settings_set_options_that_stay_for_the_next_run) {
+    Session session("settings");
+    session.open();
+    session.press(ImGuiMod_Ctrl | ImGuiKey_Comma);
+    session.press(ImGuiKey_Tab);
+    session.type("7");
+    session.press(ImGuiKey_Enter);
+    session.wait();
+    const auto getMacroRows = [] {
+        return loadOptions<FlowOptions>().macroRows;
+    };
+    BOOST_TEST(getMacroRows() == 7U);
+    session.press(ImGuiKey_Escape);
+    session.press(ImGuiMod_Ctrl | ImGuiKey_R);
+    session.wait();
+    BOOST_TEST(session.window->getStatus().starts_with("Placed in "));
+    BOOST_TEST(getMacroRows() == 7U);
+}
+
 BOOST_AUTO_TEST_CASE(locate_finds_cells_and_nets_by_pattern) {
     const Screen screen;
     LayoutView view;
@@ -618,7 +688,11 @@ BOOST_AUTO_TEST_CASE(layout_commands_drive_the_view_from_the_console) {
     BOOST_TEST(session.evaluate("layout_layer macros off") == "0\n");
     BOOST_TEST(!view.getStyle()[Layer::FixedMacros].isShown);
     BOOST_TEST(session.evaluate("layout_layer").contains("macros off"));
-    BOOST_TEST(session.evaluate("layout_layer bogus on").contains("unknown layer"));
+    BOOST_TEST(session.evaluate("layout_layer bogus on").contains("unknown name"));
+    BOOST_TEST(session.evaluate("layout_heat_map") == "off\n");
+    BOOST_TEST(session.evaluate("layout_heat_map pins") == "pins\n");
+    session.press(ImGuiKey_D);
+    BOOST_TEST((view.getStyle().heat == Heat::RoutingDemand));
 
     session.evaluate("layout_view_all");
     const ImVec2 middle = view.getOnWindow(Point(20.0, 4.0));

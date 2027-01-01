@@ -28,15 +28,21 @@ struct EplaceOptions {
 
     static constexpr auto getConfigurableOptions() {
         return std::tuple{
-            option("grid", &EplaceOptions::binsPerAxis),
-            option("iters", &EplaceOptions::maxIters),
-            option("density", &EplaceOptions::targetDensity),
-            option("overflow", &EplaceOptions::targetOverflow),
-            option("seed", &EplaceOptions::seed),
-            option("first_weight", &EplaceOptions::firstWeight),
-            option("growth", &EplaceOptions::weightGrowth),
-            option("trace_every", &EplaceOptions::traceEvery),
-            option("report_every", &EplaceOptions::reportEvery),
+            option("grid", &EplaceOptions::binsPerAxis,
+                   "density bins along each axis; 0 picks them from the number of cells"),
+            option("iters", &EplaceOptions::maxIters, "most iterations"),
+            option("density", &EplaceOptions::targetDensity, "most a bin may be filled"),
+            option("overflow", &EplaceOptions::targetOverflow,
+                   "stop when this share of the cell area is still in overfull bins"),
+            option("seed", &EplaceOptions::seed, "seed of the random numbers"),
+            option("first_weight", &EplaceOptions::firstWeight,
+                   "push of the density over pull of the nets at the start"),
+            option("growth", &EplaceOptions::weightGrowth,
+                   "factor on the push per iteration; closer to 1 is slower and a little shorter"),
+            option("trace_every", &EplaceOptions::traceEvery,
+                   "a picture every so many iterations; 0 for none"),
+            option("report_every", &EplaceOptions::reportEvery,
+                   "a row of the progress table every so many iterations; 0 for no table"),
         };
     }
 };

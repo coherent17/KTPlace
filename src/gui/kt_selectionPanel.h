@@ -30,10 +30,13 @@ private:
     void describeCell(const LayoutFrame &frame, std::uint32_t cell);
     void describeCells(const LayoutFrame &frame, std::span<const std::uint32_t> cells);
     void describeNets(const LayoutFrame &frame, std::span<const std::uint32_t> nets);
+    void findLongestNets(const LayoutFrame &frame);
     void drawNets();
 
     LayoutView &view;
     std::size_t described = 0;
+    std::size_t framesSeen = 0;
+    std::vector<std::uint32_t> longest;
     std::string title;
     std::vector<std::pair<std::string, std::string>> properties;
     std::vector<NetRow> rows;

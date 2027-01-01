@@ -18,10 +18,12 @@ struct Ntuplace1Options {
 
     static constexpr auto getConfigurableOptions() {
         return std::tuple{
-            option("leaf_cells", &Ntuplace1Options::targetLeafCells),
-            option("max_levels", &Ntuplace1Options::maxLevels),
-            option("retries", &Ntuplace1Options::maxRatioRetries),
-            option("verbose", &Ntuplace1Options::verbose),
+            option("leaf_cells", &Ntuplace1Options::targetLeafCells,
+                   "stop cutting a region with at most this many cells"),
+            option("max_levels", &Ntuplace1Options::maxLevels, "most levels of cuts"),
+            option("retries", &Ntuplace1Options::maxRatioRetries,
+                   "times a cut is tried again with another ratio"),
+            option("verbose", &Ntuplace1Options::verbose, "report every cut"),
         };
     }
 };

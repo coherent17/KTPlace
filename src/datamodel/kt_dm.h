@@ -129,23 +129,29 @@ struct NetlistPins {
                                  std::span<const float> y) const;
 };
 
-struct RoutingDemand {
+struct HeatMap {
     std::size_t nx = 0;
     std::size_t ny = 0;
     Point origin;
     double binSize = 1.0;
-    std::vector<float> demand;
+    std::vector<float> values;
     float peak = 0.0F;
     float mean = 0.0F;
     float p99 = 0.0F;
 
+    [[nodiscard]] static HeatMap of(const BBox &die, std::size_t binsAcross);
+    void measure();
+
     [[nodiscard]] float at(std::size_t ix, std::size_t iy) const {
-        return demand[iy * nx + ix];
+        return values[iy * nx + ix];
+    }
+    [[nodiscard]] Point getBin(const Point &place) const {
+        return Point((place.x - origin.x) / binSize, (place.y - origin.y) / binSize);
     }
 };
 
-[[nodiscard]] RoutingDemand getRoutingDemand(const NetlistPins &pins, std::span<const float> x,
-                                             std::span<const float> y, const BBox &die,
-                                             std::size_t binsAcross);
+[[nodiscard]] HeatMap getRoutingDemand(const NetlistPins &pins, std::span<const float> x,
+                                       std::span<const float> y, const BBox &die,
+                                       std::size_t binsAcross);
 
 }  // namespace ktplace

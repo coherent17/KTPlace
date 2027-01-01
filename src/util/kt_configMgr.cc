@@ -8,8 +8,6 @@
 
 namespace ktplace {
 
-namespace {
-
 std::string toText(const OptionValue &value) {
     return std::visit(
         [](const auto &held) -> std::string {
@@ -22,8 +20,6 @@ std::string toText(const OptionValue &value) {
         },
         value);
 }
-
-}  // namespace
 
 std::optional<Component> getComponentFromName(std::string_view name) noexcept {
     const auto found = std::ranges::find(componentNames, name);

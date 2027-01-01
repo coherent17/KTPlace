@@ -26,17 +26,28 @@ struct Kraftwerk2Options {
 
     static constexpr auto getConfigurableOptions() {
         return std::tuple{
-            option("grid", &Kraftwerk2Options::binsPerAxis),
-            option("init_iters", &Kraftwerk2Options::initIters),
-            option("iters", &Kraftwerk2Options::maxIters),
-            option("overlap", &Kraftwerk2Options::targetOverlap),
-            option("movement", &Kraftwerk2Options::targetMovement),
-            option("density", &Kraftwerk2Options::targetDensity),
-            option("large_area", &Kraftwerk2Options::largeModuleArea),
-            option("cg_tol", &Kraftwerk2Options::cgTol),
-            option("cg_iters", &Kraftwerk2Options::cgMaxIter),
-            option("trace_every", &Kraftwerk2Options::traceEvery),
-            option("report_every", &Kraftwerk2Options::reportEvery),
+            option("grid", &Kraftwerk2Options::binsPerAxis,
+                   "bins along each axis of the potential; 0 picks them by the number of cells"),
+            option("init_iters", &Kraftwerk2Options::initIters,
+                   "rounds of the initial placement, without any spreading"),
+            option("iters", &Kraftwerk2Options::maxIters, "most iterations"),
+            option("overlap", &Kraftwerk2Options::targetOverlap,
+                   "stop once the overlap is below this share of the cell area"),
+            option("movement", &Kraftwerk2Options::targetMovement,
+                   "target movement per iteration in average cell sizes: larger is faster, smaller "
+                   "is better"),
+            option("density", &Kraftwerk2Options::targetDensity,
+                   "target density; 0 spreads the cells over the whole chip"),
+            option("large_area", &Kraftwerk2Options::largeModuleArea,
+                   "a cell counts as large from this many average cell areas"),
+            option("cg_tol", &Kraftwerk2Options::cgTol,
+                   "residual at which the linear solver stops"),
+            option("cg_iters", &Kraftwerk2Options::cgMaxIter,
+                   "most iterations of the linear solver"),
+            option("trace_every", &Kraftwerk2Options::traceEvery,
+                   "a picture every so many iterations; 0 for none"),
+            option("report_every", &Kraftwerk2Options::reportEvery,
+                   "a row of the convergence table every so many iterations; 0 for no table"),
         };
     }
 };

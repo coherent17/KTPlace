@@ -28,13 +28,15 @@ constexpr ImGuiWindowFlags dialogFlags =
     ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
     ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings;
 
-constexpr std::array<std::pair<const char *, const char *>, 7> mouseHelp{{
+constexpr std::array<std::pair<const char *, const char *>, 9> mouseHelp{{
     {"Click", "Select a cell"},
     {"Ctrl+click", "Add or remove a cell"},
+    {"Ctrl+drag", "Select the cells in the box"},
     {"Drag", "Move the view"},
     {"Shift+drag", "Zoom to the box"},
     {"Wheel", "Zoom at the cursor"},
-    {"Right-click", "Connectivity, nets and routing demand"},
+    {"M, then drag", "Measure; Shift keeps the ruler straight"},
+    {"Right-click", "Connectivity, nets and heat maps"},
     {"Double-click a net", "Zoom to it"},
 }};
 

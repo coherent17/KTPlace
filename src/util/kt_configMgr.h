@@ -7,6 +7,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -44,6 +45,8 @@ static_assert(componentNames.size() == std::to_underlying(Component::Flow) + 1);
 
 using OptionValue = std::variant<int, bool, double, std::string>;
 using OptionMap = std::map<std::string, OptionValue, std::less<>>;
+
+[[nodiscard]] std::string toText(const OptionValue &value);
 
 template <typename T>
 concept OptionType = std::same_as<T, int> || std::same_as<T, bool> || std::same_as<T, double> ||
@@ -146,15 +149,21 @@ private:
     std::array<OptionMap, componentNames.size()> byComponent;
 };
 
+using Choices = std::span<const std::string_view>;
+
 template <typename Options, OptionType T>
 struct OptionKey {
     std::string_view name;
     T Options::*member;
+    std::string_view meaning;
+    Choices choices;
 };
 
 template <typename Options, OptionType T>
-[[nodiscard]] constexpr OptionKey<Options, T> option(std::string_view name, T Options::*member) {
-    return {name, member};
+[[nodiscard]] constexpr OptionKey<Options, T> option(std::string_view name, T Options::*member,
+                                                     std::string_view meaning,
+                                                     Choices choices = {}) {
+    return {name, member, meaning, choices};
 }
 
 template <typename T>
@@ -178,40 +187,40 @@ template <ComponentOptionSet Options>
     return out;
 }
 
-template <ComponentOptionSet Options>
-[[nodiscard]] std::vector<std::string_view> getOptionNames() {
-    return std::apply(
-        [](const auto &...key) {
-            return std::vector<std::string_view>{key.name...};
-        },
-        Options::getConfigurableOptions());
-}
-
 struct OptionRow {
     std::string_view name;
     OptionValue value;
     OptionValue defaultValue;
+    std::string_view meaning;
+    Choices choices;
 };
+
+template <ComponentOptionSet Options>
+[[nodiscard]] std::vector<OptionRow> getOptionRows(const Options &options) {
+    const Options defaults;
+    return std::apply(
+        [&](const auto &...key) {
+            return std::vector<OptionRow>{{.name = key.name,
+                                           .value = toOptionValue(options.*key.member),
+                                           .defaultValue = toOptionValue(defaults.*key.member),
+                                           .meaning = key.meaning,
+                                           .choices = key.choices}...};
+        },
+        Options::getConfigurableOptions());
+}
 
 void reportOptionTable(Component component, const std::vector<OptionRow> &rows);
 
 template <ComponentOptionSet Options>
 void reportOptions(const Options &options) {
-    const Options defaults;
-    std::vector<OptionRow> rows;
-    std::apply(
-        [&](const auto &...key) {
-            (rows.push_back({.name = key.name,
-                             .value = toOptionValue(options.*key.member),
-                             .defaultValue = toOptionValue(defaults.*key.member)}),
-             ...);
-        },
-        Options::getConfigurableOptions());
-    reportOptionTable(Options::component, rows);
+    reportOptionTable(Options::component, getOptionRows(options));
 }
 
 struct FlowOptions {
     static constexpr Component component = Component::Flow;
+    static constexpr std::array<std::string_view, 4> globalPlacers{"eplace", "simpl", "ntuplace1",
+                                                                   "kraftwerk2"};
+    static constexpr std::array<std::string_view, 3> legalizers{"abacus", "tetris", "ripplelg"};
 
     std::string algorithm = "eplace";
     std::string legalizer = "abacus";
@@ -219,9 +228,11 @@ struct FlowOptions {
 
     static constexpr auto getConfigurableOptions() {
         return std::tuple{
-            option("algorithm", &FlowOptions::algorithm),
-            option("legalizer", &FlowOptions::legalizer),
-            option("macro_rows", &FlowOptions::macroRows),
+            option("algorithm", &FlowOptions::algorithm, "the global placer", globalPlacers),
+            option("legalizer", &FlowOptions::legalizer, "the legalizer", legalizers),
+            option("macro_rows", &FlowOptions::macroRows,
+                   "movable cells of more rows are macros: they are legalized first, and the "
+                   "other cells are placed again around them"),
         };
     }
 };

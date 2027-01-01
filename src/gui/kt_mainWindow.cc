@@ -13,6 +13,7 @@
 #include "gui/kt_logPanel.h"
 #include "gui/kt_runner.h"
 #include "gui/kt_selectionPanel.h"
+#include "gui/kt_settingsDialog.h"
 #include "gui/kt_taskQueue.h"
 #include "gui/kt_theme.h"
 #include "gui/kt_widgets.h"
@@ -58,16 +59,14 @@ constexpr auto stepButtons = std::to_array<std::pair<const char *, const char *>
     {"Detailed placement", "Detailed"},
 });
 
-constexpr std::array canvasTools{"Zoom to the whole chip",
-                                 "Zoom in",
-                                 "Zoom out",
-                                 "Locate cells and nets",
-                                 "Show or hide the nets",
-                                 "Show or hide the routing demand"};
+constexpr std::array canvasTools{
+    "Zoom to the whole chip", "Zoom in",           "Zoom out",
+    "Locate cells and nets",  "Measure distances", "Show or hide the nets",
+    "Show the next heat map"};
 
 constexpr std::array canvasMenu{"Show connectivity",        "Hide connectivity",
                                 "Zoom to the selection",    "Zoom to the whole chip",
-                                "Show or hide the nets",    "Show or hide the routing demand",
+                                "Show or hide the nets",    "Show the next heat map",
                                 "Save the view as an image"};
 
 std::string getName(const std::string &design) {
@@ -140,6 +139,7 @@ public:
     SelectionPanel selectionPanel;
     LocatePanel locate;
     FileDialog files;
+    SettingsDialog options;
     LayoutCommandBinding commands;
     Status status;
     bool isClosing = false;
@@ -163,15 +163,15 @@ private:
     [[nodiscard]] bool showsNets() {
         return view.getStyle().showsNets();
     }
-    [[nodiscard]] bool showsDemand() {
-        return view.getStyle()[Layer::RoutingDemand].isShown;
+    [[nodiscard]] bool showsHeat() {
+        return view.getStyle().heat != Heat::None;
     }
 
     void chooseDesign();
     void chooseScript();
     void chooseImage();
     void toggleNets();
-    void toggleDemand();
+    void showNextHeat();
     void showLog();
     void showConsole();
     void finish(const RunResult &result);
@@ -210,6 +210,9 @@ MainWindow::Impl::Impl(RunRequest initialRequest, WindowSettings &windowSettings
       flow(view),
       selectionPanel(view),
       locate(view),
+      options([this](const std::string &command) {
+          console.submit(command);
+      }),
       commands(view, tasks),
       runner(tasks, {.frame =
                          [this](std::shared_ptr<const LayoutFrame> frame) {
@@ -253,6 +256,8 @@ std::vector<Command> MainWindow::Impl::getCommands() {
     return {
         {"Open a design", ctrl | ImGuiKey_O, Icon::Folder, call(&Impl::chooseDesign), whenIdle},
         {"Use a Tcl script", 0, Icon::File, call(&Impl::chooseScript), whenIdle},
+        {"Settings", ctrl | ImGuiKey_Comma, Icon::Settings,
+         std::bind_front(&SettingsDialog::open, &options)},
         {"Run the whole flow", ctrl | ImGuiKey_R, Icon::Play, call(&Impl::run), whenPlaceable},
         {"Stop the run", ImGuiKey_Escape, Icon::Stop, std::bind_front(&Runner::stop, &runner),
          std::bind_front(&Runner::isRunning, &runner)},
@@ -265,10 +270,18 @@ std::vector<Command> MainWindow::Impl::getCommands() {
         {"Zoom in", ImGuiKey_Equal, Icon::Plus, onView(&LayoutView::zoomBy, zoomStep), whenShown},
         {"Zoom out", ImGuiKey_Minus, Icon::Minus, onView(&LayoutView::zoomBy, 1.0 / zoomStep),
          whenShown},
+        {"Previous view", ImGuiMod_Alt | ImGuiKey_LeftArrow, Icon::EarlierView,
+         onView(&LayoutView::stepView, -1), whenShown},
+        {"Next view", ImGuiMod_Alt | ImGuiKey_RightArrow, Icon::LaterView,
+         onView(&LayoutView::stepView, 1), whenShown},
+        {"Measure distances", ImGuiKey_M, Icon::Ruler, onView(&LayoutView::toggleMeasuring),
+         whenShown, onView(&LayoutView::isMeasuring)},
+        {"Clear the rulers", shift | ImGuiKey_M, Icon::Erase, onView(&LayoutView::clearRulers),
+         onView(&LayoutView::getNumRulers)},
         {"Show or hide the nets", ImGuiKey_N, Icon::Nets, call(&Impl::toggleNets), whenShown,
          call(&Impl::showsNets)},
-        {"Show or hide the routing demand", ImGuiKey_D, Icon::Demand, call(&Impl::toggleDemand),
-         whenShown, call(&Impl::showsDemand)},
+        {"Show the next heat map", ImGuiKey_D, Icon::Demand, call(&Impl::showNextHeat), whenShown,
+         call(&Impl::showsHeat)},
         {"Replay or pause", ImGuiKey_Space, Icon::Play, onFlow(&FlowPanel::togglePlaying),
          whenShown},
         {"Step back", ImGuiKey_LeftArrow, Icon::StepBack, onFlow(&FlowPanel::step, -1), whenShown},
@@ -318,9 +331,9 @@ void MainWindow::Impl::toggleNets() {
     style[Layer::ShortNets].isShown = style[Layer::LongNets].isShown = !style.showsNets();
 }
 
-void MainWindow::Impl::toggleDemand() {
-    bool &isShown = view.getStyle()[Layer::RoutingDemand].isShown;
-    isShown = !isShown;
+void MainWindow::Impl::showNextHeat() {
+    Heat &heat = view.getStyle().heat;
+    heat = heats[(static_cast<std::size_t>(heat) + 1) % heats.size()];
 }
 
 RunRequest MainWindow::Impl::getRequest() const {
@@ -369,6 +382,7 @@ void MainWindow::Impl::execute(const std::string &command) {
 }
 
 void MainWindow::Impl::finish(const RunResult &result) {
+    options.refresh();
     const double seconds = ImGui::GetTime() - started;
     status = {.words = {}, .icon = Icon::Check, .color = Theme::good};
     switch (result.outcome) {
@@ -483,6 +497,8 @@ void MainWindow::Impl::drawWindowButtons() {
         ImGui::SameLine(0.0F, getPixels(4.0F));
         menu.drawButton(title, "", panel.isShown ? ButtonLook::Soft : ButtonLook::Plain);
     };
+    menu.drawButton("Settings", "", ButtonLook::Plain);
+    ImGui::SameLine(0.0F, getPixels(4.0F));
     menu.drawButton("Search all commands", "Commands", ButtonLook::Soft);
     drawToggle("Show or hide the left panel", settings.left);
     drawToggle("Show or hide the lower panel", settings.bottom);
@@ -737,6 +753,7 @@ void MainWindow::Impl::draw() {
     drawCards();
     locate.draw();
     files.draw();
+    options.draw(runner.isRunning());
     menu.drawDialogs();
     closePopupOnEscape();
     ImGui::End();

@@ -6,6 +6,7 @@
 #include "gui/kt_theme.h"
 #include "gui/kt_widgets.h"
 
+#include <array>
 #include <cstddef>
 #include <format>
 #include <imgui.h>
@@ -135,6 +136,14 @@ void drawLayers(LayoutView &view) {
         ImGui::PushID(static_cast<int>(layer));
         drawLayer(style[layer], getTitle(layer), design == nullptr ? 0 : getCount(*design, layer));
         ImGui::PopID();
+    }
+    ImGui::Spacing();
+    drawStrong("Heat map");
+    static constexpr std::array<const char *, heats.size()> titles{"Off", "Cells", "Pins",
+                                                                   "Routing"};
+    auto chosen = static_cast<std::size_t>(style.heat);
+    if (drawTabs(titles, chosen)) {
+        style.heat = heats[chosen];
     }
     ImGui::PopStyleVar();
 }

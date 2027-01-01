@@ -25,10 +25,13 @@ struct FastdpOptions {
 
     static constexpr auto getConfigurableOptions() {
         return std::tuple{
-            option("window", &FastdpOptions::reorderWindow),
-            option("max_iterations", &FastdpOptions::maxIterations),
-            option("min_improvement", &FastdpOptions::minImprovement),
-            option("parallel_batch", &FastdpOptions::parallelBatch),
+            option("window", &FastdpOptions::reorderWindow,
+                   "neighbouring cells whose best order is searched at once, at most 10"),
+            option("max_iterations", &FastdpOptions::maxIterations, "most passes"),
+            option("min_improvement", &FastdpOptions::minImprovement,
+                   "stop when a pass gains less than this share of the wirelength"),
+            option("parallel_batch", &FastdpOptions::parallelBatch,
+                   "cells whose moves are searched at the same time"),
         };
     }
 };

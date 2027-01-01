@@ -10,6 +10,7 @@
 #include "gui/kt_taskQueue.h"
 #include "tcl/kt_tcl.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -84,15 +85,16 @@ Value getCount(std::size_t count) {
     return Value::integer(static_cast<std::int64_t>(count));
 }
 
-Layer getLayer(const std::string &word) {
-    if (const std::optional<Layer> layer = getLayerNamed(word)) {
-        return *layer;
-    }
+template <typename Named, std::size_t count>
+Named getNamed(const std::array<Named, count> &all, const std::string &key) {
     std::string known;
-    for (const Layer layer : layers) {
-        known += std::format("{}{}", known.empty() ? "" : ", ", getKey(layer));
+    for (const Named &each : all) {
+        if (getKey(each) == key) {
+            return each;
+        }
+        known += std::format("{}{}", known.empty() ? "" : ", ", getKey(each));
     }
-    throw std::logic_error(std::format("unknown layer \"{}\"; known layers: {}", word, known));
+    throw std::logic_error(std::format("unknown name \"{}\"; known names: {}", key, known));
 }
 
 void registerCommands() {
@@ -190,11 +192,23 @@ void registerCommands() {
                 }
                 return Value::list(std::move(states));
             }
-            LayerLook &look = style[getLayer(args[0].asString())];
+            LayerLook &look = style[getNamed(layers, args[0].asString())];
             if (args.size() == 2) {
                 look.isShown = args[1].asBool();
             }
             return Value::boolean(look.isShown);
+        });
+    registerLayoutCommand(
+        {.name = "layout_heat_map",
+         .usage = "layout_heat_map ?off|cells|pins|routing?",
+         .summary = "draw the cell density, pin density or routing demand over the layout",
+         .arity = {.min = 0, .max = 1}},
+        [](LayoutView &view, Arguments args) {
+            Heat &heat = view.getStyle().heat;
+            if (!args.empty()) {
+                heat = getNamed(heats, args[0].asString());
+            }
+            return Value::string(std::string(getKey(heat)));
         });
     registerLayoutCommand({.name = "layout_capture",
                            .usage = "layout_capture file.png",

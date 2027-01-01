@@ -9,13 +9,16 @@
 #include "tcl/kt_tcl.h"
 #include "util/kt_configMgr.h"
 
+#include <algorithm>
 #include <boost/test/unit_test.hpp>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <ostream>
 #include <string>
+#include <string_view>
 #include <unistd.h>
+#include <vector>
 
 using namespace ktplace;
 using namespace ktplace::tcl;
@@ -342,14 +345,16 @@ BOOST_AUTO_TEST_CASE(a_misspelled_option_is_an_error_that_lists_the_valid_ones) 
     BOOST_TEST(ConfigMgr::getInstance().size() == 0);
 }
 
-BOOST_AUTO_TEST_CASE(every_component_has_options_to_set) {
-    const OptionsFixture fixture;
+BOOST_AUTO_TEST_CASE(every_component_has_options_that_say_what_they_mean) {
     for (const std::string_view name : componentNames) {
-        BOOST_CHECK_EXCEPTION(
-            (void)getTclInterpreter().eval("add_option " + std::string(name) + " none 1"),
-            tcl::Error, [](const tcl::Error &error) {
-                return !std::string_view(error.what()).contains("(try one of: )");
-            });
+        const std::vector<OptionRow> rows = getOptionRowsOf(*getComponentFromName(name));
+        BOOST_TEST(!rows.empty(), name);
+        for (const OptionRow &row : rows) {
+            BOOST_TEST(!row.meaning.empty(), row.name);
+            BOOST_TEST((row.choices.empty() ||
+                        std::ranges::contains(row.choices, toText(row.defaultValue))),
+                       row.name);
+        }
     }
 }
 

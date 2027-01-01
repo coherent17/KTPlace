@@ -4,11 +4,15 @@
 #include "datamodel/kt_die.h"
 #include "datamodel/kt_dm.h"
 #include "datamodel/kt_graph.h"
+#include "geometry/kt_geometry.h"
 #include "util/kt_glob.h"
+#include "util/kt_parallel.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -20,6 +24,9 @@ namespace ktplace::gui {
 namespace {
 
 constexpr double macroAreaInTypicalCells = 16.0;
+constexpr std::size_t demandBinsAcross = 256;
+constexpr double cellsPerBin = 16.0;
+constexpr float leastRoomInBin = 0.05F;
 
 float getMedian(std::vector<float> values) {
     if (values.empty()) {
@@ -86,6 +93,89 @@ void addRows(LayoutGeometry &geometry, const std::vector<RowInfo> &rows) {
     });
 }
 
+HeatMap getEmptyMap(const LayoutGeometry &geometry) {
+    const double binsAcross = std::sqrt(static_cast<double>(geometry.width.size()) / cellsPerBin);
+    return HeatMap::of(geometry.die,
+                       std::clamp<std::size_t>(static_cast<std::size_t>(binsAcross), 16, 256));
+}
+
+template <typename Add>
+std::vector<float> getBinTotals(const HeatMap &map, std::size_t count, Add add) {
+    constexpr std::size_t numParts = 16;
+    std::vector<std::vector<float>> parts(numParts, std::vector<float>(map.values.size()));
+    parallelFor(
+        numParts,
+        [&](std::size_t part) {
+            const std::size_t end = (part + 1) * count / numParts;
+            for (std::size_t i = part * count / numParts; i < end; ++i) {
+                add(parts[part], static_cast<std::uint32_t>(i));
+            }
+        },
+        1);
+    for (const std::vector<float> &part : std::span(parts).subspan(1)) {
+        std::ranges::transform(parts.front(), part, parts.front().begin(), std::plus{});
+    }
+    return std::move(parts.front());
+}
+
+void addArea(std::vector<float> &totals, const HeatMap &map, const BBox &box) {
+    const Point first = map.getBin(box.lowerLeft);
+    const Point last = map.getBin(box.upperRight);
+    const Interval x(std::max(first.x, 0.0), std::min(last.x, static_cast<double>(map.nx)));
+    const Interval y(std::max(first.y, 0.0), std::min(last.y, static_cast<double>(map.ny)));
+    const auto getShare = [](const Interval &span, std::size_t bin) {
+        const auto start = static_cast<double>(bin);
+        return std::min(span.end, start + 1.0) - std::max(span.start, start);
+    };
+    for (auto iy = static_cast<std::size_t>(y.start); static_cast<double>(iy) < y.end; ++iy) {
+        for (auto ix = static_cast<std::size_t>(x.start); static_cast<double>(ix) < x.end; ++ix) {
+            totals[iy * map.nx + ix] += static_cast<float>(getShare(x, ix) * getShare(y, iy));
+        }
+    }
+}
+
+HeatMap getCellDensity(const LayoutFrame &frame) {
+    const LayoutGeometry &geometry = *frame.geometry;
+    HeatMap map = getEmptyMap(geometry);
+    const auto getCovered = [&](bool wantsFixed) {
+        return getBinTotals(
+            map, frame.x.size(), [&](std::vector<float> &totals, std::uint32_t cell) {
+                const CellKind kind = geometry.kind[cell];
+                if (kind != CellKind::Pad && (kind == CellKind::Macro) == wantsFixed) {
+                    addArea(totals, map, frame.getCellBounds(cell));
+                }
+            });
+    };
+    std::vector<float> room(map.values.size());
+    addArea(room, map, geometry.die);
+    const std::vector<float> blocked = getCovered(true);
+    std::ranges::transform(room, blocked, room.begin(), std::minus{});
+    map.values = getCovered(false);
+    std::ranges::transform(map.values, room, map.values.begin(), [](float used, float open) {
+        return open > leastRoomInBin ? used / open : 0.0F;
+    });
+    map.measure();
+    return map;
+}
+
+HeatMap getPinDensity(const LayoutFrame &frame) {
+    const NetlistPins &pins = frame.geometry->pins;
+    HeatMap map = getEmptyMap(*frame.geometry);
+    map.values =
+        getBinTotals(map, pins.pinCell.size(), [&](std::vector<float> &totals, std::uint32_t pin) {
+            const std::uint32_t cell = pins.pinCell[pin];
+            const Point bin =
+                map.getBin(Point(frame.x[cell] + pins.pinDx[pin], frame.y[cell] + pins.pinDy[pin]));
+            if (bin.x >= 0.0 && bin.y >= 0.0 && bin.x < static_cast<double>(map.nx) &&
+                bin.y < static_cast<double>(map.ny)) {
+                totals[static_cast<std::size_t>(bin.y) * map.nx +
+                       static_cast<std::size_t>(bin.x)] += 1.0F;
+            }
+        });
+    map.measure();
+    return map;
+}
+
 }  // namespace
 
 std::shared_ptr<const LayoutGeometry> LayoutGeometry::of(const ktDM &db) {
@@ -142,8 +232,18 @@ BBox LayoutFrame::getNetsBounds(std::span<const std::uint32_t> nets) const {
     return box;
 }
 
-RoutingDemand LayoutFrame::getDemand(std::size_t binsAcross) const {
-    return getRoutingDemand(geometry->pins, x, y, geometry->die, binsAcross);
+HeatMap LayoutFrame::getHeatMap(Heat heat) const {
+    switch (heat) {
+        case Heat::CellDensity:
+            return getCellDensity(*this);
+        case Heat::PinDensity:
+            return getPinDensity(*this);
+        case Heat::RoutingDemand:
+            return getRoutingDemand(geometry->pins, x, y, geometry->die, demandBinsAcross);
+        case Heat::None:
+            break;
+    }
+    return {};
 }
 
 std::vector<std::uint32_t> matchNames(const std::vector<std::string> &names,

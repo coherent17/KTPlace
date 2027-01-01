@@ -1,3 +1,4 @@
+#include "geometry/kt_geometry.h"
 #include "gui/kt_desktopWindow.h"
 #include "gui/kt_layout.h"
 #include "gui/kt_layoutView.h"
@@ -88,6 +89,14 @@ public:
         }
         clicked = getNow();
         play(clickTime);
+    }
+
+    void drag(const ImVec2 &from, const ImVec2 &to) {
+        moveTo(from);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        moveTo(to);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        draw();
     }
 
     void wheel(int notches) {
@@ -264,12 +273,22 @@ void play(MainWindow &main, Recorder &recorder) {
     recorder.press(ImGuiKey_F);
     recorder.hidePointer();
 
-    recorder.caption = "Ctrl+K finds every command: the routing demand";
+    recorder.caption = "Ctrl+K finds every command: cell density, pin density, routing demand";
     recorder.press(ImGuiMod_Ctrl | ImGuiKey_K);
     recorder.play(1.0);
-    recorder.type("demand");
-    recorder.play(2.2);
-    recorder.press(ImGuiKey_D);
+    recorder.type("heat");
+    while (view.getStyle().heat != Heat::None) {
+        recorder.play(1.4);
+        recorder.press(ImGuiKey_D);
+    }
+
+    recorder.caption = "M measures distances";
+    recorder.press(ImGuiKey_M);
+    const BBox &die = view.getFrame().geometry->die;
+    recorder.drag(view.getOnWindow(die.lowerLeft), view.getOnWindow(die.getCenter()));
+    recorder.play(1.4);
+    recorder.press(ImGuiKey_M);
+    recorder.press(ImGuiMod_Shift | ImGuiKey_M);
 
     recorder.caption = "Every step is a Tcl command; Tab completes it";
     recorder.press(ImGuiMod_Ctrl | ImGuiKey_T);

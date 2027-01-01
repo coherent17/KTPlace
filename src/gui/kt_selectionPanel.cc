@@ -6,6 +6,7 @@
 #include "gui/kt_layoutView.h"
 #include "gui/kt_theme.h"
 #include "gui/kt_widgets.h"
+#include "util/kt_parallel.h"
 
 #include <algorithm>
 #include <array>
@@ -13,15 +14,19 @@
 #include <cstdint>
 #include <format>
 #include <imgui.h>
+#include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ktplace::gui {
 
 namespace {
+
+constexpr std::size_t numLongest = 100;
 
 std::string getCorners(const BBox &box) {
     return box.isEmpty() ? std::string()
@@ -74,6 +79,23 @@ void SelectionPanel::describeNets(const LayoutFrame &frame, std::span<const std:
     std::ranges::stable_sort(rows, std::ranges::greater{}, &NetRow::hpwl);
 }
 
+void SelectionPanel::findLongestNets(const LayoutFrame &frame) {
+    std::vector<float> length(frame.geometry->netName.size());
+    parallelFor(length.size(), [&](std::size_t net) {
+        length[net] = static_cast<float>(
+            frame.getNetBounds(static_cast<std::uint32_t>(net)).getHalfPerimeter());
+    });
+    longest.resize(length.size());
+    std::ranges::iota(longest, 0U);
+    const std::size_t count = std::min(numLongest, longest.size());
+    std::ranges::partial_sort(longest, longest.begin() + static_cast<std::ptrdiff_t>(count), {},
+                              [&length](std::uint32_t net) {
+                                  return std::pair(-length[net], net);
+                              });
+    longest.resize(count);
+    std::ranges::sort(longest);
+}
+
 void SelectionPanel::update() {
     if (described == view.getVersion()) {
         return;
@@ -84,10 +106,21 @@ void SelectionPanel::update() {
     title.clear();
     properties.clear();
     rows.clear();
-    if (!frame.isDrawable() || selection.empty()) {
+    if (!frame.isDrawable()) {
+        longest.clear();
         return;
     }
+    if (const std::size_t framesShown = described - selection.getVersion();
+        frame.isCommitted && framesSeen != framesShown) {
+        framesSeen = framesShown;
+        findLongestNets(frame);
+    }
     const std::vector<std::uint32_t> &cells = selection.getCells();
+    if (cells.empty() && std::ranges::includes(longest, selection.getNets())) {
+        title = "Longest nets";
+        describeNets(frame, longest);
+        return;
+    }
     if (cells.size() == 1) {
         describeCell(frame, cells.front());
     } else if (!cells.empty()) {
@@ -101,8 +134,10 @@ void SelectionPanel::update() {
 }
 
 void SelectionPanel::drawNets() {
-    ImGui::Spacing();
-    drawStrong(std::format("{} net{}", getGrouped(rows.size()), rows.size() == 1 ? "" : "s"));
+    if (!properties.empty()) {
+        ImGui::Spacing();
+        drawStrong(std::format("{} net{}", getGrouped(rows.size()), rows.size() == 1 ? "" : "s"));
+    }
     const float padding = ImGui::GetStyle().CellPadding.x;
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() - padding);
     if (!ImGui::BeginTable(
@@ -154,7 +189,7 @@ void SelectionPanel::drawNets() {
 
 void SelectionPanel::draw() {
     update();
-    if (properties.empty()) {
+    if (title.empty()) {
         drawEmptyState(Icon::Pointer, "Nothing selected",
                        "Click a cell to see its size, place and nets.");
         return;

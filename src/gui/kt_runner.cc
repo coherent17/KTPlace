@@ -4,7 +4,6 @@
 #include "kt_option.h"
 
 #include "datamodel/kt_dm.h"
-#include "util/kt_configMgr.h"
 #include "util/kt_log.h"
 #include "util/kt_scopedTimer.h"
 
@@ -99,7 +98,6 @@ void Runner::Impl::openSession() {
 }
 
 RunResult Runner::Impl::place(const RunRequest &request) {
-    ConfigMgr::getInstance().clear();
     if (!session || !session->isFreshlyLoaded(request.design)) {
         TimerRegistry::getInstance().reset();
         openSession();
@@ -112,7 +110,6 @@ RunResult Runner::Impl::place(const RunRequest &request) {
 }
 
 void Runner::Impl::beginSession(const RunRequest &request) {
-    ConfigMgr::getInstance().clear();
     openSession();
     session->begin(getOptions(request));
 }

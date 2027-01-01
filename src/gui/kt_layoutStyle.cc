@@ -2,11 +2,9 @@
 
 #include "gui/kt_layout.h"
 
-#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <string_view>
 
 namespace ktplace::gui {
@@ -29,8 +27,19 @@ constexpr std::array<LayerInfo, layers.size()> infos{{
     {"I/O pads", "pads", 0xa3aec2, true},
     {"Short nets", "short_nets", 0x4fe3c8, false},
     {"Long nets", "long_nets", 0xff7ab8, false},
-    {"Routing demand", "demand", 0xf9734a, false},
     {"Selection", "selection", 0xffd34e, true},
+}};
+
+struct HeatName {
+    std::string_view title;
+    std::string_view key;
+};
+
+constexpr std::array<HeatName, heats.size()> heatNames{{
+    {"No heat map", "off"},
+    {"Cell density", "cells"},
+    {"Pin density", "pins"},
+    {"Routing demand", "routing"},
 }};
 
 const LayerInfo &getInfo(Layer layer) {
@@ -47,11 +56,6 @@ std::string_view getKey(Layer layer) {
     return getInfo(layer).key;
 }
 
-std::optional<Layer> getLayerNamed(std::string_view key) {
-    const auto found = std::ranges::find(layers, key, getKey);
-    return found == layers.end() ? std::nullopt : std::optional(*found);
-}
-
 Layer getLayerOf(CellKind kind) {
     switch (kind) {
         case CellKind::Macro:
@@ -64,6 +68,14 @@ Layer getLayerOf(CellKind kind) {
             break;
     }
     return Layer::StandardCells;
+}
+
+std::string_view getTitle(Heat heat) {
+    return heatNames[static_cast<std::size_t>(heat)].title;
+}
+
+std::string_view getKey(Heat heat) {
+    return heatNames[static_cast<std::size_t>(heat)].key;
 }
 
 LayoutStyle::LayoutStyle() {

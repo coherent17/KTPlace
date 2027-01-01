@@ -235,13 +235,12 @@ BOOST_AUTO_TEST_CASE(a_net_spreads_one_unit_evenly_over_its_bounding_box) {
         .netPinStart = {0, 2}, .pinCell = {0, 1}, .pinDx = {0.0F, 0.0F}, .pinDy = {0.0F, 0.0F}};
     const std::vector<float> x{0.5F, 3.0F};
     const std::vector<float> y{0.5F, 1.5F};
-    const RoutingDemand map =
-        getRoutingDemand(pins, x, y, BBox(Point(0.0, 0.0), Point(4.0, 2.0)), 4);
+    const HeatMap map = getRoutingDemand(pins, x, y, BBox(Point(0.0, 0.0), Point(4.0, 2.0)), 4);
     BOOST_REQUIRE_EQUAL(map.nx, 4U);
     BOOST_REQUIRE_EQUAL(map.ny, 2U);
     const std::vector<float> expected{0.1F, 0.2F, 0.2F, 0.0F, 0.1F, 0.2F, 0.2F, 0.0F};
     for (std::size_t bin = 0; bin < expected.size(); ++bin) {
-        BOOST_TEST(std::abs(map.demand[bin] - expected[bin]) < 1e-6F);
+        BOOST_TEST(std::abs(map.values[bin] - expected[bin]) < 1e-6F);
     }
 }
 
@@ -252,9 +251,8 @@ BOOST_AUTO_TEST_CASE(a_net_on_one_line_adds_its_whole_unit_and_a_lone_pin_adds_n
                            .pinDy = {0.0F, 0.0F, 0.0F}};
     const std::vector<float> x{1.0F, 1.0F};
     const std::vector<float> y{0.2F, 3.8F};
-    const RoutingDemand map =
-        getRoutingDemand(pins, x, y, BBox(Point(0.0, 0.0), Point(4.0, 4.0)), 4);
-    BOOST_TEST(std::accumulate(map.demand.begin(), map.demand.end(), 0.0) == 1.0,
+    const HeatMap map = getRoutingDemand(pins, x, y, BBox(Point(0.0, 0.0), Point(4.0, 4.0)), 4);
+    BOOST_TEST(std::accumulate(map.values.begin(), map.values.end(), 0.0) == 1.0,
                boost::test_tools::tolerance(1e-4));
 }
 
