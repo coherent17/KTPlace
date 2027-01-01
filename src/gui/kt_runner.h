@@ -1,12 +1,11 @@
 #pragma once
 
 #include "gui/kt_layout.h"
+#include "gui/kt_taskQueue.h"
 
 #include <functional>
 #include <memory>
 #include <string>
-
-class QObject;
 
 namespace ktplace::gui {
 
@@ -26,11 +25,11 @@ struct RunResult {
 class Runner {
 public:
     struct Callbacks {
-        std::function<void(LayoutFrame)> frame;
+        std::function<void(std::shared_ptr<const LayoutFrame>)> frame;
         std::function<void(const RunResult &)> finished;
     };
 
-    Runner(QObject *context, Callbacks callbacks);
+    Runner(TaskQueue &tasks, Callbacks callbacks);
     ~Runner();
 
     Runner(const Runner &) = delete;

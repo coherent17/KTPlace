@@ -8,17 +8,20 @@
 #include "util/kt_log.h"
 #include "util/kt_scopedTimer.h"
 
-#include <QMetaObject>
-#include <QObject>
-#include <QThread>
 #include <atomic>
+#include <chrono>
 #include <exception>
 #include <filesystem>
+#include <thread>
 #include <utility>
 
 namespace ktplace::gui {
 
 namespace {
+
+using Clock = std::chrono::steady_clock;
+
+constexpr int maxFramesWaiting = 4;
 
 struct StopRequested {};
 
@@ -36,16 +39,18 @@ kt_option getOptions(const RunRequest &request) {
 
 class Runner::Impl {
 public:
-    Impl(QObject *owner, Callbacks runCallbacks)
-        : context(owner), callbacks(std::move(runCallbacks)) {}
+    Impl(TaskQueue &guiTasks, Callbacks runCallbacks)
+        : tasks(guiTasks), callbacks(std::move(runCallbacks)) {}
 
-    QObject *context;
+    TaskQueue &tasks;
     Callbacks callbacks;
-    std::unique_ptr<QThread> thread;
+    std::atomic<bool> isBusy = false;
     std::atomic<bool> stopRequested = false;
-    std::shared_ptr<std::atomic<bool>> framePending = std::make_shared<std::atomic<bool>>(false);
+    std::atomic<int> framesWaiting = 0;
+    Clock::time_point stageStart = Clock::now();
     std::unique_ptr<FlowMgr> session;
     std::shared_ptr<const LayoutGeometry> geometry;
+    std::jthread thread;
 
     void openSession();
     void beginSession(const RunRequest &request);
@@ -54,30 +59,15 @@ public:
     RunResult load(const RunRequest &request);
     RunResult evaluate(const std::string &command, const RunRequest &request);
 
-    void post(std::function<void()> work) const {
-        QMetaObject::invokeMethod(context, std::move(work), Qt::QueuedConnection);
-    }
-
-    void deliver(LayoutFrame frame, bool throttled) const {
-        if (throttled && framePending->exchange(true)) {
+    void deliver(LayoutFrame frame) {
+        if (!frame.isCommitted && framesWaiting >= maxFramesWaiting) {
             return;
         }
-        post([onFrame = callbacks.frame, pending = framePending, frame = std::move(frame),
-              throttled]() mutable {
-            if (throttled) {
-                pending->store(false);
-            }
-            if (onFrame) {
-                onFrame(std::move(frame));
-            }
+        ++framesWaiting;
+        tasks.post([this, shared = std::make_shared<const LayoutFrame>(std::move(frame))] {
+            --framesWaiting;
+            callbacks.frame(shared);
         });
-    }
-
-    void join() {
-        if (thread) {
-            thread->wait();
-            thread.reset();
-        }
     }
 
     RunResult place(const RunRequest &request);
@@ -87,10 +77,14 @@ void Runner::Impl::openSession() {
     session = std::make_unique<FlowMgr>();
     geometry.reset();
     session->setCommitHook([this](std::string_view stage, const ktDM &db) {
+        const Clock::time_point stageEnd = Clock::now();
         if (!geometry || stage == "load") {
             geometry = LayoutGeometry::of(db);
         }
-        deliver(LayoutFrame::getCommitted(geometry, db, std::string(stage)), false);
+        LayoutFrame frame = LayoutFrame::getCommitted(geometry, db, std::string(stage));
+        frame.stageSeconds = std::chrono::duration<double>(stageEnd - stageStart).count();
+        deliver(std::move(frame));
+        stageStart = Clock::now();
         if (stopRequested) {
             throw StopRequested{};
         }
@@ -100,7 +94,7 @@ void Runner::Impl::openSession() {
         if (stopRequested) {
             throw StopRequested{};
         }
-        deliver({geometry, x, y, hpwl, std::string(stage)}, true);
+        deliver({.geometry = geometry, .x = x, .y = y, .hpwl = hpwl, .stage = std::string(stage)});
     });
 }
 
@@ -157,25 +151,24 @@ RunResult Runner::Impl::attempt(const std::function<RunResult()> &job, bool from
 }
 
 void Runner::Impl::launch(std::function<RunResult()> job, bool fromConsole) {
-    join();
+    isBusy = true;
     stopRequested = false;
-    framePending->store(false);
-    thread.reset(QThread::create([this, job = std::move(job), fromConsole] {
-        post([onFinished = callbacks.finished, result = attempt(job, fromConsole)] {
-            if (onFinished) {
-                onFinished(result);
-            }
+    stageStart = Clock::now();
+    thread = std::jthread([this, job = std::move(job), fromConsole] {
+        const RunResult result = attempt(job, fromConsole);
+        isBusy = false;
+        tasks.post([this, result] {
+            callbacks.finished(result);
         });
-    }));
-    thread->start();
+    });
 }
 
-Runner::Runner(QObject *context, Callbacks callbacks)
-    : pImpl(std::make_unique<Impl>(context, std::move(callbacks))) {}
+Runner::Runner(TaskQueue &tasks, Callbacks callbacks)
+    : pImpl(std::make_unique<Impl>(tasks, std::move(callbacks))) {}
 
 Runner::~Runner() {
     stop();
-    pImpl->join();
+    pImpl->thread = {};
     pImpl->session.reset();
     ktlog.shutdown();
 }
@@ -217,7 +210,7 @@ void Runner::stop() {
 }
 
 bool Runner::isRunning() const {
-    return pImpl->thread && !pImpl->thread->isFinished();
+    return pImpl->isBusy;
 }
 
 }  // namespace ktplace::gui

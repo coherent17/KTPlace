@@ -1,586 +1,801 @@
 #include "gui/kt_mainWindow.h"
 
-#include "kt_option.h"
-
-#include "gui/kt_detailsPanel.h"
-#include "gui/kt_dialogPosition.h"
+#include "gui/kt_commandMenu.h"
+#include "gui/kt_consolePanel.h"
+#include "gui/kt_designPanel.h"
+#include "gui/kt_fileDialog.h"
+#include "gui/kt_flowPanel.h"
+#include "gui/kt_layout.h"
 #include "gui/kt_layoutCommands.h"
+#include "gui/kt_layoutStyle.h"
 #include "gui/kt_layoutView.h"
-#include "gui/kt_locateDialog.h"
-#include "gui/kt_logView.h"
-#include "gui/kt_tclConsole.h"
-#include "gui/kt_visibilityPanel.h"
+#include "gui/kt_locatePanel.h"
+#include "gui/kt_logPanel.h"
+#include "gui/kt_runner.h"
+#include "gui/kt_selectionPanel.h"
+#include "gui/kt_taskQueue.h"
+#include "gui/kt_theme.h"
+#include "gui/kt_widgets.h"
+#include "gui/kt_windowSettings.h"
 
-#include <QAction>
-#include <QCloseEvent>
-#include <QDockWidget>
-#include <QFileDialog>
-#include <QFileInfo>
-#include <QKeySequence>
-#include <QLabel>
-#include <QMenu>
-#include <QMenuBar>
-#include <QSettings>
-#include <QStatusBar>
-#include <QStringList>
-#include <QTimer>
-#include <QToolBar>
+#include <algorithm>
+#include <array>
+#include <cstddef>
 #include <filesystem>
+#include <format>
+#include <functional>
+#include <imgui_internal.h>
+#include <memory>
+#include <oneapi/tbb/task_arena.h>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 namespace ktplace::gui {
 
 namespace {
 
-constexpr int liveDetailsMs = 250;
-constexpr int layoutVersion = 2;
-constexpr qsizetype recentLimit = 8;
-const QString settingsOrganisation = QStringLiteral("KTPlace");
-const QString settingsApplication = QStringLiteral("KTPlace");
-const QString geometryKey = QStringLiteral("window/geometry");
-const QString stateKey = QStringLiteral("window/state");
-const QString recentKey = QStringLiteral("recentDesigns");
+struct Status {
+    std::string words;
+    Icon icon = Icon::None;
+    ImVec4 color = Theme::muted;
+};
 
-QString describe(const LayoutFrame &frame) {
-    return QStringLiteral("%1   HPWL %2")
-        .arg(QString::fromStdString(frame.stage))
-        .arg(frame.hpwl, 0, 'e', 6);
+constexpr int threadsBesideRun = 4;
+constexpr double zoomStep = 1.5;
+constexpr float leastPanel = 150.0F;
+constexpr float mostOfWidth = 0.32F;
+constexpr float mostOfHeight = 0.6F;
+constexpr float widestPlayer = 680.0F;
+constexpr float besidePlayer = 185.0F;
+constexpr std::array textTabs{"Log", "Console"};
+
+constexpr auto stepButtons = std::to_array<std::pair<const char *, const char *>>({
+    {"Global placement", "Global"},
+    {"Legalization", "Legalize"},
+    {"Detailed placement", "Detailed"},
+});
+
+constexpr std::array canvasTools{"Zoom to the whole chip",
+                                 "Zoom in",
+                                 "Zoom out",
+                                 "Locate cells and nets",
+                                 "Show or hide the nets",
+                                 "Show or hide the routing demand"};
+
+constexpr std::array canvasMenu{"Show connectivity",        "Hide connectivity",
+                                "Zoom to the selection",    "Zoom to the whole chip",
+                                "Show or hide the nets",    "Show or hide the routing demand",
+                                "Save the view as an image"};
+
+std::string getName(const std::string &design) {
+    const std::filesystem::path path(design);
+    return (path.has_filename() ? path : path.parent_path()).filename().string();
 }
 
-std::string getDefaultWorkDir(const QString &design) {
-    return (std::filesystem::current_path() / "output" / QFileInfo(design).fileName().toStdString())
+std::string getShortPath(const std::filesystem::path &path) {
+    const std::string fromHere = std::filesystem::proximate(path).string();
+    return fromHere.size() < path.string().size() ? fromHere : path.string();
+}
+
+std::string getDefaultWorkDir(const std::string &design) {
+    return (std::filesystem::current_path() / "output" /
+            (design.empty() ? "session" : getName(design)))
         .string();
 }
 
-QDockWidget *getDockFor(QMainWindow &window, const QString &title, const QString &name,
-                        QWidget *content) {
-    auto *dock = new QDockWidget(title, &window);
-    dock->setObjectName(name);
-    dock->setWidget(content);
-    return dock;
+void closePopupOnEscape() {
+    const int count = ImGui::GetCurrentContext()->OpenPopupStack.Size;
+    if (count > 0 && takeEscape()) {
+        ImGui::ClosePopupToLevel(count - 1, true);
+    }
 }
 
-QString chooseExisting(QWidget &parent, const QString &title, const QString &start,
-                       QFileDialog::FileMode mode, const QString &filter = {}) {
-    QFileDialog dialog(&parent, title, start, filter);
-    dialog.setFileMode(mode);
-    placeOver(dialog, parent);
-    return dialog.exec() == QDialog::Accepted ? dialog.selectedFiles().value(0) : QString();
-}
-
-QString chooseNewFile(QWidget &parent, const QString &title, const QString &start,
-                      const QString &filter) {
-    QFileDialog dialog(&parent, title, start, filter);
-    dialog.setAcceptMode(QFileDialog::AcceptSave);
-    dialog.setDefaultSuffix(QStringLiteral("png"));
-    placeOver(dialog, parent);
-    return dialog.exec() == QDialog::Accepted ? dialog.selectedFiles().value(0) : QString();
+void drawLogo(float size) {
+    const float side = getPixels(size);
+    const ImVec2 corner = ImGui::GetCursorScreenPos();
+    ImGui::Dummy(ImVec2(side, side));
+    ImDrawList &canvas = *ImGui::GetWindowDrawList();
+    const auto fill = [&](const ImVec4 &box, ImU32 color, float rounding) {
+        canvas.AddRectFilled(ImVec2(corner.x + box.x * side, corner.y + box.y * side),
+                             ImVec2(corner.x + box.z * side, corner.y + box.w * side), color,
+                             rounding * side);
+    };
+    const ImU32 white = getPaint(getColor(0xffffff));
+    fill(ImVec4(0.0F, 0.0F, 1.0F, 1.0F), getPaint(Theme::accent), 0.28F);
+    fill(ImVec4(0.22F, 0.42F, 0.56F, 0.78F), white, 0.06F);
+    fill(ImVec4(0.22F, 0.22F, 0.40F, 0.35F), white, 0.04F);
+    fill(ImVec4(0.47F, 0.22F, 0.78F, 0.35F), white, 0.04F);
+    fill(ImVec4(0.63F, 0.42F, 0.78F, 0.56F), white, 0.04F);
+    fill(ImVec4(0.63F, 0.63F, 0.78F, 0.78F), white, 0.04F);
 }
 
 }  // namespace
 
 class MainWindow::Impl {
 public:
-    Impl(MainWindow &owner, RunRequest initialRequest)
-        : window(owner),
-          keepWorkDir(initialRequest.design.empty() && !initialRequest.workDir.empty()),
-          request(std::move(initialRequest)),
-          view(new LayoutView(&owner)),
-          log(new LogView(&owner)),
-          stage(new QLabel(&owner)),
-          cursor(new QLabel(&owner)),
-          console(new TclConsole(&owner)),
-          visibility(new VisibilityPanel(&owner)),
-          details(new DetailsPanel(&owner)),
-          locate(new LocateDialog(&owner)),
-          runner(&owner, {.frame =
-                              [this](LayoutFrame frame) {
-                                  showFrame(std::move(frame));
-                              },
-                          .finished =
-                              [this](const RunResult &result) {
-                                  finished(result);
-                              }}) {}
+    Impl(RunRequest initialRequest, WindowSettings &windowSettings, std::function<void()> wakeUp);
+    ~Impl() {
+        tasks.close();
+    }
 
-    MainWindow &window;
-    bool keepWorkDir;
+    Impl(const Impl &) = delete;
+    Impl &operator=(const Impl &) = delete;
+
+    void openDesign(const std::string &design);
+    void run();
+    void execute(const std::string &command);
+    void draw();
+
     RunRequest request;
-    LayoutView *view;
-    LogView *log;
-    QLabel *stage;
-    QLabel *cursor;
-    TclConsole *console;
-    VisibilityPanel *visibility;
-    DetailsPanel *details;
-    LocateDialog *locate;
-    QDockWidget *logDock = nullptr;
-    QDockWidget *detailsDock = nullptr;
-    QDockWidget *visibilityDock = nullptr;
-    QDockWidget *consoleDock = nullptr;
-    QMenu *recentMenu = nullptr;
-    QAction *openAction = nullptr;
-    QAction *scriptAction = nullptr;
-    QAction *runAction = nullptr;
-    QAction *stopAction = nullptr;
-    QTimer detailsTimer;
-    bool loading = false;
-    std::function<void(const RunResult &)> finishedCallback;
+    bool keepWorkDir;
+    WindowSettings &settings;
+    TaskQueue tasks;
+    LayoutView view;
+    LogPanel log;
+    ConsolePanel console;
+    FlowPanel flow;
+    SelectionPanel selectionPanel;
+    LocatePanel locate;
+    FileDialog files;
+    LayoutCommandBinding commands;
+    Status status;
+    bool isClosing = false;
     Runner runner;
-    std::optional<LayoutCommandBinding> commands;
 
-    void build();
-    void buildPanels();
-    void buildActions();
-    void restoreLayout();
-    void refresh();
-    void showFrame(LayoutFrame frame);
-    void rememberDesign(const QString &design) const;
-    void fillRecentMenu();
-    void saveViewImage();
-    [[nodiscard]] RunRequest getConsoleRequest() const;
-    void finished(const RunResult &result);
-    void showOutcome(const RunResult &result);
-    void openLocateDialog();
+private:
+    [[nodiscard]] std::vector<Command> getCommands();
+    [[nodiscard]] RunRequest getRequest() const;
+    [[nodiscard]] bool isIdle() const {
+        return !runner.isRunning();
+    }
+    [[nodiscard]] bool canPlace() const {
+        return isIdle() && !request.design.empty();
+    }
+    [[nodiscard]] bool hasLayout() const {
+        return view.getFrame().isDrawable();
+    }
+    [[nodiscard]] bool hasSelection() {
+        return !view.getSelection().empty();
+    }
+    [[nodiscard]] bool showsNets() {
+        return view.getStyle().showsNets();
+    }
+    [[nodiscard]] bool showsDemand() {
+        return view.getStyle()[Layer::RoutingDemand].isShown;
+    }
+
+    void chooseDesign();
+    void chooseScript();
+    void chooseImage();
+    void toggleNets();
+    void toggleDemand();
+    void showLog();
+    void showConsole();
+    void finish(const RunResult &result);
+
+    void drawTopBar();
+    void drawDesignMenu();
+    void drawSteps();
+    void drawWindowButtons();
+    void drawStatus(float left, float right);
+    void drawCards();
+    std::optional<ImRect> cutPanel(ImRect &space, ImGuiDir side, SidePanel &panel);
+    void drawCanvas(const ImRect &area);
+    void drawCanvasMenu() const;
+    void drawCanvasTools(const ImRect &area) const;
+    void drawPlayer(const ImRect &area);
+    void drawWelcome();
+    void drawRecentDesigns();
+    void drawTexts();
+
+    CommandMenu menu;
+    tbb::task_arena coresBesideRun{threadsBesideRun};
+    std::size_t shownText = 0;
+    double started = 0.0;
 };
 
-void MainWindow::Impl::build() {
-    window.setWindowTitle(QStringLiteral("KTPlace"));
-    window.setCentralWidget(view);
-    buildPanels();
-    buildActions();
-    window.statusBar()->addPermanentWidget(cursor);
-    window.statusBar()->addPermanentWidget(stage);
-    cursor->setMinimumWidth(
-        cursor->fontMetrics().horizontalAdvance(QStringLiteral("x 000000000.0   y 000000000.0")));
-    restoreLayout();
-    commands.emplace(*view);
-    refresh();
+MainWindow::Impl::Impl(RunRequest initialRequest, WindowSettings &windowSettings,
+                       std::function<void()> wakeUp)
+    : request(std::move(initialRequest)),
+      keepWorkDir(request.design.empty() && !request.workDir.empty()),
+      settings(windowSettings),
+      tasks(std::move(wakeUp)),
+      log(tasks),
+      console([this](const std::string &command) {
+          execute(command);
+      }),
+      flow(view),
+      selectionPanel(view),
+      locate(view),
+      commands(view, tasks),
+      runner(tasks, {.frame =
+                         [this](std::shared_ptr<const LayoutFrame> frame) {
+                             if (frame->geometry != view.getFrame().geometry) {
+                                 flow.clear();
+                             }
+                             flow.add(std::move(frame));
+                         },
+                     .finished =
+                         [this](const RunResult &result) {
+                             finish(result);
+                         }}) {
+    menu.setCommands(getCommands());
 }
 
-void MainWindow::Impl::buildPanels() {
-    logDock = getDockFor(window, QStringLiteral("Log"), QStringLiteral("log"), log);
-    logDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
-    window.addDockWidget(Qt::BottomDockWidgetArea, logDock);
-    consoleDock =
-        getDockFor(window, QStringLiteral("Tcl Console"), QStringLiteral("tclConsole"), console);
-    consoleDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
-    window.setTabPosition(Qt::BottomDockWidgetArea, QTabWidget::North);
-    window.tabifyDockWidget(logDock, consoleDock);
-    logDock->setTitleBarWidget(new QWidget(logDock));
-    consoleDock->setTitleBarWidget(new QWidget(consoleDock));
-    logDock->raise();
-
-    detailsDock = getDockFor(window, QStringLiteral("Details"), QStringLiteral("details"), details);
-    window.addDockWidget(Qt::LeftDockWidgetArea, detailsDock);
-    visibilityDock =
-        getDockFor(window, QStringLiteral("Visibility"), QStringLiteral("visibility"), visibility);
-    window.addDockWidget(Qt::RightDockWidgetArea, visibilityDock);
-    visibilityDock->hide();
-
-    console->onCommand([this](const QString &command) {
-        if (!runner.execute(command.toStdString(), getConsoleRequest())) {
-            console->append(QStringLiteral("busy: wait for the current run, or press Stop"),
-                            TclConsole::Kind::Error);
-            return;
-        }
-        refresh();
-    });
-
-    visibility->setStyle(view->getStyle());
-    visibility->onChanged([this](const DisplayStyle &style) {
-        view->setStyle(style);
-    });
-    view->onStyleChanged([this](const DisplayStyle &style) {
-        visibility->setStyle(style);
-    });
-
-    detailsTimer.setSingleShot(true);
-    QObject::connect(&detailsTimer, &QTimer::timeout, &window, [this] {
-        details->describe(view->getFrame(), view->getSelection());
-    });
-    view->getSelection().subscribe([this] {
-        detailsTimer.start(0);
-    });
-    details->onNetChosen([this](std::uint32_t net, bool zoom) {
-        view->getSelection().markNets({net});
-        const BBox area = view->getFrame().getNetBounds(net);
-        if (zoom && !area.isEmpty()) {
-            view->zoomTo(area);
-        }
-    });
-
-    view->onCursorMoved([this](std::optional<QPointF> at) {
-        cursor->setText(
-            at ? QStringLiteral("x %1   y %2").arg(at->x(), 0, 'f', 1).arg(at->y(), 0, 'f', 1)
-               : QString());
-    });
-
-    locate->onChosen(
-        [this](LocateDialog::Target target, std::vector<std::uint32_t> ids, bool zoom) {
-            if (target == LocateDialog::Target::Cells) {
-                view->getSelection().selectCells(std::move(ids));
-            } else {
-                view->getSelection().markNets(std::move(ids));
-            }
-            if (zoom) {
-                view->zoomToSelection();
-            }
-        });
-}
-
-void MainWindow::Impl::openLocateDialog() {
-    locate->setLayoutGeometry(view->getFrame().geometry);
-    if (!locate->isVisible()) {
-        placeOver(*locate, window);
-    }
-    locate->show();
-    locate->raise();
-    locate->activateWindow();
-}
-
-void MainWindow::Impl::buildActions() {
-    QMenu *file = window.menuBar()->addMenu(QStringLiteral("&File"));
-    openAction =
-        file->addAction(QStringLiteral("Open Design..."), QKeySequence::Open, &window, [this] {
-            const QString design =
-                chooseExisting(window, QStringLiteral("Open a design directory"),
-                               QString::fromStdString(request.design), QFileDialog::Directory);
-            if (!design.isEmpty()) {
-                window.openDesign(design);
-            }
-        });
-    recentMenu = file->addMenu(QStringLiteral("Recent Designs"));
-    QObject::connect(recentMenu, &QMenu::aboutToShow, &window, [this] {
-        fillRecentMenu();
-    });
-    scriptAction = file->addAction(QStringLiteral("Tcl Script..."), &window, [this] {
-        const QString script = chooseExisting(
-            window, QStringLiteral("Configure the run"), QString::fromStdString(request.script),
-            QFileDialog::ExistingFile, QStringLiteral("Tcl scripts (*.tcl)"));
-        if (!script.isEmpty()) {
-            request.script = script.toStdString();
-        }
-        refresh();
-    });
-    file->addSeparator();
-    file->addAction(QStringLiteral("Save View Image..."), Qt::CTRL | Qt::SHIFT | Qt::Key_S, &window,
-                    [this] {
-                        saveViewImage();
-                    });
-    file->addSeparator();
-    file->addAction(QStringLiteral("Quit"), QKeySequence::Quit, &window, &QWidget::close);
-
-    QMenu *edit = window.menuBar()->addMenu(QStringLiteral("&Edit"));
-    QAction *locateAction =
-        edit->addAction(QStringLiteral("Locate..."), QKeySequence::Find, &window, [this] {
-            openLocateDialog();
-        });
-    edit->addAction(QStringLiteral("Select None"), Qt::CTRL | Qt::SHIFT | Qt::Key_A, &window,
-                    [this] {
-                        view->getSelection().clear();
-                    });
-    edit->addSeparator();
-    edit->addAction(QStringLiteral("Show Connectivity"), Qt::CTRL | Qt::Key_E, view,
-                    &LayoutView::showConnectivity);
-    edit->addAction(QStringLiteral("Hide Connectivity"), Qt::CTRL | Qt::SHIFT | Qt::Key_E, view,
-                    &LayoutView::hideConnectivity);
-
-    QMenu *show = window.menuBar()->addMenu(QStringLiteral("&View"));
-    QAction *fit =
-        show->addAction(QStringLiteral("Zoom Fit"), Qt::Key_F, view, &LayoutView::zoomFit);
-    QAction *toSelection = show->addAction(QStringLiteral("Zoom to Selection"), Qt::Key_Z, view,
-                                           &LayoutView::zoomToSelection);
-    show->addSeparator();
-    show->addAction(detailsDock->toggleViewAction());
-    show->addAction(visibilityDock->toggleViewAction());
-    show->addAction(QStringLiteral("Log"), Qt::CTRL | Qt::Key_L, &window, [this] {
-        logDock->show();
-        logDock->raise();
-    });
-    show->addAction(QStringLiteral("Tcl Console"), Qt::CTRL | Qt::Key_T, &window, [this] {
-        consoleDock->show();
-        consoleDock->raise();
-        console->focusInput();
-    });
-
-    QMenu *place = window.menuBar()->addMenu(QStringLiteral("&Place"));
-    runAction =
-        place->addAction(QStringLiteral("Run"), Qt::CTRL | Qt::Key_R, &window, &MainWindow::run);
-    stopAction =
-        place->addAction(QStringLiteral("Stop"), Qt::Key_Escape, &window, &MainWindow::stop);
-
-    QMenu *help = window.menuBar()->addMenu(QStringLiteral("&Help"));
-    help->addAction(QStringLiteral("Mouse and Keys"), &window, [this] {
-        showNote(window, QStringLiteral("Mouse and Keys"),
-                 QStringLiteral(
-                     "<table cellpadding=3>"
-                     "<tr><td><b>Click</b></td><td>select a cell</td></tr>"
-                     "<tr><td><b>Ctrl+click</b></td><td>add or remove a cell</td></tr>"
-                     "<tr><td><b>Drag</b> or <b>middle drag</b></td><td>pan</td></tr>"
-                     "<tr><td><b>Shift+drag</b></td><td>zoom to the box</td></tr>"
-                     "<tr><td><b>Wheel</b>, <b>+</b>, <b>-</b></td><td>zoom</td></tr>"
-                     "<tr><td><b>F</b></td><td>zoom to fit</td></tr>"
-                     "<tr><td><b>Z</b></td><td>zoom to the selection</td></tr>"
-                     "<tr><td><b>Ctrl+F</b></td><td>locate cells or nets</td></tr>"
-                     "<tr><td><b>Ctrl+Shift+A</b></td><td>select none</td></tr>"
-                     "<tr><td><b>Ctrl+E</b>, <b>Ctrl+Shift+E</b></td><td>show or hide the "
-                     "connectivity of the selection</td></tr>"
-                     "<tr><td><b>Right-click</b></td><td>connectivity, routing demand and view "
-                     "options</td></tr>"
-                     "</table>"));
-    });
-    help->addAction(QStringLiteral("About KTPlace"), &window, [this] {
-        showNote(window, QStringLiteral("About KTPlace"),
-                 QStringLiteral("<h3>KTPlace %1</h3><p>Know Thyself Placement "
-                                "Engine: global placement, legalization and "
-                                "detailed placement for standard-cell designs.</p>")
-                     .arg(QString::fromUtf8(version)));
-    });
-
-    QToolBar *runTools = window.addToolBar(QStringLiteral("Run"));
-    runTools->setObjectName(QStringLiteral("run"));
-    runTools->addAction(openAction);
-    runTools->addAction(scriptAction);
-    runTools->addSeparator();
-    runTools->addAction(runAction);
-    runTools->addAction(stopAction);
-    QToolBar *viewTools = window.addToolBar(QStringLiteral("View"));
-    viewTools->setObjectName(QStringLiteral("view"));
-    viewTools->addAction(fit);
-    viewTools->addAction(toSelection);
-    viewTools->addAction(locateAction);
-    viewTools->addSeparator();
-    QAction *showVisibility = visibilityDock->toggleViewAction();
-    showVisibility->setToolTip(QStringLiteral("Show or hide the Visibility panel"));
-    viewTools->addAction(showVisibility);
-}
-
-void MainWindow::Impl::restoreLayout() {
-    const QSettings settings(settingsOrganisation, settingsApplication);
-    if (!settings.contains(geometryKey)) {
-        window.resize(1280, 860);
-        return;
-    }
-    window.restoreGeometry(settings.value(geometryKey).toByteArray());
-    window.restoreState(settings.value(stateKey).toByteArray(), layoutVersion);
-    visibilityDock->hide();
-}
-
-void MainWindow::Impl::rememberDesign(const QString &given) const {
-    const QString design = QFileInfo(given).absoluteFilePath();
-    QSettings settings(settingsOrganisation, settingsApplication);
-    QStringList recent = settings.value(recentKey).toStringList();
-    recent.removeAll(design);
-    recent.prepend(design);
-    settings.setValue(recentKey, recent.mid(0, recentLimit));
-}
-
-void MainWindow::Impl::fillRecentMenu() {
-    recentMenu->clear();
-    const QSettings settings(settingsOrganisation, settingsApplication);
-    const QStringList recent = settings.value(recentKey).toStringList();
-    for (const QString &design : recent) {
-        QAction *entry = recentMenu->addAction(design, &window, [this, design] {
-            window.openDesign(design);
-        });
-        entry->setEnabled(!runner.isRunning() && QFileInfo(design).isDir());
-    }
-    if (recent.isEmpty()) {
-        recentMenu->addAction(QStringLiteral("No recent designs"))->setEnabled(false);
-        return;
-    }
-    recentMenu->addSeparator();
-    recentMenu->addAction(QStringLiteral("Clear Recent Designs"), &window, [] {
-        QSettings(settingsOrganisation, settingsApplication).remove(recentKey);
-    });
-}
-
-void MainWindow::Impl::saveViewImage() {
-    const QString file =
-        chooseNewFile(window, QStringLiteral("Save the view as an image"),
-                      QStringLiteral("layout.png"), QStringLiteral("Images (*.png *.jpg)"));
-    if (file.isEmpty()) {
-        return;
-    }
-    if (view->capture().save(file)) {
-        window.statusBar()->showMessage(QStringLiteral("Saved %1").arg(file));
-    } else {
-        showNote(window, QStringLiteral("Save View Image"),
-                 QStringLiteral("Cannot write %1").arg(file.toHtmlEscaped()));
-    }
-}
-
-void MainWindow::Impl::showFrame(LayoutFrame frame) {
-    stage->setText(describe(frame));
-    const bool newGeometry = frame.geometry != view->getFrame().geometry;
-    view->setFrame(std::move(frame));
-    if (newGeometry) {
-        locate->setLayoutGeometry(view->getFrame().geometry);
-        detailsTimer.start(0);
-    } else if (!detailsTimer.isActive() && !view->getSelection().empty()) {
-        detailsTimer.start(liveDetailsMs);
-    }
-}
-
-RunRequest MainWindow::Impl::getConsoleRequest() const {
-    RunRequest session = request;
-    if (session.workDir.empty()) {
-        session.workDir = session.design.empty()
-                              ? (std::filesystem::current_path() / "output" / "session").string()
-                              : getDefaultWorkDir(QString::fromStdString(session.design));
-    }
-    return session;
-}
-
-void MainWindow::Impl::refresh() {
-    const bool busy = runner.isRunning();
-    console->setBusy(busy);
-    openAction->setEnabled(!busy);
-    scriptAction->setEnabled(!busy);
-    runAction->setEnabled(!busy && !request.design.empty());
-    stopAction->setEnabled(busy);
-    if (busy) {
-        window.statusBar()->showMessage(
-            QStringLiteral("%1 %2 ...")
-                .arg(loading ? QStringLiteral("Loading") : QStringLiteral("Placing"),
-                     QString::fromStdString(request.design)));
-        return;
-    }
-    QString message = request.design.empty() ? QStringLiteral("Open a design to place")
-                                             : QString::fromStdString(request.design);
-    if (!request.script.empty()) {
-        message += QStringLiteral("   script %1").arg(QString::fromStdString(request.script));
-    }
-    window.statusBar()->showMessage(message);
-}
-
-void MainWindow::Impl::finished(const RunResult &result) {
-    loading = false;
-    refresh();
-    showOutcome(result);
-    if (finishedCallback) {
-        finishedCallback(result);
-    }
-}
-
-void MainWindow::Impl::showOutcome(const RunResult &result) {
-    const QString text = QString::fromStdString(result.message);
-    if (result.fromConsole) {
-        if (!text.isEmpty()) {
-            console->append(text, result.outcome == RunResult::Outcome::Evaluated
-                                      ? TclConsole::Kind::Result
-                                      : TclConsole::Kind::Error);
-        }
-        return;
-    }
-    const auto getSummary = [&] {
-        switch (result.outcome) {
-            case RunResult::Outcome::Placed:
-                return QStringLiteral("Placed: %1").arg(text);
-            case RunResult::Outcome::Loaded:
-                return QStringLiteral(
-                           "Loaded %1: Run places it, or step through it in the Tcl Console")
-                    .arg(text);
-            case RunResult::Outcome::Stopped:
-                return QStringLiteral("Stopped");
-            case RunResult::Outcome::Failed:
-                return QStringLiteral("Failed: %1").arg(text);
-            case RunResult::Outcome::Evaluated:
-                break;
-        }
-        return text;
+std::vector<Command> MainWindow::Impl::getCommands() {
+    const auto call = [this](auto member) {
+        return std::bind_front(member, this);
     };
-    window.statusBar()->showMessage(getSummary());
+    const auto onView = [this](auto member, auto... arguments) {
+        return std::bind_front(member, &view, arguments...);
+    };
+    const auto onFlow = [this](auto member, auto... arguments) {
+        return std::bind_front(member, &flow, arguments...);
+    };
+    const auto submit = [this](const char *command) {
+        return std::bind_front(&ConsolePanel::submit, &console, std::string(command));
+    };
+    const auto toggle = [](SidePanel &panel) {
+        return [&panel] {
+            panel.isShown = !panel.isShown;
+            ImGui::MarkIniSettingsDirty();
+        };
+    };
+    const auto whenIdle = call(&Impl::isIdle);
+    const auto whenPlaceable = call(&Impl::canPlace);
+    const auto whenShown = call(&Impl::hasLayout);
+    const auto whenSelected = call(&Impl::hasSelection);
+    constexpr auto ctrl = ImGuiMod_Ctrl;
+    constexpr auto shift = ImGuiMod_Shift;
+    return {
+        {"Open a design", ctrl | ImGuiKey_O, Icon::Folder, call(&Impl::chooseDesign), whenIdle},
+        {"Use a Tcl script", 0, Icon::File, call(&Impl::chooseScript), whenIdle},
+        {"Run the whole flow", ctrl | ImGuiKey_R, Icon::Play, call(&Impl::run), whenPlaceable},
+        {"Stop the run", ImGuiKey_Escape, Icon::Stop, std::bind_front(&Runner::stop, &runner),
+         std::bind_front(&Runner::isRunning, &runner)},
+        {"Global placement", 0, Icon::Spread, submit("gplace_design"), whenPlaceable},
+        {"Legalization", 0, Icon::Rows, submit("legalize_placement"), whenPlaceable},
+        {"Detailed placement", 0, Icon::Order, submit("detail_place"), whenPlaceable},
+        {"Zoom to the whole chip", ImGuiKey_F, Icon::Fit, onView(&LayoutView::zoomFit), whenShown},
+        {"Zoom to the selection", ImGuiKey_Z, Icon::Focus, onView(&LayoutView::zoomToSelection),
+         whenSelected},
+        {"Zoom in", ImGuiKey_Equal, Icon::Plus, onView(&LayoutView::zoomBy, zoomStep), whenShown},
+        {"Zoom out", ImGuiKey_Minus, Icon::Minus, onView(&LayoutView::zoomBy, 1.0 / zoomStep),
+         whenShown},
+        {"Show or hide the nets", ImGuiKey_N, Icon::Nets, call(&Impl::toggleNets), whenShown,
+         call(&Impl::showsNets)},
+        {"Show or hide the routing demand", ImGuiKey_D, Icon::Demand, call(&Impl::toggleDemand),
+         whenShown, call(&Impl::showsDemand)},
+        {"Replay or pause", ImGuiKey_Space, Icon::Play, onFlow(&FlowPanel::togglePlaying),
+         whenShown},
+        {"Step back", ImGuiKey_LeftArrow, Icon::StepBack, onFlow(&FlowPanel::step, -1), whenShown},
+        {"Step forward", ImGuiKey_RightArrow, Icon::StepForward, onFlow(&FlowPanel::step, 1),
+         whenShown},
+        {"Locate cells and nets", ctrl | ImGuiKey_F, Icon::Search,
+         std::bind_front(&LocatePanel::open, &locate), whenShown},
+        {"Select none", ctrl | shift | ImGuiKey_A, Icon::SelectNone,
+         std::bind_front(&SelectionSet::clear, &view.getSelection()), whenSelected},
+        {"Show connectivity", ctrl | ImGuiKey_E, Icon::Connectivity,
+         onView(&LayoutView::showConnectivity), whenSelected},
+        {"Hide connectivity", ctrl | shift | ImGuiKey_E, Icon::Hidden,
+         onView(&LayoutView::hideConnectivity), whenSelected},
+        {"Save the view as an image", ctrl | shift | ImGuiKey_S, Icon::Image,
+         call(&Impl::chooseImage), whenShown},
+        {"Go to the log", ctrl | ImGuiKey_L, Icon::Log, call(&Impl::showLog)},
+        {"Go to the Tcl console", ctrl | ImGuiKey_T, Icon::Console, call(&Impl::showConsole)},
+        {"Show or hide the left panel", ctrl | ImGuiKey_B, Icon::PanelLeft, toggle(settings.left)},
+        {"Show or hide the lower panel", ctrl | ImGuiKey_J, Icon::PanelBelow,
+         toggle(settings.bottom)},
+        {"Show or hide the right panel", ctrl | ImGuiMod_Alt | ImGuiKey_B, Icon::PanelRight,
+         toggle(settings.right)},
+        {"Search all commands", ctrl | ImGuiKey_K, Icon::Search,
+         std::bind_front(&CommandMenu::openSearch, &menu)},
+        {"Mouse and keys", ImGuiKey_F1, Icon::Keyboard,
+         std::bind_front(&CommandMenu::openHelp, &menu)},
+        {"Quit", ctrl | ImGuiKey_Q, Icon::Quit,
+         [this] {
+             isClosing = true;
+         }},
+    };
 }
 
-MainWindow::MainWindow(RunRequest request, QWidget *parent)
-    : QMainWindow(parent), pImpl(std::make_unique<Impl>(*this, std::move(request))) {
-    pImpl->build();
+void MainWindow::Impl::showLog() {
+    settings.bottom.isShown = true;
+    shownText = 0;
 }
+
+void MainWindow::Impl::showConsole() {
+    settings.bottom.isShown = true;
+    shownText = 1;
+    console.focusInput();
+}
+
+void MainWindow::Impl::toggleNets() {
+    LayoutStyle &style = view.getStyle();
+    style[Layer::ShortNets].isShown = style[Layer::LongNets].isShown = !style.showsNets();
+}
+
+void MainWindow::Impl::toggleDemand() {
+    bool &isShown = view.getStyle()[Layer::RoutingDemand].isShown;
+    isShown = !isShown;
+}
+
+RunRequest MainWindow::Impl::getRequest() const {
+    RunRequest full = request;
+    if (full.workDir.empty()) {
+        full.workDir = getDefaultWorkDir(full.design);
+    }
+    return full;
+}
+
+void MainWindow::Impl::openDesign(const std::string &design) {
+    if (!isIdle()) {
+        return;
+    }
+    request.design = design;
+    if (!keepWorkDir) {
+        request.workDir = getDefaultWorkDir(design);
+    }
+    settings.addRecentDesign(design);
+    log.clear();
+    flow.clear();
+    view.show(std::make_shared<LayoutFrame>(), false);
+    started = ImGui::GetTime();
+    status = {.words = std::format("Reading {}", getName(design))};
+    runner.open(getRequest());
+}
+
+void MainWindow::Impl::run() {
+    if (!canPlace()) {
+        return;
+    }
+    settings.addRecentDesign(request.design);
+    log.clear();
+    started = ImGui::GetTime();
+    status = {.words = std::format("Placing {}", getName(request.design))};
+    runner.start(getRequest());
+}
+
+void MainWindow::Impl::execute(const std::string &command) {
+    if (!runner.execute(command, getRequest())) {
+        console.append("busy: wait for the current run, or press Stop", ConsolePanel::Kind::Error);
+        return;
+    }
+    started = ImGui::GetTime();
+    status = {.words = std::format("Running {}", command)};
+}
+
+void MainWindow::Impl::finish(const RunResult &result) {
+    const double seconds = ImGui::GetTime() - started;
+    status = {.words = {}, .icon = Icon::Check, .color = Theme::good};
+    switch (result.outcome) {
+        case RunResult::Outcome::Placed:
+            status.words =
+                std::format("Placed in {:.1f} s: {}", seconds, getShortPath(result.message));
+            break;
+        case RunResult::Outcome::Loaded:
+            status.words = std::format("Read {}", getName(result.message));
+            break;
+        case RunResult::Outcome::Evaluated:
+            status.words = std::format("Done in {:.1f} s", seconds);
+            break;
+        case RunResult::Outcome::Stopped:
+            status = {.words = "Stopped", .icon = Icon::Stop};
+            break;
+        case RunResult::Outcome::Failed:
+            status = {.words = result.message, .icon = Icon::Alert, .color = Theme::error};
+            break;
+    }
+    if (result.fromConsole && !result.message.empty()) {
+        console.append(result.message, result.outcome == RunResult::Outcome::Evaluated
+                                           ? ConsolePanel::Kind::Result
+                                           : ConsolePanel::Kind::Error);
+    }
+}
+
+void MainWindow::Impl::chooseDesign() {
+    const std::vector<std::string> &recent = settings.getRecentDesigns();
+    files.open(FileDialog::Kind::Design,
+               !request.design.empty() ? request.design
+               : recent.empty()        ? ""
+                                       : recent.front(),
+               [this](const std::string &design) {
+                   openDesign(design);
+               });
+}
+
+void MainWindow::Impl::chooseScript() {
+    files.open(FileDialog::Kind::Script, request.script, [this](const std::string &script) {
+        request.script = script;
+        status = {.words = std::format("Run uses the script {}", script), .icon = Icon::File};
+    });
+}
+
+void MainWindow::Impl::chooseImage() {
+    files.open(FileDialog::Kind::Image, "", [this](const std::string &file) {
+        status = view.saveImage(file) ? Status{.words = std::format("Saved {}", file),
+                                               .icon = Icon::Check,
+                                               .color = Theme::good}
+                                      : Status{.words = std::format("Cannot write {}", file),
+                                               .icon = Icon::Alert,
+                                               .color = Theme::error};
+    });
+}
+
+void MainWindow::Impl::drawRecentDesigns() {
+    drawMuted("Recent", Theme::smallSize);
+    const std::vector<std::string> recent = settings.getRecentDesigns();
+    for (const std::string &design : recent) {
+        ImGui::PushID(design.c_str());
+        if (drawRow({.icon = Icon::Recent,
+                     .text = getName(design),
+                     .note = getShortPath(std::filesystem::path(design).parent_path())})) {
+            openDesign(design);
+        }
+        ImGui::PopID();
+    }
+}
+
+void MainWindow::Impl::drawDesignMenu() {
+    if (drawButton(
+            {.icon = Icon::Folder,
+             .label = request.design.empty() ? "Open a design" : getName(request.design).c_str(),
+             .look = ButtonLook::Soft,
+             .isEnabled = isIdle()})) {
+        ImGui::OpenPopup("designs");
+    }
+    const ImVec2 corner(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y + getPixels(6.0F));
+    ImGui::SetNextWindowPos(corner);
+    ImGui::SetNextWindowSize(ImVec2(getPixels(380.0F), 0.0F));
+    if (ImGui::BeginPopup("designs")) {
+        menu.drawRow("Open a design");
+        if (drawRow({.icon = Icon::File,
+                     .text = "Use a Tcl script",
+                     .note = getName(request.script)})) {
+            chooseScript();
+        }
+        if (!settings.getRecentDesigns().empty()) {
+            ImGui::Spacing();
+            ImGui::Separator();
+            drawRecentDesigns();
+        }
+        ImGui::EndPopup();
+    }
+}
+
+void MainWindow::Impl::drawSteps() {
+    if (isIdle()) {
+        menu.drawButton("Run the whole flow", "Run", ButtonLook::Primary);
+    } else {
+        menu.drawButton("Stop the run", "Stop", ButtonLook::Danger);
+    }
+    for (const auto &[title, label] : stepButtons) {
+        ImGui::SameLine(0.0F, getPixels(6.0F));
+        menu.drawButton(title, label, ButtonLook::Soft);
+    }
+}
+
+void MainWindow::Impl::drawWindowButtons() {
+    const auto drawToggle = [this](std::string_view title, const SidePanel &panel) {
+        ImGui::SameLine(0.0F, getPixels(4.0F));
+        menu.drawButton(title, "", panel.isShown ? ButtonLook::Soft : ButtonLook::Plain);
+    };
+    menu.drawButton("Search all commands", "Commands", ButtonLook::Soft);
+    drawToggle("Show or hide the left panel", settings.left);
+    drawToggle("Show or hide the lower panel", settings.bottom);
+    drawToggle("Show or hide the right panel", settings.right);
+}
+
+void MainWindow::Impl::drawStatus(float left, float right) {
+    ImGui::SetCursorScreenPos(ImVec2(left + getPixels(14.0F), ImGui::GetItemRectMin().y));
+    ImGui::AlignTextToFramePadding();
+    std::string words = status.words;
+    if (runner.isRunning()) {
+        drawSpinner(15.0F);
+        words += std::format("   {:.1f} s", ImGui::GetTime() - started);
+    } else if (status.icon != Icon::None) {
+        drawIcon(status.icon, 16.0F, status.color);
+    }
+    ImGui::SameLine();
+    drawFitting(words, right - ImGui::GetCursorScreenPos().x - getPixels(14.0F), Theme::muted);
+    drawHintOf({.words = words.c_str()});
+}
+
+void MainWindow::Impl::drawTopBar() {
+    const ImVec2 corner = ImGui::GetCursorPos();
+    drawLogo(32.0F);
+    ImGui::SameLine();
+    drawDesignMenu();
+    const float left = ImGui::GetItemRectMax().x;
+    ImGui::SetCursorPos(corner);
+    drawAligned("steps", 0.5F, [this] {
+        drawSteps();
+    });
+    const float right = ImGui::GetItemRectMin().x;
+    ImGui::SetCursorPos(corner);
+    drawAligned("window", 1.0F, [this] {
+        drawWindowButtons();
+    });
+    drawStatus(left, right);
+    ImGui::SetCursorPos(
+        ImVec2(corner.x, corner.y + ImGui::GetFrameHeight() + getPixels(Theme::gap)));
+}
+
+std::optional<ImRect> MainWindow::Impl::cutPanel(ImRect &space, ImGuiDir side, SidePanel &panel) {
+    ImGui::PushID(&panel);
+    const ImGuiID id = ImGui::GetID("grip");
+    const float shown = getEased(id, panel.isShown);
+    const ImGuiAxis axis = side == ImGuiDir_Down ? ImGuiAxis_Y : ImGuiAxis_X;
+    const float inwards = side == ImGuiDir_Left ? 1.0F : -1.0F;
+    const float gap = getPixels(Theme::gap);
+    const float most =
+        (axis == ImGuiAxis_X ? mostOfWidth : mostOfHeight) * ImGui::GetWindowSize()[axis];
+    const float size = std::min(getPixels(panel.size), most);
+    float &edge = side == ImGuiDir_Left ? space.Min[axis] : space.Max[axis];
+    ImRect grip = space;
+    ImRect card = space;
+    const float outer = edge + inwards * (shown * (size + gap) - size - gap);
+    const float inner = outer + inwards * size;
+    edge = inner + inwards * gap;
+    std::tie(card.Min[axis], card.Max[axis]) = std::minmax(outer, inner);
+    std::tie(grip.Min[axis], grip.Max[axis]) = std::minmax(inner, edge);
+
+    if (shown > 0.0F) {
+        ImGui::SetCursorScreenPos(grip.Min);
+        ImGui::InvisibleButton("grip", grip.GetSize());
+        if (ImGui::IsItemActive()) {
+            panel.size = std::clamp(size + inwards * ImGui::GetIO().MouseDelta[axis],
+                                    getPixels(leastPanel), most) /
+                         getPixels(1.0F);
+            ImGui::MarkIniSettingsDirty();
+        }
+        if (ImGui::IsItemHovered() || ImGui::IsItemActive()) {
+            ImGui::SetMouseCursor(axis == ImGuiAxis_X ? ImGuiMouseCursor_ResizeEW
+                                                      : ImGuiMouseCursor_ResizeNS);
+        }
+    }
+    ImGui::PopID();
+    return shown > 0.0F ? std::optional(card) : std::nullopt;
+}
+
+void MainWindow::Impl::drawCards() {
+    const ImVec2 corner = ImGui::GetCursorScreenPos();
+    const ImVec2 size = ImGui::GetContentRegionAvail();
+    ImRect space(corner, ImVec2(corner.x + size.x, corner.y + size.y));
+    const auto drawColumn = [](const ImRect &area, const char *upper, const auto &drawUpper,
+                               const char *lower, const auto &drawLower) {
+        ImGui::SetCursorScreenPos(area.Min);
+        ImGui::SetNextWindowSizeConstraints(ImVec2(area.GetWidth(), 0.0F),
+                                            ImVec2(area.GetWidth(), 0.62F * area.GetHeight()));
+        if (beginCard(upper, ImVec2(area.GetWidth(), 0.0F), ImGuiChildFlags_AutoResizeY)) {
+            drawUpper();
+        }
+        ImGui::EndChild();
+        const float top = ImGui::GetItemRectMax().y + getPixels(Theme::gap);
+        ImGui::SetCursorScreenPos(ImVec2(area.Min.x, top));
+        if (beginCard(lower, ImVec2(area.GetWidth(), area.Max.y - top))) {
+            drawLower();
+        }
+        ImGui::EndChild();
+    };
+    if (const std::optional<ImRect> area = cutPanel(space, ImGuiDir_Left, settings.left)) {
+        drawColumn(
+            *area, "Design",
+            [this] {
+                drawDesign(view);
+            },
+            "Layers",
+            [this] {
+                drawLayers(view);
+            });
+    }
+    if (const std::optional<ImRect> area = cutPanel(space, ImGuiDir_Right, settings.right)) {
+        drawColumn(
+            *area, "Flow",
+            [this] {
+                flow.drawStages();
+            },
+            "Selection",
+            [this] {
+                selectionPanel.draw();
+            });
+    }
+    if (const std::optional<ImRect> area = cutPanel(space, ImGuiDir_Down, settings.bottom)) {
+        ImGui::SetCursorScreenPos(area->Min);
+        if (beginCard("Texts", area->GetSize())) {
+            drawTexts();
+        }
+        ImGui::EndChild();
+    }
+    drawCanvas(space);
+}
+
+void MainWindow::Impl::drawTexts() {
+    ImGui::AlignTextToFramePadding();
+    drawTabs(textTabs, shownText);
+    if (shownText == 0) {
+        log.draw();
+    } else {
+        console.draw(runner.isRunning());
+    }
+}
+
+void MainWindow::Impl::drawCanvasMenu() const {
+    ImGui::SetNextWindowSize(ImVec2(getPixels(360.0F), 0.0F));
+    if (ImGui::BeginPopupContextItem("canvas", ImGuiPopupFlags_MouseButtonRight)) {
+        for (const char *title : canvasMenu) {
+            menu.drawRow(title);
+        }
+        ImGui::EndPopup();
+    }
+}
+
+void MainWindow::Impl::drawCanvasTools(const ImRect &area) const {
+    const float margin = getPixels(12.0F);
+    const float inset = getPixels(5.0F);
+    const float gap = getPixels(4.0F);
+    const float side = ImGui::GetFrameHeight();
+    const ImVec2 size(side + 2.0F * inset,
+                      static_cast<float>(canvasTools.size()) * (side + gap) - gap + 2.0F * inset);
+    if (beginFloating("tools", ImVec2(area.Max.x - size.x - margin, area.Min.y + margin), size)) {
+        ImGui::PushStyleVarY(ImGuiStyleVar_ItemSpacing, gap);
+        for (const char *title : canvasTools) {
+            menu.drawButton(title);
+        }
+        ImGui::PopStyleVar();
+    }
+    ImGui::EndChild();
+}
+
+void MainWindow::Impl::drawPlayer(const ImRect &area) {
+    const float width =
+        std::min(getPixels(widestPlayer), area.GetWidth() - 2.0F * getPixels(besidePlayer));
+    const ImVec2 size(std::max(width, getPixels(320.0F)), getPixels(42.0F));
+    const ImVec2 corner(area.GetCenter().x - 0.5F * size.x, area.Max.y - size.y - getPixels(12.0F));
+    if (beginFloating("player", corner, size)) {
+        flow.drawPlayer();
+    }
+    ImGui::EndChild();
+}
+
+void MainWindow::Impl::drawWelcome() {
+    const ImVec2 space = ImGui::GetContentRegionAvail();
+    const float width = std::min(getPixels(460.0F), space.x);
+    ImGui::SetCursorPos(ImVec2(0.5F * (space.x - width), 0.24F * space.y));
+    if (ImGui::BeginChild("welcome", ImVec2(width, 0.0F))) {
+        drawAligned("logo", 0.5F, [] {
+            drawLogo(56.0F);
+        });
+        ImGui::Spacing();
+        drawAligned("title", 0.5F, [] {
+            drawStrong("Open a design to place it", 27.0F);
+        });
+        drawAligned("formats", 0.5F, [] {
+            drawMuted("A folder with a Bookshelf or a LEF/DEF design");
+        });
+        ImGui::Spacing();
+        drawAligned("open", 0.5F, [this] {
+            menu.drawButton("Open a design", "Open", ButtonLook::Primary);
+        });
+        if (!settings.getRecentDesigns().empty()) {
+            ImGui::Dummy(ImVec2(0.0F, getPixels(18.0F)));
+            drawRecentDesigns();
+        }
+    }
+    ImGui::EndChild();
+}
+
+void MainWindow::Impl::drawCanvas(const ImRect &area) {
+    ImGui::SetCursorScreenPos(area.Min);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2());
+    const bool isVisible =
+        beginCard("Layout", area.GetSize(), ImGuiChildFlags_None,
+                  ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PopStyleVar();
+    if (isVisible) {
+        if (!hasLayout()) {
+            if (isIdle()) {
+                drawWelcome();
+            }
+        } else if (isIdle()) {
+            view.draw();
+        } else {
+            coresBesideRun.execute([this] {
+                view.draw();
+            });
+        }
+        if (hasLayout()) {
+            drawCanvasMenu();
+            drawCanvasTools(area);
+            if (flow.hasHistory()) {
+                drawPlayer(area);
+            }
+        }
+    }
+    ImGui::EndChild();
+}
+
+void MainWindow::Impl::draw() {
+    constexpr ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                                       ImGuiWindowFlags_NoSavedSettings |
+                                       ImGuiWindowFlags_NoBringToFrontOnFocus;
+    tasks.runAll();
+    menu.runShortcuts();
+    const ImGuiViewport &screen = *ImGui::GetMainViewport();
+    const float margin = getPixels(Theme::gap);
+    ImGui::SetNextWindowPos(screen.Pos);
+    ImGui::SetNextWindowSize(screen.Size);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(margin, margin));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0F);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0F);
+    ImGui::Begin("KTPlace", nullptr, flags);
+    ImGui::PopStyleVar(3);
+    drawTopBar();
+    drawCards();
+    locate.draw();
+    files.draw();
+    menu.drawDialogs();
+    closePopupOnEscape();
+    ImGui::End();
+    drawWindowShadows();
+}
+
+MainWindow::MainWindow(RunRequest request, WindowSettings &settings, std::function<void()> wakeUp)
+    : pImpl(std::make_unique<Impl>(std::move(request), settings, std::move(wakeUp))) {}
 
 MainWindow::~MainWindow() = default;
 
-void MainWindow::openDesign(const QString &design) {
-    if (pImpl->runner.isRunning()) {
-        return;
-    }
-    pImpl->request.design = design.toStdString();
-    if (!pImpl->keepWorkDir) {
-        pImpl->request.workDir = getDefaultWorkDir(design);
-    }
-    pImpl->rememberDesign(design);
-    pImpl->view->setFrame({});
-    pImpl->stage->clear();
-    pImpl->log->clear();
-    pImpl->loading = pImpl->runner.open(pImpl->getConsoleRequest());
-    pImpl->refresh();
+void MainWindow::openDesign(const std::string &design) {
+    pImpl->openDesign(design);
 }
 
 void MainWindow::run() {
-    if (pImpl->request.design.empty()) {
-        return;
-    }
-    if (pImpl->request.workDir.empty()) {
-        pImpl->request.workDir = getDefaultWorkDir(QString::fromStdString(pImpl->request.design));
-    }
-    pImpl->rememberDesign(QString::fromStdString(pImpl->request.design));
-    pImpl->log->clear();
-    if (pImpl->runner.start(pImpl->request)) {
-        pImpl->refresh();
-    }
+    pImpl->run();
 }
 
-void MainWindow::stop() {
-    pImpl->runner.stop();
+void MainWindow::execute(const std::string &command) {
+    pImpl->console.submit(command);
+}
+
+void MainWindow::draw() {
+    pImpl->draw();
+}
+
+bool MainWindow::isMoving() const {
+    return pImpl->view.isMoving() || pImpl->flow.isPlaying() || isEasing();
 }
 
 bool MainWindow::isRunning() const {
     return pImpl->runner.isRunning();
 }
 
-LayoutView *MainWindow::getLayoutView() const {
+bool MainWindow::isClosing() const {
+    return pImpl->isClosing;
+}
+
+std::string MainWindow::getTitle() const {
+    return pImpl->request.design.empty()
+               ? "KTPlace"
+               : std::format("{} - KTPlace", getName(pImpl->request.design));
+}
+
+const std::string &MainWindow::getStatus() const {
+    return pImpl->status.words;
+}
+
+LayoutView &MainWindow::getLayoutView() {
     return pImpl->view;
 }
 
-LogView *MainWindow::getLogView() const {
+const LogPanel &MainWindow::getLog() const {
     return pImpl->log;
 }
 
-TclConsole *MainWindow::getTclConsole() const {
+const ConsolePanel &MainWindow::getConsole() const {
     return pImpl->console;
-}
-
-VisibilityPanel *MainWindow::getVisibilityPanel() const {
-    return pImpl->visibility;
-}
-
-DetailsPanel *MainWindow::getDetailsPanel() const {
-    return pImpl->details;
-}
-
-LocateDialog *MainWindow::getLocateDialog() const {
-    return pImpl->locate;
-}
-
-QString MainWindow::getCursorText() const {
-    return pImpl->cursor->text();
-}
-
-QString MainWindow::getStatus() const {
-    return statusBar()->currentMessage();
-}
-
-void MainWindow::onFinished(std::function<void(const RunResult &)> callback) {
-    pImpl->finishedCallback = std::move(callback);
-}
-
-void MainWindow::closeEvent(QCloseEvent *event) {
-    pImpl->runner.stop();
-    QSettings settings(settingsOrganisation, settingsApplication);
-    settings.setValue(geometryKey, saveGeometry());
-    settings.setValue(stateKey, saveState(layoutVersion));
-    event->accept();
 }
 
 }  // namespace ktplace::gui

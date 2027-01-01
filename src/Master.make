@@ -21,7 +21,8 @@ else
 endif
 # oneTBB, zlib and CImg are git submodules under third_party/. oneTBB and zlib are
 # built here into static archives and CImg is header-only, so a clone needs only
-# a C++23 compiler and make.
+# a C++23 compiler and make. The window's libraries are submodules too: see the
+# GUI section.
 THIRD_PARTY := $(abspath $(CURDIR)/../third_party)
 TBB_DIR := $(THIRD_PARTY)/oneTBB
 ZLIB_DIR := $(THIRD_PARTY)/zlib
@@ -60,7 +61,6 @@ TBB_SRCS := address_waiter allocator arena arena_slot concurrent_bounded_queue d
             rtm_rw_mutex semaphore small_object_pool task task_dispatcher task_group_context \
             thread_dispatcher thread_request_serializer threading_control version \
             queuing_rw_mutex
-TBB_OBJS := $(TBB_SRCS:%=$(OBJ_DIR)/third_party/oneTBB/%.o)
 TBB_FLAGS := -std=c++17 -O2 -w -pthread -D__TBB_BUILD \
              -D__TBB_DYNAMIC_LOAD_ENABLED=0 -D__TBB_SOURCE_DIRECTLY_INCLUDED=1 \
              -I$(TBB_DIR)/include -I$(TBB_DIR)/src
@@ -73,12 +73,9 @@ endif
 
 ZLIB_SRCS := adler32 compress crc32 deflate gzclose gzlib gzread gzwrite infback inffast inflate \
              inftrees trees uncompr zutil
-ZLIB_OBJS := $(ZLIB_SRCS:%=$(OBJ_DIR)/third_party/zlib/%.o)
 ZLIB_FLAGS := -O2 -w -D_LARGEFILE64_SOURCE=1 -DHAVE_UNISTD_H -DHAVE_STDARG_H
 
-TBB_LIB := $(LIB_DIR)/libtbb.a
-ZLIB_LIB := $(LIB_DIR)/libz.a
-BUNDLED_LIBS := $(TBB_LIB) $(ZLIB_LIB)
+BUNDLED_LIBS := $(LIB_DIR)/libtbb.a $(LIB_DIR)/libz.a
 LIBS := $(STATIC_LDFLAGS) $(BUNDLED_LIBS) -pthread
 
 # Subdirectories
@@ -89,22 +86,12 @@ LOCAL_SRCS := kt_place.cc kt_option.cc kt_flowMgr.cc kt_batch.cc kt_shell.cc kt_
 
 GUI ?= 0
 ifeq ($(GUI)$(STATIC),11)
-  $(error GUI=1 cannot be combined with STATIC=1: Qt is not linked statically)
+  $(error GUI=1 cannot be combined with STATIC=1: the window loads X11 and OpenGL at run time)
 endif
-
-# Qt only for GUI=1 and gui-test (see the GUI section below).
-QT_MODULES := Qt6Widgets Qt6OpenGLWidgets
-QT_CFLAGS = $(shell pkg-config --cflags $(QT_MODULES)) -fPIC -DQT_NO_KEYWORDS
-QT_LIBS = $(shell pkg-config --libs $(QT_MODULES))
-
-GUI_SRCS := gui/kt_layout.cc gui/kt_layoutView.cc gui/kt_glCanvas.cc gui/kt_logView.cc gui/kt_runner.cc \
-            gui/kt_tclConsole.cc gui/kt_displayStyle.cc gui/kt_selectionSet.cc \
-            gui/kt_visibilityPanel.cc gui/kt_detailsPanel.cc gui/kt_locateDialog.cc gui/kt_layoutCommands.cc gui/kt_dialogPosition.cc \
-            gui/kt_mainWindow.cc
-GUI_OBJS := $(GUI_SRCS:%.cc=$(OBJ_DIR)/%.o)
-GUI_ENTRY_OBJ := $(OBJ_DIR)/gui/kt_gui.o
+include gui/Master.make
+GUI_OBJS := $(SRCS:%.cc=$(OBJ_DIR)/gui/%.o) $(OBJ_DIR)/gui/fonts.o
+GUI_LIBS := $(LIB_DIR)/libimgui.a $(LIB_DIR)/libglfw.a
 NO_GUI_OBJ := $(OBJ_DIR)/gui/kt_noGui.o
-TEST_gui := gui/test/test_gui.cc
 
 # ============================================================================
 # Derived variables
@@ -133,10 +120,9 @@ LIB_OBJS := $(filter-out $(OBJ_DIR)/kt_place.o,$(ALL_OBJS))
 GUI_STAMP := $(OBJ_DIR)/gui.stamp
 $(shell mkdir -p $(OBJ_DIR) && (echo $(GUI) | cmp -s - $(GUI_STAMP) || echo $(GUI) > $(GUI_STAMP)))
 ifeq ($(GUI),1)
-  FRONT_OBJS = $(GUI_OBJS) $(GUI_ENTRY_OBJ)
-  FRONT_LIBS = $(QT_LIBS)
+  FRONT := $(GUI_OBJS) $(GUI_LIBS)
 else
-  FRONT_OBJS = $(NO_GUI_OBJ)
+  FRONT := $(NO_GUI_OBJ)
 endif
 
 # ============================================================================
@@ -158,9 +144,9 @@ dirs:
 	@mkdir -p $(OBJ_DIR) $(BIN_DIR) $(LIB_DIR)
 
 # Main executable
-$(TARGET): $(LIB_OBJS) $(OBJ_DIR)/kt_place.o $(FRONT_OBJS) $(BUNDLED_LIBS) $(GUI_STAMP) | dirs
+$(TARGET): $(LIB_OBJS) $(OBJ_DIR)/kt_place.o $(FRONT) $(BUNDLED_LIBS) $(GUI_STAMP) | dirs
 	@echo "Linking $@..."
-	@$(CXX) $(CXXFLAGS) -o $@ $(LIB_OBJS) $(OBJ_DIR)/kt_place.o $(FRONT_OBJS) $(LIBS) $(FRONT_LIBS) $(COVERAGE_LDFLAGS)
+	@$(CXX) $(CXXFLAGS) -o $@ $(LIB_OBJS) $(OBJ_DIR)/kt_place.o $(FRONT) $(LIBS) $(COVERAGE_LDFLAGS)
 	@echo "Build complete: $@"
 
 # Environment helper scripts.
@@ -206,26 +192,24 @@ $(OBJ_DIR)/%.o: %.cc
 	@echo "Compiling $<..."
 	@$(CXX) $(CXXFLAGS) $(INCLUDES) -MMD -MP -c $< -o $@
 
-$(OBJ_DIR)/third_party/oneTBB/%.o: $(TBB_DIR)/src/tbb/%.cpp
-	@mkdir -p $(dir $@)
-	@echo "Compiling oneTBB $(notdir $<)..."
-	@$(CXX) $(TBB_FLAGS) -MMD -MP -c $< -o $@
+# $(call bundledLibrary,archive,source directory,suffix,compiler and flags,sources)
+define bundledLibrary
+$(LIB_DIR)/lib$(1).a: $(5:%=$(OBJ_DIR)/third_party/$(1)/%.o)
+	@mkdir -p $$(@D)
+	@ar rcs $$@ $$^
 
-$(OBJ_DIR)/third_party/zlib/%.o: $(ZLIB_DIR)/%.c
-	@mkdir -p $(dir $@)
-	@echo "Compiling zlib $(notdir $<)..."
-	@$(CC) $(ZLIB_FLAGS) -MMD -MP -c $< -o $@
+$(OBJ_DIR)/third_party/$(1)/%.o: $(2)/%$(3)
+	@mkdir -p $$(@D)
+	@echo "Compiling $(1) $$(<F)..."
+	@$(4) -MMD -MP -c $$< -o $$@
 
-$(TBB_LIB): $(TBB_OBJS)
-	@mkdir -p $(dir $@)
-	@ar rcs $@ $^
-
-$(ZLIB_LIB): $(ZLIB_OBJS)
-	@mkdir -p $(dir $@)
-	@ar rcs $@ $^
+-include $(5:%=$(OBJ_DIR)/third_party/$(1)/%.d)
+endef
+$(eval $(call bundledLibrary,tbb,$(TBB_DIR)/src/tbb,.cpp,$(CXX) $(TBB_FLAGS),$(TBB_SRCS)))
+$(eval $(call bundledLibrary,z,$(ZLIB_DIR),.c,$(CC) $(ZLIB_FLAGS),$(ZLIB_SRCS)))
 
 # Include dependency files
--include $(DEPS) $(TBB_OBJS:.o=.d) $(ZLIB_OBJS:.o=.d)
+-include $(DEPS)
 
 # ============================================================================
 # Unit tests (Boost.Test)
@@ -274,35 +258,63 @@ endef
 $(foreach src,$(TEST_SRCS),$(eval $(call testBinary,$(src))))
 
 # ============================================================================
-# GUI: `make GUI=1` links the Qt window into ktplace for `ktplace --gui`;
-# without it gui/kt_noGui.cc is linked instead, and --gui says how to get the
-# window.
-# `make gui-test` runs the GUI suite offscreen. Only these need Qt 6, found
-# through pkg-config. Qt's headers require position-independent code, and its
-# `emit` keyword would rename Logger::emit.
+# GUI: `make GUI=1` links the window into ktplace for `ktplace --gui`; without it
+# gui/kt_noGui.cc is linked instead, and --gui says how to get the window.
+# `make gui-test` runs the GUI suite, which needs no display.
+#
+# The window is drawn with Dear ImGui in a GLFW window, both compiled here from
+# third_party/. Only GLFW needs something from the system: the X11 headers. X11
+# and OpenGL themselves are loaded when the window opens. The fonts are linked
+# in; scripts/make_gui_fonts.py makes them.
 # ============================================================================
+
+GLFW_DIR := $(THIRD_PARTY)/glfw
+IMGUI_DIR := $(THIRD_PARTY)/imgui
+
+ifneq ($(filter 1,$(GUI))$(filter gui-test %/test_gui %/gui_demo,$(MAKECMDGOALS)),)
+  ifeq ($(and $(wildcard $(GLFW_DIR)/include),$(wildcard $(IMGUI_DIR)/imgui.h)),)
+    $(error third_party/ is incomplete: run 'git submodule update --init --recursive')
+  endif
+  X11_HEADERS := X11/Xcursor/Xcursor.h X11/extensions/XInput2.h X11/extensions/Xinerama.h \
+                 X11/extensions/Xrandr.h
+  ifneq ($(shell $(CC) -E $(X11_HEADERS:%=-include %) -x c /dev/null > /dev/null 2>&1 && echo found),found)
+    $(error the window needs the X11 headers: sudo apt-get install libxcursor-dev libxi-dev libxinerama-dev libxrandr-dev)
+  endif
+endif
+
+GLFW_SRCS := context init input monitor platform vulkan window egl_context glx_context osmesa_context \
+             null_init null_joystick null_monitor null_window linux_joystick posix_module posix_poll \
+             posix_thread posix_time x11_init x11_monitor x11_window xkb_unicode
+IMGUI_SRCS := imgui imgui_draw imgui_tables imgui_widgets misc/cpp/imgui_stdlib \
+              backends/imgui_impl_glfw backends/imgui_impl_opengl3
+
+GUI_INCLUDES := -DGLFW_INCLUDE_NONE -isystem $(IMGUI_DIR) -isystem $(IMGUI_DIR)/backends \
+                -isystem $(GLFW_DIR)/include
+GUI_LIB_FLAGS := -std=c++20 -O2 -w $(GUI_INCLUDES)
+
+$(eval $(call bundledLibrary,glfw,$(GLFW_DIR)/src,.c,$(CC) -O2 -w -D_GLFW_X11 -D_DEFAULT_SOURCE,$(GLFW_SRCS)))
+$(eval $(call bundledLibrary,imgui,$(IMGUI_DIR),.cpp,$(CXX) $(GUI_LIB_FLAGS),$(IMGUI_SRCS)))
+
+$(GUI_OBJS): INCLUDES += $(GUI_INCLUDES)
+$(filter-out %/fonts.o,$(GUI_OBJS)): $(IMGUI_DIR)/imgui.h
+
+$(OBJ_DIR)/gui/fonts.o: $(wildcard gui/fonts/*.ttf)
+	@mkdir -p $(@D)
+	@cd $(<D) && $(LD) -r -b binary -z noexecstack -o $(abspath $@) $(^F)
 
 .PHONY: gui-test
 gui-test: $(BIN_DIR)/test_gui
-	@QT_QPA_PLATFORM=offscreen $(BIN_DIR)/test_gui --log_level=test_suite
+	@$(BIN_DIR)/test_gui --log_level=test_suite
 
-$(GUI_OBJS) $(GUI_ENTRY_OBJ): $(OBJ_DIR)/gui/%.o: gui/%.cc
-	@mkdir -p $(dir $@)
-	@echo "Compiling $<..."
-	@$(CXX) $(CXXFLAGS) $(INCLUDES) $(QT_CFLAGS) -MMD -MP -c $< -o $@
+# scripts/gui_demo.sh records the README's GUI demo with gui_demo.
+$(BIN_DIR)/test_gui: gui/test/test_gui.cc
+$(BIN_DIR)/gui_demo: ../scripts/gui_demo.cc
+$(BIN_DIR)/test_gui $(BIN_DIR)/gui_demo: $(GUI_OBJS) $(LIB_OBJS) $(GUI_LIBS) $(BUNDLED_LIBS) | dirs
+	@echo "  Building $(@F)..."
+	@$(CXX) $(CXXFLAGS) $(INCLUDES) $(GUI_INCLUDES) -o $@ $(filter %.cc,$^) $(GUI_OBJS) $(LIB_OBJS) \
+		$(GUI_LIBS) $(LIBS) $(if $(filter test_gui,$(@F)),$(TEST_LIBS))
 
-$(BIN_DIR)/test_gui: $(TEST_gui) $(GUI_OBJS) $(LIB_OBJS) $(BUNDLED_LIBS) | dirs
-	@echo "  Building test_gui..."
-	@$(CXX) $(CXXFLAGS) $(INCLUDES) $(QT_CFLAGS) -o $@ $(TEST_gui) $(GUI_OBJS) \
-		$(LIB_OBJS) $(LIBS) $(QT_LIBS) $(TEST_LIBS)
-
-# scripts/gui_demo.sh records the README's GUI demo with this program.
-$(BIN_DIR)/gui_demo: ../scripts/gui_demo.cc $(GUI_OBJS) $(LIB_OBJS) $(BUNDLED_LIBS) | dirs
-	@echo "  Building gui_demo..."
-	@$(CXX) $(CXXFLAGS) $(INCLUDES) $(QT_CFLAGS) -o $@ ../scripts/gui_demo.cc $(GUI_OBJS) \
-		$(LIB_OBJS) $(LIBS) $(QT_LIBS)
-
--include $(GUI_OBJS:.o=.d) $(GUI_ENTRY_OBJ:.o=.d) $(NO_GUI_OBJ:.o=.d)
+-include $(GUI_OBJS:.o=.d) $(NO_GUI_OBJ:.o=.d)
 
 # ============================================================================
 # Line coverage
@@ -340,13 +352,13 @@ help:
 	@echo "  all       - Build executable (default)"
 	@echo "  lib       - Build static library"
 	@echo "  test      - Build and run the unit tests (alias: check)"
-	@echo "  gui-test  - Build and run the GUI tests offscreen (needs Qt 6)"
+	@echo "  gui-test  - Build and run the GUI tests (needs the X11 headers, no display)"
 	@echo "  clean     - Remove build artifacts"
 	@echo "  rebuild   - Clean and rebuild"
 	@echo "  help      - Show this help message"
 	@echo ""
 	@echo "Variables:"
-	@echo "  GUI=1     - Link the Qt 6 window in, for 'ktplace --gui'"
+	@echo "  GUI=1     - Link the window in, for 'ktplace --gui' (needs the X11 headers)"
 	@echo "  STATIC=1  - Link glibc and libstdc++ in too (not with GUI=1)"
 	@echo ""
 	@echo "Configuration:"

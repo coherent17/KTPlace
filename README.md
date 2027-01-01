@@ -3,7 +3,7 @@
 <p align="center">
   <b>An open-source know thyself placement engine.</b><br>
   SimPL global placement, Abacus legalization and FastDP detailed placement in modern C++,<br>
-  driven from the command line, a Tcl shell or a GPU-drawn desktop GUI.
+  driven from the command line, a Tcl shell or a desktop GUI.
 </p>
 
 <p align="center">
@@ -37,12 +37,12 @@ Drawn with <code>anim_zoom 1</code> and <code>anim_max_frames 160</code>.
 </sub></p>
 
 <p align="center">
-  <img src="assets/gui_demo.gif" width="100%" alt="Using the KTPlace GUI on adaptec1: Open Design, help, gplace_design with a selected cell, legalize_placement and detail_place zoomed in, the routing-demand map, command history and write_placement">
+  <img src="assets/gui_demo.gif" width="100%" alt="Using the KTPlace GUI on adaptec1: opening the design, global placement with every net drawn, legalization and detailed placement, the nets of one cell, the routing demand, the Tcl console and the replay">
 </p>
 
 <p align="center"><sub>
-The desktop GUI on adaptec1: open a design, step through the flow from the Tcl Console, follow a
-high-fanout cell through every stage, and right-click for the routing-demand map.
+The desktop GUI on adaptec1 (211,447 cells, 221,142 nets): open the design, place it stage by stage,
+draw every net or only those of one cell, map the routing demand, and replay the run.
 </sub></p>
 
 ## Why "know thyself"
@@ -155,61 +155,59 @@ the command line is read before the script runs. The same commands work in three
 
 - **Script:** `ktplace -tcl flow.tcl`.
 - **Shell:** `ktplace --shell [<dir>]`, with line editing (Left/Right, Home/End, Ctrl-A/E/U/K).
-- **GUI:** the Tcl Console tab next to the Log (Ctrl+T). It drives the window's session after a Run or
-  step by step, and Open Design loads the design straight away so you can go on with `gplace_design`.
+- **GUI:** the Tcl console tab next to the log (Ctrl+T). It works on the design in the window: open one
+  and go on with `gplace_design`, or look around after a run.
 
 `source <file>` works in all three, and the shell and the console share a history in
 `~/.ktplace_history` (Up/Down recall earlier commands).
 
 ## Desktop GUI
 
-`ktplace --gui` runs the same flow in a Qt window: open a design directory, optionally pick a Tcl
-script, press Run, and watch each stage move the cells while the log streams below.
+`ktplace --gui` runs the same flow in a window: open a design, press Run or go stage by stage, and
+watch the cells move while the log streams below.
 
-- The layout is drawn on the GPU (OpenGL 3.3, 4x MSAA, positions tweened between frames), with a
-  CPU fallback. When cells are smaller than 1.5 px, the small ones are drawn as one density image.
-- **Details** panel (left): the selected cell's type, size, location, fence and pins, and its nets
-  with pin counts and HPWL (click a net to show it, double-click to zoom to it); a summary for
-  several cells or for shown nets.
-- **Visibility** panel (right, hidden until you press **Visibility** on the toolbar): show, hide and
-  recolour the die, rows, fixed macros (grey, hatched), movable macros (copper), standard cells
-  (blue), pads, fences, the selection and connectivity (red) and the routing-demand map. A movable
-  cell larger than 16 typical cells counts as a movable macro.
-- **Locate** (Ctrl+F): find cells or nets by name or pattern (`a12*`, `*clk*`, `n?7`), then select
-  them and zoom to them.
-- Mouse and keys: click selects (outlined in red), Ctrl+click adds or removes, right-click >
-  Show Connectivity (Ctrl+E) draws the selection's nets as fly-lines and Hide Connectivity
-  (Ctrl+Shift+E) clears them, drag pans, Shift+drag zooms to a box, the wheel zooms, F fits, Z zooms
-  to the selection; the status bar shows the cursor position.
-  Help > Mouse and Keys lists them all. File > Save View Image saves the view; File > Recent
-  Designs reopens one; the window remembers its layout.
-- The Tcl Console tab sits next to the Log at the bottom (see above), with commands for the view:
+- **Layout.** Every cell is drawn and, with N, every net, all 2.2 million of each for bigblue4. No
+  graphics card is needed. Where cells are smaller than a pixel, the brightness shows how full the
+  spot is, and orange marks cells on top of each other; where many nets cross, they glow.
+- **Flow** panel: the wirelength and time of each stage, and a chart of the wirelength through the run.
+  Click a stage or a point of the chart to go back to it; Space replays the run.
+- **Design** and **Layers** panels: the design's size and utilisation; show, hide or recolour the rows,
+  fences, fixed macros (hatched), movable macros (over 16 typical cells in area), standard cells, pads,
+  short nets, long nets (their box spans over a tenth of the die) and the routing demand.
+- **Selection** panel: click a cell to see its size, place, fence and nets; click a net to mark it,
+  double-click it to zoom to it. Ctrl+click adds or removes cells, Ctrl+E draws the nets of the
+  selected cells.
+- **Locate** (Ctrl+F) finds cells or nets by name or pattern (`a12*`, `*clk*`, `n?7`), selects them and
+  zooms to them.
+- Drag moves the view, the wheel zooms at the cursor, Shift+drag zooms to a box, F fits the chip.
+  **Ctrl+K** searches all commands, and F1 lists the keys. Drag the edge of a panel to resize it, or
+  hide it with the buttons at the top right; the window remembers both.
+- The **Tcl console** next to the log runs every command of the flow, and these for the view:
 
 | command | does |
 | --- | --- |
 | `layout_select ?-add? pattern ...` | select the cells whose names match; returns how many |
-| `layout_mark_nets pattern ...` | show the nets whose names match; returns how many |
+| `layout_mark_nets pattern ...` | mark the nets whose names match; returns how many |
 | `layout_connectivity ?on\|off?` | show or hide the nets of the selected cells; returns how many |
-| `layout_clear` | drop the selection and the shown nets |
+| `layout_clear` | drop the selected cells and the marked nets |
 | `layout_view_all`, `layout_view_selection` | show the whole die; show the selection |
 | `layout_view_area x1 y1 x2 y2` | show an area, in design units |
-| `layout_layer ?layer? ?on\|off?` | list the layers, or show or hide one (`macros`, `blocks`, `cells`, `nets`, ...) |
+| `layout_layer ?layer? ?on\|off?` | list the layers, or show or hide one: `rows`, `fences`, `macros`, `cells`, `blocks` (movable macros), `pads`, `short_nets`, `long_nets`, `demand`, `selection` |
 | `layout_capture file.png` | save the view as an image |
 
-To try it without building anything, download the release's AppImage (Qt bundled in, see
-[Install a release](#install-a-release)). From source, the window is linked in only by `make GUI=1`,
-which needs Qt 6 Widgets, found through `pkg-config`. A plain `make` stays free of Qt, and its
-`--gui` says how to get the window.
+To try it without building anything, download the release's AppImage (see
+[Install a release](#install-a-release)). From source, `make GUI=1` links the window in. That needs the
+X11 headers; a plain `make` needs nothing of this, and its `--gui` says how to get the window.
 
 ```sh
-sudo apt-get install qt6-base-dev pkg-config   # Ubuntu 24.04+
+sudo apt-get install libxcursor-dev libxi-dev libxinerama-dev libxrandr-dev   # Ubuntu, Debian
 make GUI=1      # build/bin/ktplace, with --gui
-make gui-test   # the GUI suite, on Qt's offscreen platform
+make gui-test   # the GUI suite; it needs no display
 ktplace --gui [<input_dir>] [-w <dir>] [-tcl <file>]   # given a design, it starts placing it
 ```
 
-`scripts/gui_demo.sh` records the demo GIF above: `scripts/gui_demo.cc` drives the real window (Open
-Design, console commands, clicks), grabs a frame after each step, and ffmpeg encodes the frames.
+`scripts/gui_demo.sh` records the demo above: `scripts/gui_demo.cc` works the real window off screen
+with mouse and key events, and ffmpeg encodes what it shows.
 
 ## Configuration
 
@@ -314,14 +312,15 @@ python3 benchmark/fetch_benchmarks.py            # fetch what is missing, e.g. I
 
 ## Building from source
 
-The libraries (oneTBB, zlib, CImg) are git submodules under `third_party/` and are built into the
-binary, so clone with `--recurse-submodules`. All you need installed is:
+The libraries (oneTBB, zlib and CImg; Dear ImGui and GLFW for the window) are git submodules
+under `third_party/` and are built into the binary, so clone with `--recurse-submodules`. All you need
+installed is:
 
 | tool | version |
 | --- | --- |
 | C++ compiler | g++ 13+, C++23 |
 | make | GNU make |
-| Qt 6 Widgets, pkg-config | only for the optional GUI (`make GUI=1`) |
+| X11 headers | only for the optional GUI (`make GUI=1`), see [Desktop GUI](#desktop-gui) |
 
 ```sh
 make            # builds build/bin/ktplace
@@ -341,7 +340,7 @@ source ktplace.sh   # written by the build: puts ktplace on PATH
 | `io/` | the Bookshelf and LEF/DEF readers and the `.pl` writer |
 | `globalPlacer/`, `legalizer/`, `detailPlacer/` | one folder per algorithm |
 | `solver/` | conjugate gradient, Poisson, network simplex and assignment solvers |
-| `visualization/`, `gui/` | the pictures; the Qt window |
+| `visualization/`, `gui/` | the pictures; the window |
 | `tcl/`, `geometry/`, `util/` | the Tcl interpreter; points, boxes and intervals; options, logging and timers |
 
 ## Install a release
@@ -353,7 +352,7 @@ same engine:
 | --- | --- | --- |
 | `ktplace-vX.Y.Z-linux-x86_64-static.tar.gz` | any x86-64 Linux | nothing: everything, the C/C++ runtimes included, is linked in |
 | `ktplace-vX.Y.Z-linux-x86_64.tar.gz` | Ubuntu 24.04 or newer | nothing beyond the base system (glibc 2.38+, libstdc++ from GCC 13.2+) |
-| `ktplace-vX.Y.Z-x86_64.AppImage` | Ubuntu 24.04, Debian 13, Fedora 39 or newer | nothing: the GUI build, with Qt bundled in |
+| `ktplace-vX.Y.Z-x86_64.AppImage` | Ubuntu 24.04, Debian 13, Fedora 39 or newer | nothing beyond the desktop itself: the build with the window |
 
 The AppImage is the one with the desktop GUI. Started without arguments it opens the window; with
 arguments it is the same command line:
@@ -389,4 +388,5 @@ byte-identical on adaptec1 and ibm01 against main. A change that does should say
 
 ## License
 
-KTPlace is released under the [MIT License](LICENSE).
+KTPlace is released under the [MIT License](LICENSE). The window's fonts (Inter, JetBrains Mono and
+the Lucide icons) are in `src/gui/fonts/` with their own licences.
