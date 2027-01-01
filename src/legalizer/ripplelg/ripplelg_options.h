@@ -23,16 +23,26 @@ struct RipplelgOptions {
 
     static constexpr auto getConfigurableOptions() {
         return std::tuple{
-            option("max_rows", &RipplelgOptions::maxCellRows),
-            option("window_width", &RipplelgOptions::windowWidth),
-            option("window_rows", &RipplelgOptions::windowRows),
-            option("window_growth", &RipplelgOptions::windowGrowth),
-            option("pg_alignment", &RipplelgOptions::powerRailAlignment),
-            option("matching", &RipplelgOptions::matching),
-            option("delta0", &RipplelgOptions::toleratedDisplacement),
-            option("matching_group", &RipplelgOptions::matchingGroup),
-            option("fixed_order", &RipplelgOptions::fixedOrder),
-            option("frames", &RipplelgOptions::frames),
+            option("max_rows", &RipplelgOptions::maxCellRows,
+                   "taller cells are placed first, each at the nearest free place"),
+            option("window_width", &RipplelgOptions::windowWidth,
+                   "half width of the first search window, in row heights"),
+            option("window_rows", &RipplelgOptions::windowRows,
+                   "half height of the first search window, in rows"),
+            option("window_growth", &RipplelgOptions::windowGrowth,
+                   "most times the search window is doubled"),
+            option("pg_alignment", &RipplelgOptions::powerRailAlignment,
+                   "put cells of an even number of rows on even rows"),
+            option("matching", &RipplelgOptions::matching,
+                   "match cells of the same size to places to limit the largest displacement"),
+            option("delta0", &RipplelgOptions::toleratedDisplacement,
+                   "displacement in rows the matching tolerates"),
+            option("matching_group", &RipplelgOptions::matchingGroup,
+                   "most cells matched at a time"),
+            option("fixed_order", &RipplelgOptions::fixedOrder,
+                   "shift the cells at the end with their rows and order kept"),
+            option("frames", &RipplelgOptions::frames,
+                   "pictures while legalizing; 0 for the first and the last only"),
         };
     }
 };

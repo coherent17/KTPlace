@@ -42,6 +42,7 @@ enum class Icon : ImWchar {
     Rows = 0xe58a,
     Search = 0xe151,
     SelectNone = 0xe1cb,
+    Settings = 0xe29a,
     Spread = 0xe4fa,
     StepBack = 0xe3e9,
     StepForward = 0xe3ea,

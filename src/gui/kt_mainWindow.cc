@@ -13,6 +13,7 @@
 #include "gui/kt_logPanel.h"
 #include "gui/kt_runner.h"
 #include "gui/kt_selectionPanel.h"
+#include "gui/kt_settingsDialog.h"
 #include "gui/kt_taskQueue.h"
 #include "gui/kt_theme.h"
 #include "gui/kt_widgets.h"
@@ -140,6 +141,7 @@ public:
     SelectionPanel selectionPanel;
     LocatePanel locate;
     FileDialog files;
+    SettingsDialog options;
     LayoutCommandBinding commands;
     Status status;
     bool isClosing = false;
@@ -210,6 +212,9 @@ MainWindow::Impl::Impl(RunRequest initialRequest, WindowSettings &windowSettings
       flow(view),
       selectionPanel(view),
       locate(view),
+      options([this](const std::string &command) {
+          console.submit(command);
+      }),
       commands(view, tasks),
       runner(tasks, {.frame =
                          [this](std::shared_ptr<const LayoutFrame> frame) {
@@ -253,6 +258,8 @@ std::vector<Command> MainWindow::Impl::getCommands() {
     return {
         {"Open a design", ctrl | ImGuiKey_O, Icon::Folder, call(&Impl::chooseDesign), whenIdle},
         {"Use a Tcl script", 0, Icon::File, call(&Impl::chooseScript), whenIdle},
+        {"Settings", ctrl | ImGuiKey_Comma, Icon::Settings,
+         std::bind_front(&SettingsDialog::open, &options)},
         {"Run the whole flow", ctrl | ImGuiKey_R, Icon::Play, call(&Impl::run), whenPlaceable},
         {"Stop the run", ImGuiKey_Escape, Icon::Stop, std::bind_front(&Runner::stop, &runner),
          std::bind_front(&Runner::isRunning, &runner)},
@@ -369,6 +376,7 @@ void MainWindow::Impl::execute(const std::string &command) {
 }
 
 void MainWindow::Impl::finish(const RunResult &result) {
+    options.refresh();
     const double seconds = ImGui::GetTime() - started;
     status = {.words = {}, .icon = Icon::Check, .color = Theme::good};
     switch (result.outcome) {
@@ -483,6 +491,8 @@ void MainWindow::Impl::drawWindowButtons() {
         ImGui::SameLine(0.0F, getPixels(4.0F));
         menu.drawButton(title, "", panel.isShown ? ButtonLook::Soft : ButtonLook::Plain);
     };
+    menu.drawButton("Settings", "", ButtonLook::Plain);
+    ImGui::SameLine(0.0F, getPixels(4.0F));
     menu.drawButton("Search all commands", "Commands", ButtonLook::Soft);
     drawToggle("Show or hide the left panel", settings.left);
     drawToggle("Show or hide the lower panel", settings.bottom);
@@ -737,6 +747,7 @@ void MainWindow::Impl::draw() {
     drawCards();
     locate.draw();
     files.draw();
+    options.draw(runner.isRunning());
     menu.drawDialogs();
     closePopupOnEscape();
     ImGui::End();

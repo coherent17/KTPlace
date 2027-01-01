@@ -12,10 +12,10 @@
 #include "tcl/kt_tcl.h"
 #include "util/kt_configMgr.h"
 #include "util/kt_log.h"
+#include "util/kt_reportTable.h"
 #include "visualization/visualizer_options.h"
 
 #include <algorithm>
-#include <cstdint>
 #include <format>
 #include <functional>
 #include <optional>
@@ -43,30 +43,6 @@ std::string getList(std::span<const std::string_view> names) {
     return out;
 }
 
-std::vector<std::string_view> getOptionNamesOf(Component component) {
-    switch (component) {
-        case Component::Simpl:
-            return getOptionNames<SimplOptions>();
-        case Component::NtuPlace1:
-            return getOptionNames<Ntuplace1Options>();
-        case Component::Kraftwerk2:
-            return getOptionNames<Kraftwerk2Options>();
-        case Component::Abacus:
-            return getOptionNames<AbacusOptions>();
-        case Component::Tetris:
-            return getOptionNames<TetrisOptions>();
-        case Component::RippleLg:
-            return getOptionNames<RipplelgOptions>();
-        case Component::FastDp:
-            return getOptionNames<FastdpOptions>();
-        case Component::Visualizer:
-            return getOptionNames<VisualizerOptions>();
-        case Component::Flow:
-            return getOptionNames<FlowOptions>();
-    }
-    return {};
-}
-
 OptionValue toOptionValue(const Value &value) {
     switch (value.getKind()) {
         case Value::Kind::Int:
@@ -85,23 +61,45 @@ OptionValue toOptionValue(const Value &value) {
     return value.asString();
 }
 
-Value addOption(tcl::Interpreter &, Arguments args) {
-    const std::string component = args[0].asString();
-    const std::string key = args[1].asString();
-    if (component.empty() || key.empty()) {
-        throw tcl::Error("add_option: the component and the key must not be empty");
-    }
-    const std::optional<Component> id = getComponentFromName(component);
+Component getComponent(const std::string &name) {
+    const std::optional<Component> id = getComponentFromName(name);
     if (!id) {
-        throw tcl::Error(std::format("add_option: '{}' is not a known component (try one of: {})",
-                                     component, getList(componentNames)));
+        throw std::invalid_argument(std::format("'{}' is not a known component (try one of: {})",
+                                                name, getList(componentNames)));
     }
-    const std::vector<std::string_view> names = getOptionNamesOf(*id);
+    return *id;
+}
+
+Value addOption(tcl::Interpreter &, Arguments args) {
+    const Component component = getComponent(args[0].asString());
+    const std::string key = args[1].asString();
+    std::vector<std::string_view> names;
+    for (const OptionRow &row : getOptionRowsOf(component)) {
+        names.push_back(row.name);
+    }
     if (!std::ranges::contains(names, key)) {
-        throw tcl::Error(std::format("add_option: '{}' is not an option of {} (try one of: {})",
-                                     key, component, getList(names)));
+        throw std::invalid_argument(std::format("'{}' is not an option of {} (try one of: {})", key,
+                                                args[0].asString(), getList(names)));
     }
-    ConfigMgr::getInstance().set(*id, key, toOptionValue(args[2]));
+    ConfigMgr::getInstance().set(component, key, toOptionValue(args[2]));
+    return {};
+}
+
+Value explainOptions(tcl::Interpreter &, Arguments args) {
+    std::vector<std::string_view> names(componentNames.begin(), componentNames.end());
+    const std::string wanted = args.empty() ? std::string() : args[0].asString();
+    if (!args.empty()) {
+        names = {toString(getComponent(wanted))};
+    }
+    for (const std::string_view name : names) {
+        ReportTable table(std::format("{} options", name));
+        table.setHeaders({"option", "value", "default", "meaning"});
+        for (const OptionRow &row : getOptionRowsOf(*getComponentFromName(name))) {
+            table.addRow({std::string(row.name), toText(row.value), toText(row.defaultValue),
+                          std::string(row.meaning)});
+        }
+        table.emit();
+    }
     return {};
 }
 
@@ -145,6 +143,11 @@ void registerCommands(tcl::Interpreter &interpreter) {
                                  .summary = "set an option, e.g. add_option simpl grid 64",
                                  .arity = {.min = 3, .max = 3}},
                                 addOption);
+    interpreter.registerCommand({.name = "report_options",
+                                 .usage = "report_options [component]",
+                                 .summary = "list the options, their values and what they mean",
+                                 .arity = {.min = 0, .max = 1}},
+                                explainOptions);
     registerStep(
         interpreter,
         {.name = "read_design",
@@ -236,6 +239,30 @@ void registerCommands(tcl::Interpreter &interpreter) {
 }
 
 }  // namespace
+
+std::vector<OptionRow> getOptionRowsOf(Component component) {
+    switch (component) {
+        case Component::Simpl:
+            return getOptionRows(loadOptions<SimplOptions>());
+        case Component::NtuPlace1:
+            return getOptionRows(loadOptions<Ntuplace1Options>());
+        case Component::Kraftwerk2:
+            return getOptionRows(loadOptions<Kraftwerk2Options>());
+        case Component::Abacus:
+            return getOptionRows(loadOptions<AbacusOptions>());
+        case Component::Tetris:
+            return getOptionRows(loadOptions<TetrisOptions>());
+        case Component::RippleLg:
+            return getOptionRows(loadOptions<RipplelgOptions>());
+        case Component::FastDp:
+            return getOptionRows(loadOptions<FastdpOptions>());
+        case Component::Visualizer:
+            return getOptionRows(loadOptions<VisualizerOptions>());
+        case Component::Flow:
+            return getOptionRows(loadOptions<FlowOptions>());
+    }
+    return {};
+}
 
 tcl::Interpreter &getTclInterpreter() {
     static tcl::Interpreter interpreter;

@@ -144,6 +144,7 @@ write_placement                ;# <work-dir>/placed.pl, or write_placement <file
 | `write_plots` | draw the GIFs and the final image now (otherwise at the end) |
 | `report_hpwl` | log the HPWL and return it |
 | `report_design`, `check_placement` | the design report; the legality check (returns 1 if legal) |
+| `add_option <component> <key> <value>`, `report_options [component]` | set an option; list them all (see [Configuration](#configuration)) |
 | `help [command]`, `<command> -h` | list the ktplace commands, or show one command's usage |
 | `ls`, `cd`, `pwd`, `exec <command>` | file system and shell commands; `exec` returns the output |
 
@@ -177,6 +178,8 @@ watch the cells move while the log streams below.
 - **Selection** panel: click a cell to see its size, place, fence and nets; click a net to mark it,
   double-click it to zoom to it. Ctrl+click adds or removes cells, Ctrl+E draws the nets of the
   selected cells.
+- **Settings** (Ctrl+,) is a form with every option of every algorithm, what it means and its default.
+  What you change holds for the next runs, and Copy as Tcl gives the same settings as a script.
 - **Locate** (Ctrl+F) finds cells or nets by name or pattern (`a12*`, `*clk*`, `n?7`), selects them and
   zooms to them.
 - Drag moves the view, the wheel zooms at the cursor, Shift+drag zooms to a box, F fits the chip.
@@ -220,46 +223,22 @@ add_option simpl grid 64
 add_option visualizer anim 0
 ```
 
-On a large design, `add_option visualizer plot 0` saves all of the drawing time. Each component's
-keys and defaults are in its `*_options.h`.
-
-<details>
-<summary><b>All option keys</b></summary>
+`report_options` lists every option with its value, its default and what it means, and
+`report_options simpl` those of one component. Try `echo report_options | ktplace --shell`, or open
+the window's Settings (Ctrl+,), which show the same list as a form. The ones you are most likely to
+change:
 
 | component | key | effect (default) |
 | --- | --- | --- |
 | `flow` | `algorithm` | global placer: `simpl`, `ntuplace1` or `kraftwerk2` (`simpl`) |
 | `flow` | `legalizer` | `abacus`, `tetris` or `ripplelg` (`abacus`); before `abacus` or `tetris`, the cells taller than a row are placed, largest first, each at the nearest free place |
 | `flow` | `macro_rows` | movable cells spanning more rows than this are macros: SimPL places the other cells again around the legalized macros (`3`) |
-| `visualizer` | `plot` | draw anything at all: frames, GIF, final still; `0` draws nothing (`1`) |
-| `visualizer` | `anim` | record frames and assemble the GIF (`1`) |
-| `visualizer` | `anim_max_frames` | most frames a GIF may have; a longer run is thinned out evenly (`360`) |
-| `visualizer` | `anim_zoom` | frame scale, vs 768x768 (`2`) |
-| `visualizer` | `anim_blend` | GIF frames per placement step: the snapshot plus N-1 frames interpolated from the previous one; `1` turns blending off (`3`) |
-| `visualizer` | `final_zoom` | final still scale, vs 768x768 (`8`) |
-| `visualizer` | `svg_frames` | also write every snapshot as an SVG under `plots/frames/` (`0`) |
-| `visualizer` | `congestion` | also write `routing_demand.gif`, in step with `placement.gif` (`1`) |
-| `visualizer` | `congestion_bins` | routing-demand grid, bins across the die (`128`) |
-| `simpl` | `trace_every` | frame every N global iterations; `0` turns them off (`2`) |
-| `simpl` | `trace_series` | which placement those frames show: `lss` (the solver's, spreading out smoothly), `lal` (the look-ahead legalized one), or `both` (`lss`) |
-| `simpl` | `report_every` | a row of the convergence table (lower and upper bound, gap, overflow) every N iterations; `0` turns it off (`5`) |
-| `simpl` | `cg_every` | frame every N conjugate-gradient iterates of global placement; `0` turns them off (`0`) |
-| `simpl` | `init_cg_every` | frame every N conjugate-gradient iterates of the first initial-placement solve; `0` turns them off (`4`) |
-| `simpl` | `init_net` | initial placement net model: `star` (placement-independent star model), `b2b` (the paper's Bound2Bound), or `star_b2b`, the star model and then a few Bound2Bound rounds (`star_b2b`) |
-| `simpl` | `grid` | bins across the die for look-ahead legalization; `0` picks about 5 cells per bin (`0`) |
-| `simpl` | `cg_tol`, `init_iters`, `iters`, `seed`, `fences`, `density`, `alpha_base` | solver settings |
-| `ntuplace1` | `leaf_cells`, `max_levels`, `retries`, `verbose` | partitioner settings |
-| `kraftwerk2` | `movement` | target movement per iteration in average cell sizes, the paper's quality/runtime knob (`8`) |
-| `kraftwerk2` | `overlap`, `density`, `large_area` | stop below this overlap (`0.2`); target density, `0` spreads over the whole chip (`1`); large-module area in average module areas (`50`) |
-| `kraftwerk2` | `grid`, `init_iters`, `iters`, `cg_tol`, `cg_iters`, `trace_every`, `report_every` | potential grid (`0` = automatic), initial-placement rounds, iteration limit, solver and reporting settings |
-| `abacus` | `max_row_dist`, `min_subrow_sites` | legalizer settings |
-| `abacus`, `tetris` | `frames` | frames while legalizing, showing the cells placed so far at their legal positions; `0` keeps only the first and last (`24`) |
-| `tetris` | `width_factor`, `left_factor`, `y_weight` | the patent's settings: cells are taken in order of x minus `width_factor` times their width (`0.5`); a cell's candidates start at x minus `left_factor` times the widest cell (`1`); the cost is dx² plus `y_weight` times dy² (`1`) |
-| `ripplelg` | `max_rows`, `window_width`, `window_rows`, `window_growth`, `pg_alignment`, `matching`, `delta0`, `matching_group`, `fixed_order`, `frames` | cells up to `max_rows` rows tall are legalized by RippleLG, taller ones placed first nearest-fit (`4`); initial MGL window half-width in row heights (`8`) and half-height in rows (`2`), doubled up to `window_growth` times (`8`); even-height cells on even rows (`1`); the max-displacement matching (`1`) with its tolerated displacement in rows (`4`) and group size (`128`); the fixed-row, fixed-order min-cost flow (`1`) |
-| `fastdp` | `window`, `max_iterations`, `min_improvement` | detailed placer: cells in a row whose best order is searched at once (`8`, at most `10`), limit on passes (`20`) and the gain below which it stops (`0.0002`) |
-| `fastdp` | `parallel_batch` | cells whose moves are searched in parallel before they are applied (`4096`) |
-
-</details>
+| `simpl` | `density` | most a bin may be filled, from 0.05 to 1 (`1`) |
+| `kraftwerk2` | `movement` | target movement per iteration in average cell sizes, the paper's knob between quality and run time (`8`) |
+| `fastdp` | `max_iterations` | most passes of detailed placement (`20`) |
+| `visualizer` | `plot` | draw pictures at all; `0` saves all of the drawing time, which counts on a large design (`1`) |
+| `visualizer` | `anim_max_frames` | most pictures in the GIF; a longer run is thinned out evenly (`360`) |
+| `simpl`, `kraftwerk2` | `trace_every` | a picture every so many iterations; `0` for none (`2`) |
 
 ## The algorithms
 

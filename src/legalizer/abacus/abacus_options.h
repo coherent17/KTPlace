@@ -16,9 +16,12 @@ struct AbacusOptions {
 
     static constexpr auto getConfigurableOptions() {
         return std::tuple{
-            option("max_row_dist", &AbacusOptions::maxRowDistance),
-            option("min_subrow_sites", &AbacusOptions::minSubrowSites),
-            option("frames", &AbacusOptions::frames),
+            option("max_row_dist", &AbacusOptions::maxRowDistance,
+                   "rows to search above and below a cell"),
+            option("min_subrow_sites", &AbacusOptions::minSubrowSites,
+                   "leave out row pieces with fewer sites than this"),
+            option("frames", &AbacusOptions::frames,
+                   "pictures while legalizing; 0 for the first and the last only"),
         };
     }
 };

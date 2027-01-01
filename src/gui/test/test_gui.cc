@@ -15,6 +15,7 @@
 #include "gui/kt_theme.h"
 #include "gui/kt_windowSettings.h"
 #include "io/kt_inputReader.h"
+#include "util/kt_configMgr.h"
 #include "util/kt_log.h"
 
 #include <boost/test/unit_test.hpp>
@@ -582,6 +583,25 @@ BOOST_AUTO_TEST_CASE(escape_closes_a_menu_and_keeps_the_selection) {
     session.press(ImGuiMod_Ctrl | ImGuiKey_O);
     BOOST_TEST(isClosedByEscape());
     BOOST_TEST(session.getSelected() == Ids{block});
+}
+
+BOOST_AUTO_TEST_CASE(the_settings_set_options_that_stay_for_the_next_run) {
+    Session session("settings");
+    session.open();
+    session.press(ImGuiMod_Ctrl | ImGuiKey_Comma);
+    session.press(ImGuiKey_Tab);
+    session.type("7");
+    session.press(ImGuiKey_Enter);
+    session.wait();
+    const auto getMacroRows = [] {
+        return loadOptions<FlowOptions>().macroRows;
+    };
+    BOOST_TEST(getMacroRows() == 7U);
+    session.press(ImGuiKey_Escape);
+    session.press(ImGuiMod_Ctrl | ImGuiKey_R);
+    session.wait();
+    BOOST_TEST(session.window->getStatus().starts_with("Placed in "));
+    BOOST_TEST(getMacroRows() == 7U);
 }
 
 BOOST_AUTO_TEST_CASE(locate_finds_cells_and_nets_by_pattern) {
