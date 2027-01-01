@@ -3,7 +3,7 @@
 #include "datamodel/kt_graph.h"
 #include "datamodel/kt_solution.h"
 #include "geometry/kt_geometry.h"
-#include "solver/kt_sparseSystem.h"
+#include "solver/conjugateGradient/kt_sparseSystem.h"
 #include "util/kt_packedLists.h"
 
 #include <cstddef>

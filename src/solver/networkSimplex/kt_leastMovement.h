@@ -1,6 +1,6 @@
 #pragma once
 
-#include "solver/kt_networkSimplex.h"
+#include "solver/networkSimplex/kt_networkSimplex.h"
 
 #include <cstddef>
 #include <optional>

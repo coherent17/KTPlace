@@ -10,7 +10,7 @@
 #include "globalPlacer/simpl/simpl_linearSystem.h"
 #include "globalPlacer/simpl/simpl_lookAheadLegalizer.h"
 #include "globalPlacer/simpl/simpl_options.h"
-#include "solver/kt_conjugateGradient.h"
+#include "solver/conjugateGradient/kt_conjugateGradient.h"
 #include "util/kt_log.h"
 #include "util/kt_reportTable.h"
 #include "util/kt_scopedTimer.h"

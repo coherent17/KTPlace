@@ -1,4 +1,4 @@
-#include "solver/kt_assignment.h"
+#include "solver/assignment/kt_assignment.h"
 
 #include <cstddef>
 #include <limits>

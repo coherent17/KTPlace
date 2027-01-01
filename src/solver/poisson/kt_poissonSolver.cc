@@ -1,4 +1,4 @@
-#include "solver/kt_poissonSolver.h"
+#include "solver/poisson/kt_poissonSolver.h"
 
 #include <algorithm>
 #include <array>

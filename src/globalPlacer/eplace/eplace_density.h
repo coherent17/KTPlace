@@ -2,7 +2,7 @@
 
 #include "datamodel/kt_solution.h"
 #include "geometry/kt_geometry.h"
-#include "solver/kt_poissonSolver.h"
+#include "solver/poisson/kt_poissonSolver.h"
 
 #include <array>
 #include <cstddef>

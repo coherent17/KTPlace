@@ -5,7 +5,7 @@
 #include "datamodel/kt_rows.h"
 #include "datamodel/kt_solution.h"
 #include "geometry/kt_geometry.h"
-#include "solver/kt_leastMovement.h"
+#include "solver/networkSimplex/kt_leastMovement.h"
 #include "util/kt_log.h"
 #include "util/kt_scopedTimer.h"
 

@@ -4,12 +4,12 @@
 #define BOOST_TEST_DYN_LINK
 
 #include "geometry/kt_geometry.h"
-#include "solver/kt_assignment.h"
-#include "solver/kt_conjugateGradient.h"
-#include "solver/kt_leastMovement.h"
-#include "solver/kt_networkSimplex.h"
-#include "solver/kt_poissonSolver.h"
-#include "solver/kt_sparseSystem.h"
+#include "solver/assignment/kt_assignment.h"
+#include "solver/conjugateGradient/kt_conjugateGradient.h"
+#include "solver/conjugateGradient/kt_sparseSystem.h"
+#include "solver/networkSimplex/kt_leastMovement.h"
+#include "solver/networkSimplex/kt_networkSimplex.h"
+#include "solver/poisson/kt_poissonSolver.h"
 
 #include <algorithm>
 #include <boost/test/unit_test.hpp>

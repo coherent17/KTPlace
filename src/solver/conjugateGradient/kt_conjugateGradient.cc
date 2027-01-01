@@ -1,4 +1,4 @@
-#include "solver/kt_conjugateGradient.h"
+#include "solver/conjugateGradient/kt_conjugateGradient.h"
 
 #include "util/kt_parallel.h"
 

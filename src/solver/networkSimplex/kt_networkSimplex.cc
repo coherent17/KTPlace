@@ -1,4 +1,4 @@
-#include "solver/kt_networkSimplex.h"
+#include "solver/networkSimplex/kt_networkSimplex.h"
 
 #include <algorithm>
 #include <cmath>

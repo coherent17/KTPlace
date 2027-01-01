@@ -1,6 +1,6 @@
 #pragma once
 
-#include "solver/kt_sparseSystem.h"
+#include "solver/conjugateGradient/kt_sparseSystem.h"
 
 #include <cstddef>
 #include <functional>
