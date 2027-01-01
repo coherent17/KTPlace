@@ -4,12 +4,13 @@
 #define BOOST_TEST_DYN_LINK
 
 #include "geometry/kt_geometry.h"
-#include "solver/kt_assignment.h"
-#include "solver/kt_conjugateGradient.h"
-#include "solver/kt_leastMovement.h"
-#include "solver/kt_networkSimplex.h"
-#include "solver/kt_poissonSolver.h"
-#include "solver/kt_sparseSystem.h"
+#include "solver/assignment/kt_assignment.h"
+#include "solver/conjugateGradient/kt_conjugateGradient.h"
+#include "solver/conjugateGradient/kt_sparseSystem.h"
+#include "solver/nesterov/kt_nesterov.h"
+#include "solver/networkSimplex/kt_leastMovement.h"
+#include "solver/networkSimplex/kt_networkSimplex.h"
+#include "solver/poisson/kt_poissonSolver.h"
 
 #include <algorithm>
 #include <boost/test/unit_test.hpp>
@@ -43,6 +44,24 @@ SparseSystem makeChain(std::size_t n, double left, double right) {
         sys.rowPtr.push_back(sys.col.size());
     }
     return sys;
+}
+
+std::vector<double> getBowlBottom(double upperLimit) {
+    Nesterov descent({.moveInside =
+                          [&](std::vector<double> &point) {
+                              for (double &value : point) {
+                                  value = std::min(value, upperLimit);
+                              }
+                          },
+                      .getSlope =
+                          [](const std::vector<double> &point, std::vector<double> &slope) {
+                              slope = {1.0 * (point[0] - 3.0), 20.0 * (point[1] + 4.0)};
+                          }},
+                     {0.0, 0.0}, 1e-3);
+    for (int step = 0; step < 300; ++step) {
+        descent.step();
+    }
+    return descent.getPoint();
 }
 
 }  // namespace
@@ -81,6 +100,14 @@ BOOST_AUTO_TEST_CASE(conjugate_gradient_stops_at_the_limit_or_on_an_empty_right_
     BOOST_TEST(observed == 3U);
     BOOST_TEST(residuals.x > 1e-12);
     BOOST_TEST(std::ranges::count(y, 0.0) == 50);
+}
+
+BOOST_AUTO_TEST_CASE(nesterov_finds_the_bottom_of_a_bowl_or_the_limit_before_it) {
+    const auto tolerance = boost::test_tools::tolerance(1e-3);
+    BOOST_TEST(getBowlBottom(10.0) == (std::vector{3.0, -4.0}),
+               tolerance << boost::test_tools::per_element());
+    BOOST_TEST(getBowlBottom(2.0) == (std::vector{2.0, -4.0}),
+               tolerance << boost::test_tools::per_element());
 }
 
 BOOST_AUTO_TEST_CASE(assignment_picks_the_cheapest_matching) {
@@ -153,6 +180,17 @@ BOOST_AUTO_TEST_CASE(least_movement_moves_the_light_value_until_it_meets_its_lim
     };
     BOOST_TEST(getValues(0.0) == (std::vector{1.0, 5.0}), boost::test_tools::per_element());
     BOOST_TEST(getValues(2.0) == (std::vector{2.0, 6.0}), boost::test_tools::per_element());
+}
+
+BOOST_AUTO_TEST_CASE(least_movement_keeps_groups_without_a_common_distance_apart) {
+    LeastMovement movement(5);
+    for (const std::size_t i : {0, 1, 2, 3, 4}) {
+        movement.addWanted(i, 10.0, i < 2 ? 1.0 : 3.0);
+    }
+    movement.addDistance(0, 3, 2.0);
+    movement.addDistance(2, 1, 5.0);
+    BOOST_TEST(movement.solve().value() == (std::vector{8.0, 15.0, 10.0, 10.0, 10.0}),
+               boost::test_tools::per_element());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

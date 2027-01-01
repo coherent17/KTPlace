@@ -21,8 +21,6 @@ struct EplaceOptions {
     double weightGrowth = 1.015;
     double maxPushPerPull = 100.0;
     double chargeWeight = 4.0;
-    double backtrackShare = 0.95;
-    std::size_t maxAttempts = 10;
     std::size_t traceEvery = 10;
     std::size_t reportEvery = 50;
 

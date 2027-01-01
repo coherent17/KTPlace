@@ -1,1 +1,4 @@
-SRCS := kt_assignment.cc kt_conjugateGradient.cc kt_leastMovement.cc kt_networkSimplex.cc kt_poissonSolver.cc
+SRCS := assignment/kt_assignment.cc conjugateGradient/kt_conjugateGradient.cc \
+        nesterov/kt_nesterov.cc networkSimplex/kt_leastMovement.cc \
+        networkSimplex/kt_networkSimplex.cc poisson/kt_cosineTransform.cc \
+        poisson/kt_poissonSolver.cc

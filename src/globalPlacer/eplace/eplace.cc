@@ -9,6 +9,7 @@
 #include "globalPlacer/eplace/eplace_density.h"
 #include "globalPlacer/eplace/eplace_options.h"
 #include "globalPlacer/eplace/eplace_wirelength.h"
+#include "solver/nesterov/kt_nesterov.h"
 #include "util/kt_log.h"
 #include "util/kt_parallel.h"
 #include "util/kt_reportTable.h"
@@ -39,26 +40,15 @@ struct Region {
     double pushPerPull = 0.0;
 };
 
-struct Iterate {
-    Solution settled;
-    Solution ahead;
-    Solution slope;
-};
-
 struct Totals {
     double pull = 0.0;
     double push = 0.0;
-    double squaredMove = 0.0;
-    double squaredSlopeChange = 0.0;
 
     [[nodiscard]] double getPushPerPull() const {
         return push / std::max(pull, 1e-30);
     }
-    Totals operator+(const Totals &other) const {
-        return {.pull = pull + other.pull,
-                .push = push + other.push,
-                .squaredMove = squaredMove + other.squaredMove,
-                .squaredSlopeChange = squaredSlopeChange + other.squaredSlopeChange};
+    [[nodiscard]] Totals operator+(const Totals &other) const {
+        return {.pull = pull + other.pull, .push = push + other.push};
     }
 };
 
@@ -128,15 +118,15 @@ private:
     void addFillers(Region &region, std::size_t count, const Point &size);
     [[nodiscard]] Point getFillerSize(std::span<const std::uint32_t> cells) const;
 
-    void setFirstWeights(Iterate &at);
-    void takeStep(const Iterate &from, double carry, Iterate &to);
-    void advance(const Iterate &from, double carry, Iterate &to) const;
-    void evaluate(const Solution &at);
+    void setFirstWeights();
+    void moveInside(std::vector<double> &positions) const;
+    void evaluate(std::span<const double> x, std::span<const double> y);
+    void setSlope(const std::vector<double> &positions, std::vector<double> &slope);
+    Totals setSlope(const Region &region, std::vector<double> &slope) const;
     [[nodiscard]] double getOverflow() const;
     [[nodiscard]] bool isSpread(const Region &region) const;
-    Totals setSlope(const Region &region, const Iterate &before, Iterate &after) const;
-    [[nodiscard]] Solution getCells(const Solution &objects) const;
-    void showFrame(const Solution &at, const std::string &note) const;
+    [[nodiscard]] Solution getCells(const std::vector<double> &positions) const;
+    void showFrame(const std::vector<double> &positions, const std::string &note) const;
 
     const ktDM &db;
     const EplaceOptions &opts;
@@ -150,7 +140,6 @@ private:
     std::vector<Force> pushes;
     double binSize = 0.0;
     double smoothing = 0.0;
-    double step = 0.0;
     double overflow = 0.0;
     double pushPerPull = 0.0;
     std::size_t numEvaluations = 0;
@@ -225,7 +214,7 @@ Point EplacePlacer::getFillerSize(std::span<const std::uint32_t> cells) const {
 
 void EplacePlacer::addFillers(Region &region, std::size_t count, const Point &size) {
     const std::size_t numCells = region.objects.size();
-    region.field.update(start);
+    region.field.update(start.x, start.y);
     for (const BBox &bin : region.field.getFreeBins(count)) {
         region.objects.push_back(static_cast<std::uint32_t>(start.x.size()));
         start.x.push_back(
@@ -238,14 +227,39 @@ void EplacePlacer::addFillers(Region &region, std::size_t count, const Point &si
     region.field.addFillers(std::span(region.objects).subspan(numCells), sizes);
 }
 
-void EplacePlacer::evaluate(const Solution &at) {
+void EplacePlacer::setFirstWeights() {
+    smoothing = getSmoothing(binSize, getOverflow());
+    evaluate(start.x, start.y);
+    std::vector<double> slope(2 * sizes.x.size());
+    for (Region &region : regions) {
+        region.densityWeight =
+            opts.firstWeight / std::max(setSlope(region, slope).getPushPerPull(), 1e-30);
+    }
+}
+
+void EplacePlacer::moveInside(std::vector<double> &positions) const {
+    const ScopedTimer timer("eplace-inside");
+    const std::size_t firstY = sizes.y.size();
+    const auto move = [](double &position, const Interval &inside, double size) {
+        position = std::clamp(position, inside.start, std::max(inside.start, inside.end - size));
+    };
+    for (const Region &region : regions) {
+        parallelFor(region.objects.size(), [&](std::size_t k) {
+            const std::uint32_t i = region.objects[k];
+            move(positions[i], region.area.getX(), sizes.x[i]);
+            move(positions[firstY + i], region.area.getY(), sizes.y[i]);
+        });
+    }
+}
+
+void EplacePlacer::evaluate(std::span<const double> x, std::span<const double> y) {
     {
         const ScopedTimer timer("eplace-wirelength");
-        wirelength.update(at, smoothing);
+        wirelength.update(x, y, smoothing);
     }
     const ScopedTimer timer("eplace-density");
     for (Region &region : regions) {
-        region.field.update(at);
+        region.field.update(x, y);
         region.field.getPushes(pushes);
     }
     overflow = getOverflow();
@@ -267,89 +281,50 @@ bool EplacePlacer::isSpread(const Region &region) const {
            region.pushPerPull > opts.maxPushPerPull;
 }
 
-Totals EplacePlacer::setSlope(const Region &region, const Iterate &before, Iterate &after) const {
+void EplacePlacer::setSlope(const std::vector<double> &positions, std::vector<double> &slope) {
+    const std::span<const double> both(positions);
+    evaluate(both.first(sizes.x.size()), both.last(sizes.y.size()));
+    Totals totals;
+    for (Region &region : regions) {
+        const Totals own = setSlope(region, slope);
+        region.pushPerPull = own.getPushPerPull();
+        totals = totals + own;
+    }
+    pushPerPull = totals.getPushPerPull();
+}
+
+Totals EplacePlacer::setSlope(const Region &region, std::vector<double> &slope) const {
     const ScopedTimer timer("eplace-slope");
+    const std::size_t firstY = sizes.y.size();
     return getDeterministicSum(
         region.objects.size(),
         [&](std::size_t k) {
             const std::uint32_t i = region.objects[k];
             const bool isCell = i < graph.getNumCells();
             const Point pull = isCell ? wirelength.getPull(i) : Point(0.0, 0.0);
-            const Point push(pushes[i][0], pushes[i][1]);
+            const Point push(region.densityWeight * pushes[i][0],
+                             region.densityWeight * pushes[i][1]);
             const double pins = isCell ? wirelength.getNumPins(i) : 0.0;
             const double charge =
                 opts.chargeWeight * region.densityWeight * sizes.x[i] * sizes.y[i] * binSize;
             const double scale = 1.0 / std::max(1.0, pins + charge);
-            after.slope.x[i] = (pull.x + region.densityWeight * push.x) * scale;
-            after.slope.y[i] = (pull.y + region.densityWeight * push.y) * scale;
-            const Point move(after.ahead.x[i] - before.ahead.x[i],
-                             after.ahead.y[i] - before.ahead.y[i]);
-            const Point change(after.slope.x[i] - before.slope.x[i],
-                               after.slope.y[i] - before.slope.y[i]);
-            return Totals{.pull = getNorm(pull),
-                          .push = region.densityWeight * getNorm(push),
-                          .squaredMove = move.x * move.x + move.y * move.y,
-                          .squaredSlopeChange = change.x * change.x + change.y * change.y};
+            slope[i] = (pull.x + push.x) * scale;
+            slope[firstY + i] = (pull.y + push.y) * scale;
+            return Totals{.pull = getNorm(pull), .push = getNorm(push)};
         },
         Totals{});
 }
 
-void EplacePlacer::setFirstWeights(Iterate &at) {
-    smoothing = getSmoothing(binSize, getOverflow());
-    evaluate(at.ahead);
-    for (Region &region : regions) {
-        const Totals totals = setSlope(region, at, at);
-        region.densityWeight = opts.firstWeight / std::max(totals.getPushPerPull(), 1e-30);
-        setSlope(region, at, at);
-    }
-}
-
-void EplacePlacer::takeStep(const Iterate &from, double carry, Iterate &to) {
-    for (std::size_t attempt = 1; attempt <= opts.maxAttempts; ++attempt) {
-        advance(from, carry, to);
-        evaluate(to.ahead);
-        Totals totals;
-        for (Region &region : regions) {
-            const Totals own = setSlope(region, from, to);
-            region.pushPerPull = own.getPushPerPull();
-            totals = totals + own;
-        }
-        pushPerPull = totals.getPushPerPull();
-        const double tried = step;
-        step = std::sqrt(totals.squaredMove / std::max(totals.squaredSlopeChange, 1e-300));
-        if (step > opts.backtrackShare * tried) {
-            return;
-        }
-    }
-}
-
-void EplacePlacer::advance(const Iterate &from, double carry, Iterate &to) const {
-    const ScopedTimer timer("eplace-advance");
-    for (const Region &region : regions) {
-        parallelFor(region.objects.size(), [&](std::size_t k) {
-            const std::uint32_t i = region.objects[k];
-            const auto move = [&](std::vector<double> Solution::*axis, const Interval &inside) {
-                const double settled = (from.ahead.*axis)[i] - step * (from.slope.*axis)[i];
-                (to.settled.*axis)[i] = settled;
-                (to.ahead.*axis)[i] =
-                    std::clamp(settled + carry * (settled - (from.settled.*axis)[i]), inside.start,
-                               std::max(inside.start, inside.end - (sizes.*axis)[i]));
-            };
-            move(&Solution::x, region.area.getX());
-            move(&Solution::y, region.area.getY());
-        });
-    }
-}
-
-Solution EplacePlacer::getCells(const Solution &objects) const {
+Solution EplacePlacer::getCells(const std::vector<double> &positions) const {
     const auto numCells = static_cast<std::ptrdiff_t>(graph.getNumCells());
-    return {.x = {objects.x.begin(), objects.x.begin() + numCells},
-            .y = {objects.y.begin(), objects.y.begin() + numCells}};
+    const auto x = positions.begin();
+    const auto y = x + std::ssize(sizes.x);
+    return {.x = {x, x + numCells}, .y = {y, y + numCells}};
 }
 
-void EplacePlacer::showFrame(const Solution &at, const std::string &note) const {
+void EplacePlacer::showFrame(const std::vector<double> &positions, const std::string &note) const {
     if (hooks.onFrame) {
-        hooks.onFrame(getCells(at), {.note = note, .overflow = overflow});
+        hooks.onFrame(getCells(positions), {.note = note, .overflow = overflow});
     }
 }
 
@@ -357,22 +332,26 @@ Solution EplacePlacer::run() {
     if (regions.empty()) {
         return start;
     }
-    const std::vector<double> none(start.x.size(), 0.0);
-    Iterate now{.settled = start, .ahead = start, .slope = {.x = none, .y = none}};
-    Iterate next = now;
-    setFirstWeights(now);
-    showFrame(now.ahead, "Initial placement");
+    setFirstWeights();
+    std::vector<double> positions = start.x;
+    positions.insert(positions.end(), start.y.begin(), start.y.end());
+    solver::Nesterov descent(
+        {.moveInside =
+             [this](std::vector<double> &at) {
+                 moveInside(at);
+             },
+         .getSlope =
+             [this](const std::vector<double> &at, std::vector<double> &slope) {
+                 setSlope(at, slope);
+             }},
+        std::move(positions), binSize);
+    showFrame(descent.getPoint(), "Initial placement");
 
     ReportTable table("ePlace convergence");
     table.setHeaders({"iteration", "HPWL", "overflow", "push / pull", "smoothing", "step"});
-    step = binSize;
-    double momentum = 1.0;
     std::size_t iteration = 0;
     for (bool isDone = false; !isDone; ++iteration) {
-        const double nextMomentum = (1.0 + std::sqrt(4.0 * momentum * momentum + 1.0)) / 2.0;
-        takeStep(now, (momentum - 1.0) / nextMomentum, next);
-        std::swap(now, next);
-        momentum = nextMomentum;
+        descent.step();
         isDone = iteration + 1 >= opts.maxIters ||
                  std::ranges::all_of(regions, [this](const Region &region) {
                      return isSpread(region);
@@ -380,10 +359,11 @@ Solution EplacePlacer::run() {
         if (opts.reportEvery > 0 && (iteration % opts.reportEvery == 0 || isDone)) {
             table.addRow({std::format("{}", iteration), std::format("{:.6e}", wirelength.getHpwl()),
                           std::format("{:.4f}", overflow), std::format("{:.3g}", pushPerPull),
-                          std::format("{:.3g}", smoothing), std::format("{:.3g}", step)});
+                          std::format("{:.3g}", smoothing),
+                          std::format("{:.3g}", descent.getStepLength())});
         }
         if (opts.traceEvery > 0 && iteration % opts.traceEvery == 0) {
-            showFrame(now.ahead, std::format("ePlace iteration {}", iteration));
+            showFrame(descent.getPoint(), std::format("ePlace iteration {}", iteration));
         }
         for (Region &region : regions) {
             region.densityWeight *= isSpread(region) ? 1.0 : opts.weightGrowth;
@@ -395,8 +375,8 @@ Solution EplacePlacer::run() {
     }
     ktlog.echo("ePlace: {} iterations, {} evaluations, HPWL {:.6e}, overflow {:.4f}", iteration,
                numEvaluations, wirelength.getHpwl(), overflow);
-    showFrame(now.ahead, "Spread placement");
-    return getCells(now.ahead);
+    showFrame(descent.getPoint(), "Spread placement");
+    return getCells(descent.getPoint());
 }
 
 Solution runEplace(const ktDM &db, const EplaceOptions &options, const ProgressHooks &hooks) {

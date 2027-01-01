@@ -1,6 +1,7 @@
 #pragma once
 
 #include "geometry/kt_geometry.h"
+#include "solver/poisson/kt_cosineTransform.h"
 
 #include <cstddef>
 #include <vector>
@@ -34,12 +35,15 @@ public:
     }
 
 private:
+    void setField(std::size_t columns);
+
     BBox area;
     std::size_t n;
     double binWidth;
     double binHeight;
-    std::vector<float> halfSecants;
-    std::vector<float> spectrum;
+    CosineTransform transform;
+    std::vector<Lanes> alongX;
+    std::vector<Lanes> alongY;
     std::vector<float> gradX;
     std::vector<float> gradY;
 };

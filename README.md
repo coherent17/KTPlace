@@ -278,14 +278,14 @@ evaluator.
 
 | design | KTPlace | RePlAce | DREAMPlace + ABCDPlace | ePlace | POLAR | SimPL |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| adaptec1 | **71.90** | 73.01 | 73.21 | 74.63 | 77.21 | 77.42 |
-| adaptec2 | **80.70** | 81.45 | 82.03 | 84.84 | 86.16 | 91.01 |
-| adaptec3 | **188.10** | 190.45 | 193.21 | 194.57 | 201.30 | 203.84 |
+| adaptec1 | **71.92** | 73.01 | 73.21 | 74.63 | 77.21 | 77.42 |
+| adaptec2 | **80.68** | 81.45 | 82.03 | 84.84 | 86.16 | 91.01 |
+| adaptec3 | **188.09** | 190.45 | 193.21 | 194.57 | 201.30 | 203.84 |
 | adaptec4 | **170.73** | 172.22 | 174.41 | 179.02 | 182.37 | 184.70 |
 | bigblue1 | 89.08 | **89.05** | 89.45 | 90.99 | 94.67 | 94.66 |
-| bigblue2 | **134.25** | 136.67 | 136.92 | 141.83 | 143.85 | 145.87 |
-| bigblue3 | **296.50** | 298.61 | 304.17 | 308.77 | 324.53 | 351.55 |
-| bigblue4 | **735.85** | 740.57 | 744.42 | 753.20 | 781.06 | 790.28 |
+| bigblue2 | **134.26** | 136.67 | 136.92 | 141.83 | 143.85 | 145.87 |
+| bigblue3 | **296.55** | 298.61 | 304.17 | 308.77 | 324.53 | 351.55 |
+| bigblue4 | **735.83** | 740.57 | 744.42 | 753.20 | 781.06 | 790.28 |
 | geometric mean | 1.00× | 1.010× | 1.018× | 1.039× | 1.071× | 1.097× |
 
 Sources: RePlAce (Cheng et al., IEEE TCAD 2019), DREAMPlace with ABCDPlace (Lin et al., IEEE TCAD 2020),
@@ -332,7 +332,7 @@ source ktplace.sh   # written by the build: puts ktplace on PATH
 | `datamodel/` | `ktDM`, the shared design: netlist, rows, fences, wirelength and the legality check |
 | `io/` | the Bookshelf and LEF/DEF readers and the `.pl` writer |
 | `globalPlacer/`, `legalizer/`, `detailPlacer/` | one folder per algorithm |
-| `solver/` | conjugate gradient, Poisson, network simplex and assignment solvers |
+| `solver/` | one folder per solver: gradient descent, Poisson, conjugate gradient, network simplex, assignment |
 | `visualization/`, `gui/` | the pictures; the window |
 | `tcl/`, `geometry/`, `util/` | the Tcl interpreter; points, boxes and intervals; options, logging and timers |
 
