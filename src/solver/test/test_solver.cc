@@ -182,4 +182,15 @@ BOOST_AUTO_TEST_CASE(least_movement_moves_the_light_value_until_it_meets_its_lim
     BOOST_TEST(getValues(2.0) == (std::vector{2.0, 6.0}), boost::test_tools::per_element());
 }
 
+BOOST_AUTO_TEST_CASE(least_movement_keeps_groups_without_a_common_distance_apart) {
+    LeastMovement movement(5);
+    for (const std::size_t i : {0, 1, 2, 3, 4}) {
+        movement.addWanted(i, 10.0, i < 2 ? 1.0 : 3.0);
+    }
+    movement.addDistance(0, 3, 2.0);
+    movement.addDistance(2, 1, 5.0);
+    BOOST_TEST(movement.solve().value() == (std::vector{8.0, 15.0, 10.0, 10.0, 10.0}),
+               boost::test_tools::per_element());
+}
+
 BOOST_AUTO_TEST_SUITE_END()

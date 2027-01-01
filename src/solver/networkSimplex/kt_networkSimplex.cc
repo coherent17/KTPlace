@@ -112,16 +112,13 @@ void NetworkSimplex::pivot(std::size_t entering, bool forward) {
         std::size_t child;
         bool sourceSide;
     };
-    std::vector<Step> cycle;
     std::vector<Step> sourceSide;
     for (std::size_t n = s; n != join; n = parent[n]) {
         const std::size_t pa = parentArc[n];
         sourceSide.push_back(
             Step{.arc = pa, .along = arcs[pa].from == parent[n], .child = n, .sourceSide = true});
     }
-    for (auto it = sourceSide.rbegin(); it != sourceSide.rend(); ++it) {
-        cycle.push_back(*it);
-    }
+    std::vector<Step> cycle(sourceSide.rbegin(), sourceSide.rend());
     cycle.push_back(Step{.arc = entering, .along = forward, .child = root, .sourceSide = false});
     for (std::size_t n = t; n != join; n = parent[n]) {
         const std::size_t pa = parentArc[n];

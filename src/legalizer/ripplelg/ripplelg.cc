@@ -11,6 +11,7 @@
 #include "solver/networkSimplex/kt_leastMovement.h"
 #include "util/kt_log.h"
 #include "util/kt_packedLists.h"
+#include "util/kt_parallel.h"
 #include "util/kt_reportTable.h"
 #include "util/kt_scopedTimer.h"
 
@@ -124,7 +125,8 @@ private:
     [[nodiscard]] std::vector<std::vector<std::uint32_t>> getCellsByType() const;
     [[nodiscard]] std::vector<std::vector<std::uint32_t>> getMatchingGroups(
         const std::vector<std::uint32_t> &cells) const;
-    std::size_t matchGroup(const std::vector<std::uint32_t> &group);
+    [[nodiscard]] std::vector<std::size_t> getMatching(
+        const std::vector<std::uint32_t> &group) const;
     void permute(const std::vector<std::uint32_t> &group,
                  const std::vector<std::size_t> &assignment);
     std::size_t matchDisplacement();
@@ -302,17 +304,17 @@ RippleLegalizer::Window::Window(const RippleLegalizer &owner, std::uint32_t targ
 }
 
 std::vector<std::vector<Interval>> RippleLegalizer::Window::collectCells() {
-    const std::vector<double> &xs = legalizer.xs;
+    const std::vector<double> &lefts = legalizer.xs;
     std::vector<std::vector<Interval>> walls(lastRow - firstRow + 1);
     for (std::size_t k = firstRow; k <= lastRow; ++k) {
         const std::vector<std::uint32_t> &list = legalizer.rowCells[k];
         auto it = std::ranges::lower_bound(list, range.start - legalizer.widest, {},
                                            [&](std::uint32_t c) {
-                                               return xs[c];
+                                               return lefts[c];
                                            });
-        for (; it != list.end() && xs[*it] < range.end; ++it) {
+        for (; it != list.end() && lefts[*it] < range.end; ++it) {
             const std::uint32_t c = *it;
-            const Interval x(xs[c], xs[c] + legalizer.graph.getCell(c).width);
+            const Interval x(lefts[c], lefts[c] + legalizer.graph.getCell(c).width);
             if (x.end <= range.start) {
                 continue;
             }
@@ -786,7 +788,8 @@ std::vector<std::vector<std::uint32_t>> RippleLegalizer::getMatchingGroups(
     return groups;
 }
 
-std::size_t RippleLegalizer::matchGroup(const std::vector<std::uint32_t> &group) {
+std::vector<std::size_t> RippleLegalizer::getMatching(
+    const std::vector<std::uint32_t> &group) const {
     const std::size_t k = group.size();
     std::vector<double> cost(k * k);
     for (std::size_t i = 0; i < k; ++i) {
@@ -795,22 +798,14 @@ std::size_t RippleLegalizer::matchGroup(const std::vector<std::uint32_t> &group)
                 getPhi(getDisplacementAt(group[i], group[j]), opts.toleratedDisplacement);
         }
     }
-    const std::vector<std::size_t> assignment = solver::solveAssignment(cost, k);
+    std::vector<std::size_t> assignment = solver::solveAssignment(cost, k);
     double before = 0.0;
     double after = 0.0;
     for (std::size_t i = 0; i < k; ++i) {
         before += cost[i * k + i];
         after += cost[i * k + assignment[i]];
     }
-    if (after >= before - eps) {
-        return 0;
-    }
-    permute(group, assignment);
-    std::size_t moved = 0;
-    for (std::size_t i = 0; i < k; ++i) {
-        moved += assignment[i] != i ? 1 : 0;
-    }
-    return moved;
+    return after < before - eps ? std::move(assignment) : std::vector<std::size_t>{};
 }
 
 void RippleLegalizer::permute(const std::vector<std::uint32_t> &group,
@@ -842,10 +837,24 @@ void RippleLegalizer::permute(const std::vector<std::uint32_t> &group,
 }
 
 std::size_t RippleLegalizer::matchDisplacement() {
-    std::size_t moved = 0;
+    std::vector<std::vector<std::uint32_t>> groups;
     for (const std::vector<std::uint32_t> &cells : getCellsByType()) {
-        for (const std::vector<std::uint32_t> &group : getMatchingGroups(cells)) {
-            moved += group.size() > 1 ? matchGroup(group) : 0;
+        std::ranges::move(getMatchingGroups(cells), std::back_inserter(groups));
+    }
+    std::vector<std::vector<std::size_t>> matchings(groups.size());
+    parallelFor(
+        groups.size(),
+        [&](std::size_t g) {
+            matchings[g] = getMatching(groups[g]);
+        },
+        1);
+    std::size_t moved = 0;
+    for (std::size_t g = 0; g < groups.size(); ++g) {
+        if (!matchings[g].empty()) {
+            permute(groups[g], matchings[g]);
+        }
+        for (std::size_t i = 0; i < matchings[g].size(); ++i) {
+            moved += matchings[g][i] != i ? 1 : 0;
         }
     }
     return moved;
