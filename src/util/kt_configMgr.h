@@ -19,6 +19,7 @@
 namespace ktplace {
 
 enum class Component : std::uint8_t {
+    Cluster,
     Simpl,
     NtuPlace1,
     Kraftwerk2,
@@ -32,9 +33,9 @@ enum class Component : std::uint8_t {
     Flow
 };
 
-inline constexpr std::array<std::string_view, 11> componentNames{
-    "simpl",    "ntuplace1", "kraftwerk2", "eplace",     "abacus", "tetris",
-    "ripplelg", "fastdp",    "abcdplace",  "visualizer", "flow"};
+inline constexpr std::array<std::string_view, 12> componentNames{
+    "cluster", "simpl",    "ntuplace1", "kraftwerk2", "eplace",     "abacus",
+    "tetris",  "ripplelg", "fastdp",    "abcdplace",  "visualizer", "flow"};
 
 static_assert(componentNames.size() == std::to_underlying(Component::Flow) + 1);
 

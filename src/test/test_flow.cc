@@ -369,6 +369,37 @@ BOOST_AUTO_TEST_CASE(a_script_with_steps_is_the_flow) {
     BOOST_TEST(countNonEmptyLines(fs::path(dir.getStr()) / "mine.pl") == 6);
 }
 
+BOOST_AUTO_TEST_CASE(clusters_are_placed_before_the_cells) {
+    const ScratchDir dir("clusters");
+    writeBookshelfDesign(dir);
+    std::vector<std::string> stages;
+    FlowMgr flow;
+    flow.setCommitHook([&](std::string_view stage, const ktDM &) {
+        stages.emplace_back(stage);
+    });
+    ConfigMgr::getInstance().set(Component::Cluster, "algorithm", std::string("leiden"));
+    ConfigMgr::getInstance().set(Component::Cluster, "cells_per_cluster", 2.0);
+    const kt_option opt = getOptionsFor(dir, getDesignDir(dir).string());
+    flow.run(opt);
+    const std::vector<std::string> expected{"load", "placement of clusters", "global placement",
+                                            "legalization", "detailed placement"};
+    BOOST_TEST(stages == expected, boost::test_tools::per_element());
+    BOOST_TEST(countNonEmptyLines(opt.getOutputPath()) == 6);
+}
+
+BOOST_AUTO_TEST_CASE(clusters_need_a_placer_that_can_go_on_from_them) {
+    const ScratchDir dir("noclusters");
+    writeBookshelfDesign(dir);
+    expectFatal(
+        [&] {
+            FlowMgr flow;
+            ConfigMgr::getInstance().set(Component::Cluster, "algorithm", std::string("louvain"));
+            ConfigMgr::getInstance().set(Component::Flow, "algorithm", std::string("kraftwerk2"));
+            flow.run(getOptionsFor(dir, getDesignDir(dir).string()));
+        },
+        "use eplace or simpl");
+}
+
 BOOST_AUTO_TEST_CASE(a_step_before_read_design_is_a_tcl_error) {
     const ScratchDir dir("nodesign");
     FlowMgr flow;

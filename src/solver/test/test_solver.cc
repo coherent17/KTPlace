@@ -5,6 +5,7 @@
 
 #include "geometry/kt_geometry.h"
 #include "solver/assignment/kt_assignment.h"
+#include "solver/community/kt_community.h"
 #include "solver/conjugateGradient/kt_conjugateGradient.h"
 #include "solver/conjugateGradient/kt_sparseSystem.h"
 #include "solver/nesterov/kt_nesterov.h"
@@ -113,6 +114,24 @@ BOOST_AUTO_TEST_CASE(nesterov_finds_the_bottom_of_a_bowl_or_the_limit_before_it)
 BOOST_AUTO_TEST_CASE(assignment_picks_the_cheapest_matching) {
     const std::vector<double> cost{4.0, 1.0, 3.0, 2.0, 0.0, 5.0, 3.0, 2.0, 2.0};
     BOOST_TEST(solveAssignment(cost, 3) == (std::vector<std::size_t>{1, 0, 2}));
+}
+
+BOOST_AUTO_TEST_CASE(communities_are_the_tightly_connected_groups_within_the_size_limit) {
+    std::vector<WeightedEdge> edges{{.from = 2, .to = 3, .weight = 1.0}};
+    for (const std::uint32_t first : {0U, 3U}) {
+        edges.push_back({.from = first, .to = first + 1, .weight = 1.0});
+        edges.push_back({.from = first + 1, .to = first + 2, .weight = 1.0});
+        edges.push_back({.from = first, .to = first + 2, .weight = 1.0});
+    }
+    using Ids = std::vector<std::uint32_t>;
+    const std::vector<double> sizes(6, 1.0);
+    for (const CommunityMethod method : {CommunityMethod::Louvain, CommunityMethod::Leiden}) {
+        BOOST_TEST(getCommunities(sizes, edges, method, {}) == (Ids{0, 0, 0, 1, 1, 1}));
+        const Ids pairs = getCommunities(sizes, edges, method, {.largestSize = 2.0});
+        for (std::uint32_t id = 0; id < 6; ++id) {
+            BOOST_TEST(std::ranges::count(pairs, id) <= 2);
+        }
+    }
 }
 
 BOOST_AUTO_TEST_CASE(the_poisson_grid_is_rounded_up_to_a_power_of_two) {

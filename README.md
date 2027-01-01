@@ -183,6 +183,7 @@ useful ones:
 | `flow` | `legalizer` | `abacus`, `tetris`, `ripplelg` (`abacus`) |
 | `flow` | `detailed_placer` | `fastdp`, `abcdplace` (`fastdp`) |
 | `flow` | `macro_rows` | movable cells of more rows than this are macros (`3`) |
+| `cluster` | `algorithm` | `louvain` or `leiden` places clusters of connected cells first (`none`) |
 | `eplace` | `overflow` | stop when this share of the cell area is in overfull bins; less is slower (`0.07`) |
 | `eplace` | `density` | how full a bin may be (`0.97`) |
 | `eplace` | `growth` | how fast the spreading force grows; closer to `1` is slower and a little better (`1.015`) |
@@ -197,6 +198,7 @@ useful ones:
 | | SimPL | Kim, Lee, Markov, IEEE TCAD 2012 | [SimPL](docs/global-placement/simpl/README.md) |
 | | Kraftwerk2 | Spindler, Schlichtmann, Johannes, IEEE TCAD 2008 | [Kraftwerk2](docs/global-placement/kraftwerk2/README.md) |
 | | NTUplace | Chen, Hsu, Jiang, Chang, ISPD 2005 | |
+| | clusters first, for ePlace and SimPL | Louvain: Blondel et al., J. Stat. Mech. 2008; Leiden: Traag, Waltman, van Eck, Sci. Rep. 2019 | |
 | Legalization | Abacus (default) | Spindler, Schlichtmann, Johannes, ISPD 2008 | [Abacus](docs/legalization/abacus/README.md) |
 | | Tetris | Hill, US patent 6,370,673, 2002 | |
 | | RippleLG, for mixed cell heights | Li et al., DAC 2018 | |
