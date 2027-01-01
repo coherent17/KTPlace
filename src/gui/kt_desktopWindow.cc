@@ -5,11 +5,10 @@
 #include "util/kt_log.h"
 #include "visualization/kt_frame.h"
 
+#include <GLFW/glfw3.h>
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_opengl3.h>
 #include <imgui_internal.h>

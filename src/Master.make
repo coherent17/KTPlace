@@ -288,7 +288,8 @@ GLFW_SRCS := context init input monitor platform vulkan window egl_context glx_c
 IMGUI_SRCS := imgui imgui_draw imgui_tables imgui_widgets misc/cpp/imgui_stdlib \
               backends/imgui_impl_glfw backends/imgui_impl_opengl3
 
-GUI_INCLUDES := -isystem $(IMGUI_DIR) -isystem $(IMGUI_DIR)/backends -isystem $(GLFW_DIR)/include
+GUI_INCLUDES := -DGLFW_INCLUDE_NONE -isystem $(IMGUI_DIR) -isystem $(IMGUI_DIR)/backends \
+                -isystem $(GLFW_DIR)/include
 GUI_LIB_FLAGS := -std=c++20 -O2 -w $(GUI_INCLUDES)
 
 $(eval $(call bundledLibrary,glfw,$(GLFW_DIR)/src,.c,$(CC) -O2 -w -D_GLFW_X11 -D_DEFAULT_SOURCE,$(GLFW_SRCS)))
