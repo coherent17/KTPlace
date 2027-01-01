@@ -70,10 +70,10 @@ everything it does, and why.
 
 ## Highlights
 
-- **A complete flow.** SimPL, Kraftwerk2 or NTUplace for global placement; Abacus, Tetris, RippleLG or a
-  multi-row legalizer; FastDP detailed placement; and an independent legality check (overlaps, die, fences).
-- **Macros, multi-row cells and fences.** Movable macros are legalized first and the small cells are
-  placed again around them; cells taller than a row and the fence regions of ISPD 2015 are supported.
+- **A complete flow.** SimPL, Kraftwerk2 or NTUplace for global placement; Abacus, Tetris or RippleLG for
+  legalization; FastDP for detailed placement; and an independent legality check (overlaps, die, rows, sites, fences).
+- **Macros, multi-row cells and fences.** Movable macros are placed and legalized first and the small cells are
+  then placed around them; cells taller than a row and the fence regions of ISPD 2015 are supported.
 - **Bookshelf and LEF/DEF.** The format is detected from the directory; gzipped files are read directly.
 - **Scriptable.** Every step is a Tcl command: run a script, type into `ktplace --shell`, or use the GUI's console.
 - **Deterministic.** The same input gives a byte-identical placement with any number of threads, and CI
@@ -137,7 +137,7 @@ write_placement                ;# <work-dir>/placed.pl, or write_placement <file
 | --- | --- |
 | `read_design [dir]` | load a Bookshelf or LEF/DEF design (default: the opened or given design) |
 | `gplace_design [simpl\|ntuplace1\|kraftwerk2]` | global placement (default: `flow algorithm`) |
-| `legalize_placement [abacus\|tetris\|ripplelg]` | legalization (default: `flow legalizer`); the multi-row legalizer when cells span rows, unless `ripplelg` is chosen |
+| `legalize_placement [abacus\|tetris\|ripplelg]` | legalization (default: `flow legalizer`) |
 | `detail_place` | FastDP |
 | `place_design` | the three above, in order |
 | `write_placement [file]` | write the `.pl` |
@@ -231,7 +231,8 @@ keys and defaults are in its `*_options.h`.
 | component | key | effect (default) |
 | --- | --- | --- |
 | `flow` | `algorithm` | global placer: `simpl`, `ntuplace1` or `kraftwerk2` (`simpl`) |
-| `flow` | `legalizer` | `abacus`, `tetris` or `ripplelg` (`abacus`); with `abacus` or `tetris`, a design with cells taller than a row uses the multi-row legalizer instead |
+| `flow` | `legalizer` | `abacus`, `tetris` or `ripplelg` (`abacus`); before `abacus` or `tetris`, the cells taller than a row are placed, largest first, each at the nearest free place |
+| `flow` | `macro_rows` | movable cells spanning more rows than this are macros: SimPL places the other cells again around the legalized macros (`3`) |
 | `visualizer` | `plot` | draw anything at all: frames, GIF, final still; `0` draws nothing (`1`) |
 | `visualizer` | `anim` | record frames and assemble the GIF (`1`) |
 | `visualizer` | `anim_max_frames` | frame budget for the run (`1200`) |
@@ -251,14 +252,13 @@ keys and defaults are in its `*_options.h`.
 | `simpl` | `grid` | bins across the die for look-ahead legalization; `0` picks about 5 cells per bin (`0`) |
 | `simpl` | `cg_tol`, `init_iters`, `iters`, `seed`, `fences`, `density`, `alpha_base` | solver settings |
 | `ntuplace1` | `leaf_cells`, `max_levels`, `retries`, `verbose` | partitioner settings |
-| `kraftwerk2` | `movement` | target movement per iteration, the paper's quality/runtime knob; `0` uses the average module size (`0`) |
+| `kraftwerk2` | `movement` | target movement per iteration in average cell sizes, the paper's quality/runtime knob (`8`) |
 | `kraftwerk2` | `overlap`, `density`, `large_area` | stop below this overlap (`0.2`); target density, `0` spreads over the whole chip (`1`); large-module area in average module areas (`50`) |
 | `kraftwerk2` | `grid`, `init_iters`, `iters`, `cg_tol`, `cg_iters`, `trace_every`, `report_every` | potential grid (`0` = automatic), initial-placement rounds, iteration limit, solver and reporting settings |
 | `abacus` | `max_row_dist`, `min_subrow_sites` | legalizer settings |
-| `abacus`, `tetris`, `multirow` | `frames` | frames while legalizing, showing the cells placed so far at their legal positions; `0` keeps only the first and last (`24`) |
+| `abacus`, `tetris` | `frames` | frames while legalizing, showing the cells placed so far at their legal positions; `0` keeps only the first and last (`24`) |
 | `tetris` | `width_factor`, `left_factor`, `y_weight` | the patent's settings: cells are taken in order of x minus `width_factor` times their width (`0.5`); a cell's candidates start at x minus `left_factor` times the widest cell (`1`); the cost is dx² plus `y_weight` times dy² (`1`) |
 | `ripplelg` | `max_rows`, `window_width`, `window_rows`, `window_growth`, `pg_alignment`, `matching`, `delta0`, `matching_group`, `fixed_order`, `frames` | cells up to `max_rows` rows tall are legalized by RippleLG, taller ones placed first nearest-fit (`4`); initial MGL window half-width in row heights (`8`) and half-height in rows (`2`), doubled up to `window_growth` times (`8`); even-height cells on even rows (`1`); the max-displacement matching (`1`) with its tolerated displacement in rows (`4`) and group size (`128`); the fixed-row, fixed-order min-cost flow (`1`) |
-| `multirow` | `macro_rows` | cells spanning more rows than this are macros: they are legalized first; with SimPL that happens right after global placement, which then runs again with the macros held in place (`3`) |
 | `fastdp` | `window`, `wt1`, `wt2`, `max_iterations`, `min_improvement` | detailed placer: local re-ordering window (`3`), overlap penalty weights (`0.1`, `1`), iteration limit (`20`) and stop threshold (`0.0002`) |
 | `fastdp` | `parallel_batch`, `refresh_candidates` | cells whose moves are searched in parallel before they are applied (`4096`); candidates looked at again when an earlier move changed a cell's surroundings (`8`) |
 
@@ -276,11 +276,12 @@ Each stage follows a published paper, or a patent; the guides explain them from 
 | Legalization | Abacus (default) | Spindler, Schlichtmann, Johannes, ISPD 2008 | [Abacus](docs/legalization/abacus/README.md) |
 | | Tetris | D. Hill, US patent 6,370,673, 2002 | |
 | | RippleLG, for mixed cell heights | Li, Chow, Chen, Young, Yu, DAC 2018 | |
-| | multi-row, chosen when cells span rows | KTPlace's own | planned |
 | Detailed placement | FastDP | Pan, Viswanathan, Chu, ICCAD 2005 | [FastDP](docs/detailed-placement/fastdp/README.md) |
 
-With SimPL, a design with movable macros is placed twice: once with everything movable, then the
-macros are legalized and held in place while the small cells are placed again around them.
+With SimPL, a design with movable macros is placed in two steps. First everything is placed together,
+by Kraftwerk2 when the macros hold more than 5% of the cell area and by SimPL when they hold less.
+Then the macros are legalized and held in place, and SimPL places the other cells around them,
+starting from where they are.
 
 ## Benchmarks
 
@@ -296,13 +297,13 @@ passes the contest's own evaluator.
 | adaptec4 | **180.19** | 184.70 | 193.89 | 195.93 | 197.50 | 231.30 |
 | bigblue1 | 95.46 | **94.66** | 96.80 | 98.41 | 96.65 | 110.92 |
 | bigblue2 | **142.14** | 145.87 | 152.34 | 151.55 | 155.75 | 162.81 |
-| bigblue3 | **327.89** | 351.55 | 344.10 | 360.66 | 365.16 | 405.40 |
+| bigblue3 | **318.93** | 351.55 | 344.10 | 360.66 | 365.16 | 405.40 |
 | bigblue4 | **783.61** | 790.28 | 829.44 | 866.43 | 836.20 | 1016.19 |
-| geometric mean | 1.00× | 1.02× | 1.05× | 1.07× | 1.07× | 1.22× |
+| geometric mean | 1.00× | 1.03× | 1.05× | 1.07× | 1.07× | 1.22× |
 
 [`benchmark/bm_status.md`](benchmark/bm_status.md) lists every design: the fenced ISPD 2015 designs
-against DREAMPlace 3.0, and the ICCAD04 designs with movable macros, where KTPlace is still about
-15% behind Kraftwerk2's published results.
+against DREAMPlace 3.0, and the ICCAD04 designs with movable macros, where the average wirelength is
+within 0.3% of Kraftwerk2's published results and 2.2% above NTUplace3's.
 
 ISPD 2005, ICCAD04 and ISPD 2015 are committed, gzipped, under `benchmark/bookshelf/` and
 `benchmark/lefdef/`; the rest can be downloaded (see [benchmark/README.md](benchmark/README.md)).

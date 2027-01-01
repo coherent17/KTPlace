@@ -54,7 +54,7 @@ struct Spreading {
     std::vector<Progress> progress;
     std::size_t iterations = 0;
     double overlap = 1.0;
-    bool converged = false;
+    std::string stopReason = "iteration limit";
 };
 
 }  // namespace
@@ -85,6 +85,7 @@ private:
     void setModuleDensities();
     [[nodiscard]] Spreading spread();
     void solveMove(const Density &density, std::vector<double> &dx, std::vector<double> &dy);
+    [[nodiscard]] double getRestSpring(const SparseSystem &sys) const;
     [[nodiscard]] double moveCells(const std::vector<double> &dx, const std::vector<double> &dy);
     void report(const Spreading &spreading, double seconds) const;
     [[nodiscard]] double getOverlap() const;
@@ -357,13 +358,11 @@ double Kraftwerk2Placer::getOverlap() const {
         },
         covered);
     const double binArea = overlapGrid->getBinArea();
-    double modules = 0.0;
-    double unionArea = 0.0;
-    for (const double area : covered) {
-        modules += area;
-        unionArea += std::min(binArea, area);
+    double excess = 0.0;
+    for (std::size_t b = 0; b < covered.size(); ++b) {
+        excess += std::max(0.0, covered[b] - binArea) - std::max(0.0, fixedCover[b] - binArea);
     }
-    return modules > 0.0 ? 1.0 - unionArea / modules : 0.0;
+    return excess / (averageArea * static_cast<double>(cells.size()));
 }
 
 void Kraftwerk2Placer::writeFrame(const std::string &note, std::size_t step, double overlap) const {
@@ -396,7 +395,7 @@ void Kraftwerk2Placer::measureCells() {
     floorX = std::max(1e-9, widthSum / count);
     floorY = std::max(1e-9, heightSum / count);
     averageSize = (floorX + floorY) / 2.0;
-    targetMovement = opts.targetMovement > 0.0 ? opts.targetMovement : averageSize;
+    targetMovement = opts.targetMovement * averageSize;
 }
 
 void Kraftwerk2Placer::buildGrids() {
@@ -454,7 +453,7 @@ void Kraftwerk2Placer::setModuleDensities() {
     for (std::size_t i = 0; i < cells.size(); ++i) {
         const double area = graph.getCell(cells[i]).getArea();
         moduleDensity[i] = getModuleDensity(area);
-        moveWeight[i] = (area / averageArea) / static_cast<double>(cells.size());
+        moveWeight[i] = area / (averageArea * averageSize * static_cast<double>(cells.size()));
     }
     fixedDemand.assign(densityGrid->size(), 0.0);
     for (const BBox &box : fixedBoxes) {
@@ -475,19 +474,26 @@ void Kraftwerk2Placer::solveMove(const Density &density, std::vector<double> &dx
         [&] {
             buildSystem(false, false, sysY);
         });
+    const double restX = getRestSpring(sysX);
+    const double restY = getRestSpring(sysY);
     parallelFor(cells.size(), [&](std::size_t i) {
         const std::size_t c = cells[i];
         const Vertex &cell = graph.getCell(c);
         const Point gradient = potential->getGradient(
             Point(solution.x[c] + cell.width / 2.0, solution.y[c] + cell.height / 2.0));
-        sysX.diag[i] += moveWeight[i];
-        sysY.diag[i] += moveWeight[i];
+        sysX.diag[i] += restX + moveWeight[i];
+        sysY.diag[i] += restY + moveWeight[i];
         sysX.rhs[i] = -moveWeight[i] * gradient.x;
         sysY.rhs[i] = -moveWeight[i] * gradient.y;
     });
-    dx.assign(cells.size(), 0.0);
-    dy.assign(cells.size(), 0.0);
     solveSystems(dx, dy);
+}
+
+double Kraftwerk2Placer::getRestSpring(const SparseSystem &sys) const {
+    const double stiffness = getDeterministicSum(cells.size(), [&sys](std::size_t i) {
+        return sys.diag[i];
+    });
+    return opts.restSpringShare * stiffness / static_cast<double>(cells.size());
 }
 
 double Kraftwerk2Placer::moveCells(const std::vector<double> &dx, const std::vector<double> &dy) {
@@ -508,13 +514,21 @@ double Kraftwerk2Placer::moveCells(const std::vector<double> &dx, const std::vec
 Spreading Kraftwerk2Placer::spread() {
     Spreading result;
     double weightScale = 1.0;
-    std::vector<double> dx;
-    std::vector<double> dy;
+    double leastOverlap = std::numeric_limits<double>::max();
+    std::size_t stalledFor = 0;
+    std::vector<double> dx(cells.size(), 0.0);
+    std::vector<double> dy(cells.size(), 0.0);
     while (result.iterations < opts.maxIters) {
         const Density density = getDensity();
         result.overlap = density.overlap;
         if (density.overlap <= opts.targetOverlap) {
-            result.converged = true;
+            result.stopReason = std::format("overlap below {}", opts.targetOverlap);
+            break;
+        }
+        stalledFor = density.overlap < leastOverlap ? 0 : stalledFor + 1;
+        leastOverlap = std::min(leastOverlap, density.overlap);
+        if (stalledFor == opts.stallIters) {
+            result.stopReason = "overlap no longer falls";
             break;
         }
         const std::size_t iteration = ++result.iterations;
@@ -554,9 +568,7 @@ void Kraftwerk2Placer::report(const Spreading &spreading, double seconds) const 
     ReportTable summary("Global placement (Kraftwerk2)");
     summary.setHeaders({"metric", "value"});
     summary.addRow({"iterations", std::format("{}", spreading.iterations)});
-    summary.addRow({"stopped because", spreading.converged
-                                           ? std::format("overlap below {}", opts.targetOverlap)
-                                           : "iteration limit"});
+    summary.addRow({"stopped because", spreading.stopReason});
     summary.addRow({"final overlap", std::format("{:.3f}", spreading.overlap)});
     summary.addRow({"potential grid", std::format("{0}x{0}", potential->getBins())});
     summary.addRow({"target movement", std::format("{:.3g}", targetMovement)});
@@ -564,10 +576,6 @@ void Kraftwerk2Placer::report(const Spreading &spreading, double seconds) const 
     summary.addRow({"HPWL final", std::format("{:.6e}", db.getHpwl(solution))});
     summary.addRow({"seconds", std::format("{:.3f}", seconds)});
     summary.emit();
-    if (!spreading.converged) {
-        ktlog.warning("Kraftwerk2 stopped at the iteration limit with overlap {:.3f}",
-                      spreading.overlap);
-    }
 }
 
 void Kraftwerk2Placer::place(const Kraftwerk2Options &options) {

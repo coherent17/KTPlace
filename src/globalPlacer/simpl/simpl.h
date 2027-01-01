@@ -12,4 +12,7 @@ namespace ktplace::simpl {
 [[nodiscard]] Solution runSimpl(const ktDM &db, const SimplOptions &options,
                                 const ProgressHooks &hooks = {});
 
+[[nodiscard]] Solution resumeSimpl(const ktDM &db, const SimplOptions &options,
+                                   const ProgressHooks &hooks = {});
+
 }  // namespace ktplace::simpl

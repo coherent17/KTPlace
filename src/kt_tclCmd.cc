@@ -7,7 +7,6 @@
 #include "globalPlacer/ntuplace1/ntuplace1_options.h"
 #include "globalPlacer/simpl/simpl_options.h"
 #include "legalizer/abacus/abacus_options.h"
-#include "legalizer/multirow/multirow_options.h"
 #include "legalizer/ripplelg/ripplelg_options.h"
 #include "legalizer/tetris/tetris_options.h"
 #include "tcl/kt_tcl.h"
@@ -54,8 +53,6 @@ std::vector<std::string_view> getOptionNamesOf(Component component) {
             return getOptionNames<Kraftwerk2Options>();
         case Component::Abacus:
             return getOptionNames<AbacusOptions>();
-        case Component::MultiRow:
-            return getOptionNames<MultiRowOptions>();
         case Component::Tetris:
             return getOptionNames<TetrisOptions>();
         case Component::RippleLg:
@@ -175,8 +172,7 @@ void registerCommands(tcl::Interpreter &interpreter) {
     registerStep(interpreter,
                  {.name = "legalize_placement",
                   .usage = "legalize_placement [abacus|tetris|ripplelg]",
-                  .summary = "legalize (default: the flow legalizer option); the multi-row "
-                             "legalizer when cells span rows",
+                  .summary = "legalize (default: the flow legalizer option)",
                   .arity = {.min = 0, .max = 1}},
                  Needs::Design, [](FlowMgr &flow, Arguments args) {
                      chooseAlgorithm("legalizer", args);

@@ -18,8 +18,8 @@ exact best positions. The first three run in a loop until the wirelength stops
 improving, and clustering runs before and after the loop.
 
 **Where it sits in the flow.** FastDP is the last placement stage in KTPlace. It runs
-after legalization ([Abacus](../../legalization/abacus/README.md) or multi-row
-legalization) and its result is the placement that gets written out.
+after legalization (by default [Abacus](../../legalization/abacus/README.md)) and its
+result is the placement that gets written out.
 
 ## Read first
 

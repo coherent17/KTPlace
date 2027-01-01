@@ -2,13 +2,46 @@
 
 #include "geometry/kt_geometry.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
+#include <optional>
 #include <span>
 #include <vector>
 
 namespace ktplace {
 
 inline constexpr int noRegion = -1;
+
+struct SiteGrid {
+    static constexpr double tolerance = 1e-6;
+
+    double origin = 0.0;
+    double pitch = 1.0;
+
+    [[nodiscard]] double getSiteAtOrAfter(double x) const {
+        return origin + std::ceil((x - origin) / pitch - tolerance) * pitch;
+    }
+    [[nodiscard]] double getSiteAtOrBefore(double x) const {
+        return origin + std::floor((x - origin) / pitch + tolerance) * pitch;
+    }
+    [[nodiscard]] double getNearestSite(double x) const {
+        return origin + std::round((x - origin) / pitch) * pitch;
+    }
+    [[nodiscard]] double getRoom(const Interval &gap) const {
+        return getSiteAtOrBefore(gap.end) - getSiteAtOrAfter(gap.start);
+    }
+    [[nodiscard]] double getClampedSite(double x, double width, const Interval &gap) const {
+        const double first = getSiteAtOrAfter(gap.start);
+        return std::clamp(getNearestSite(x), first,
+                          std::max(first, getSiteAtOrBefore(gap.end - width)));
+    }
+    [[nodiscard]] std::optional<double> getFittingSite(double x, double width,
+                                                       const Interval &gap) const {
+        const double site = getClampedSite(x, width, gap);
+        return site + width <= gap.end + tolerance * pitch ? std::optional(site) : std::nullopt;
+    }
+};
 
 struct Subrow {
     Interval x;
@@ -18,12 +51,8 @@ struct Subrow {
 struct Row {
     double coordinate = 0.0;
     double height = 0.0;
-    double sitePitch = 0.0;
+    SiteGrid sites;
     std::vector<Subrow> subrows;
-
-    [[nodiscard]] double getPitch() const noexcept {
-        return sitePitch;
-    }
 };
 
 struct FenceRect {
@@ -32,9 +61,10 @@ struct FenceRect {
 };
 
 [[nodiscard]] std::vector<Subrow> splitRowByFences(const Interval &row, const Interval &band,
-                                                   double grid,
+                                                   const SiteGrid &sites,
                                                    const std::vector<FenceRect> &rects);
 
+[[nodiscard]] std::size_t getRowSpan(double cellHeight, double rowHeight);
 [[nodiscard]] bool isStacked(std::span<const Row> rows, std::size_t bottom, std::size_t count);
 [[nodiscard]] std::vector<Interval> getBlockedX(const Interval &band, std::span<const BBox> boxes,
                                                 double tolerance);

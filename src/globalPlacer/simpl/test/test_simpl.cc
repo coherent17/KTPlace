@@ -12,7 +12,6 @@
 #include "globalPlacer/simpl/simpl_grid.h"
 #include "globalPlacer/simpl/simpl_lookAheadLegalizer.h"
 #include "globalPlacer/simpl/simpl_options.h"
-#include "util/kt_configMgr.h"
 
 #include <boost/test/unit_test.hpp>
 #include <span>
@@ -129,39 +128,6 @@ LookAheadLegalizer getLegalizer(const ktDM &db, const SimplOptions &options) {
 
 }  // namespace
 
-struct ScopedOption {
-    ScopedOption(Component component, std::string key, OptionValue value) {
-        ConfigMgr::getInstance().set(component, std::move(key), std::move(value));
-    }
-    ~ScopedOption() {
-        ConfigMgr::getInstance().clear();
-    }
-    ScopedOption(const ScopedOption &) = delete;
-    ScopedOption &operator=(const ScopedOption &) = delete;
-};
-
-struct Offered {
-    std::size_t lss = 0;
-    std::size_t bounds = 0;
-};
-
-Offered getOffered() {
-    ktDM db;
-    (void)buildDesign(db, false);
-    auto options = loadOptions<SimplOptions>();
-    options.maxIters = 30;
-    ProgressHooks hooks;
-    Offered n;
-    hooks.onFrame = [&n](const Solution &, const FrameInfo &info) {
-        n.lss += info.series == "LSS" ? 1u : 0u;
-    };
-    hooks.onBounds = [&n](std::span<const BoundsPoint> curve) {
-        n.bounds = curve.size();
-    };
-    (void)simpl::runSimpl(db, options, hooks);
-    return n;
-}
-
 BOOST_AUTO_TEST_SUITE(ktplace_simpl)
 
 BOOST_AUTO_TEST_CASE(the_returned_placement_keeps_members_in_their_fence) {
@@ -230,30 +196,36 @@ BOOST_AUTO_TEST_CASE(a_crowd_spreads_and_a_distant_cell_stays) {
     BOOST_TEST((placement.getPosition(distant) == Point(20.0, 20.0)));
 }
 
-BOOST_AUTO_TEST_CASE(a_macro_fills_the_bins_it_covers_and_stays) {
+BOOST_AUTO_TEST_CASE(a_resumed_run_starts_from_the_placement_in_the_database) {
     ktDM db;
-    addRows(db);
-    const std::size_t macro = db.addCell("macro", 100.0, 10.0 * rowHeight);
-    db.setCellPosition(macro, Point(160.0, 160.0));
-    SimplOptions options;
-    options.binsPerAxis = 20;
-    const LookAheadLegalizer legalizer = getLegalizer(db, options);
-
-    Solution placement = db.getSolution();
-    BOOST_TEST(legalizer.getExcessArea(placement) == 0.0);
-    legalizer.legalize(placement);
-    BOOST_TEST((placement.getPosition(macro) == Point(160.0, 160.0)));
+    (void)buildDesign(db, true);
+    (void)place(db, true);
+    std::vector<BoundsPoint> bounds;
+    const SimplOptions options;
+    const Solution resumed = simpl::resumeSimpl(
+        db, options, {.onFrame = {}, .onBounds = [&bounds](std::span<const BoundsPoint> curve) {
+                          bounds.assign(curve.begin(), curve.end());
+                      }});
+    BOOST_TEST(bounds.size() == options.resumedIters);
+    BOOST_TEST(bounds.front().lower == db.getHpwl());
+    BOOST_TEST(db.getHpwl(resumed) < 1.1 * db.getHpwl());
 }
 
-BOOST_AUTO_TEST_CASE(snapshot_cadence_is_simpls_own_option) {
-    const Offered byDefault = getOffered();
-    BOOST_TEST(byDefault.lss > 0u);
-    BOOST_TEST(byDefault.bounds > 0u);
-    {
-        const ScopedOption off(Component::Simpl, "trace_every", OptionValue{0});
-        const Offered n = getOffered();
-        BOOST_TEST(n.lss == 0u);
-        BOOST_TEST(n.bounds == byDefault.bounds);
+BOOST_AUTO_TEST_CASE(frames_follow_trace_every) {
+    ktDM db;
+    (void)buildDesign(db, false);
+    for (const std::size_t every : {0, 1}) {
+        SimplOptions options;
+        options.maxIters = 5;
+        options.traceEvery = every;
+        std::size_t frames = 0;
+        (void)simpl::runSimpl(db, options,
+                              {.onFrame =
+                                   [&frames](const Solution &, const FrameInfo &info) {
+                                       frames += info.series == "LSS" ? 1U : 0U;
+                                   },
+                               .onBounds = {}});
+        BOOST_TEST(frames == every * options.maxIters);
     }
 }
 

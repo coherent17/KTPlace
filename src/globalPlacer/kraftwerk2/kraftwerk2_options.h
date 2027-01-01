@@ -14,11 +14,13 @@ struct Kraftwerk2Options {
     std::size_t initIters = 5;
     std::size_t maxIters = 1000;
     double targetOverlap = 0.2;
-    double targetMovement = 0.0;
+    double targetMovement = 8.0;
     double targetDensity = 1.0;
     double largeModuleArea = 50.0;
-    double cgTol = 1e-5;
+    double cgTol = 1e-3;
     std::size_t cgMaxIter = 150;
+    double restSpringShare = 1e-4;
+    std::size_t stallIters = 8;
     std::size_t traceEvery = 2;
     std::size_t reportEvery = 5;
 

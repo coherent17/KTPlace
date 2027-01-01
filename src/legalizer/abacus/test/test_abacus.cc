@@ -6,179 +6,95 @@
 #include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
 #include "legalizer/abacus/abacus.h"
-#include "util/kt_configMgr.h"
 
 #include <boost/test/unit_test.hpp>
-#include <cmath>
 #include <string>
-#include <vector>
+#include <utility>
 
 using namespace ktplace;
 
 namespace {
 
 constexpr double rowHeight = 10.0;
-constexpr int rowCount = 10;
-constexpr double rowWidth = 100.0;
 
 void addRows(ktDM &db) {
-    for (int r = 0; r < rowCount; ++r) {
+    for (int r = 0; r < 10; ++r) {
         const std::size_t row = db.addRow(r * rowHeight, rowHeight, 1.0, 1.0);
-        (void)db.addSubrow(row, 0.0, rowWidth);
+        (void)db.addSubrow(row, 0.0, 100.0);
     }
 }
 
-std::vector<std::size_t> addCells(ktDM &db, const std::string &prefix, int n, double x, double y) {
-    std::vector<std::size_t> ids;
-    for (int i = 0; i < n; ++i) {
+void addCells(ktDM &db, const std::string &prefix, int count, const Point &position) {
+    for (int i = 0; i < count; ++i) {
         const std::size_t id = db.addCell(prefix + std::to_string(i), 1.0, rowHeight);
-        db.setCellPosition(id, Point(x, y));
-        ids.push_back(id);
+        db.setCellPosition(id, position);
     }
-    return ids;
 }
 
-void addFence(ktDM &db, double x0, double y0, double x1, double y1, const std::string &prefix) {
-    ConstraintMgr mgr;
-    const int id = mgr.addRegion("f0", {Point(x0, y0), Point(x1, y1)});
-    (void)mgr.assignByPrefix(id, prefix, db.getGraph());
-    db.setConstraints(std::move(mgr));
+void fenceMembers(ktDM &db, const BBox &box) {
+    ConstraintMgr fences;
+    const int region = fences.addRegion("f0", {box.lowerLeft, box.upperRight});
+    (void)fences.assignByPrefix(region, "m", db.getGraph());
+    db.setConstraints(std::move(fences));
 }
 
 void legalize(ktDM &db) {
     db.setSolution(abacus::runAbacus(db, AbacusOptions{}));
 }
 
-bool isEveryCellOnARow(const ktDM &db) {
-    for (std::size_t id = 0; id < db.getNumCells(); ++id) {
-        const auto [x, y] = db.getCellPosition(id);
-        const double row = std::round(y / rowHeight);
-        if (std::abs(y - row * rowHeight) > 1e-9 || row < 0.0 || row >= rowCount || x < -1e-9 ||
-            x + 1.0 > rowWidth + 1e-9) {
-            return false;
-        }
-    }
-    return true;
-}
-
-std::size_t getOverlappingPairs(const ktDM &db) {
-    std::size_t pairs = 0;
-    for (std::size_t a = 0; a < db.getNumCells(); ++a) {
-        for (std::size_t b = a + 1; b < db.getNumCells(); ++b) {
-            const auto [ax, ay] = db.getCellPosition(a);
-            const auto [bx, by] = db.getCellPosition(b);
-            pairs += std::abs(ax - bx) < 1.0 - 1e-9 && std::abs(ay - by) < rowHeight - 1e-9;
-        }
-    }
-    return pairs;
-}
-
-bool isInsideBox(const ktDM &db, std::size_t id, double x0, double y0, double x1, double y1) {
-    const auto [x, y] = db.getCellPosition(id);
-    return x >= x0 - 1e-9 && x + 1.0 <= x1 + 1e-9 && y >= y0 - 1e-9 && y + rowHeight <= y1 + 1e-9;
-}
-
-bool overlapsBox(const ktDM &db, std::size_t id, double x0, double y0, double x1, double y1) {
-    const auto [x, y] = db.getCellPosition(id);
-    return x < x1 - 1e-9 && x + 1.0 > x0 + 1e-9 && y < y1 - 1e-9 && y + rowHeight > y0 + 1e-9;
-}
-
 }  // namespace
-
-struct ScopedOption {
-    ScopedOption(Component component, std::string key, OptionValue value) {
-        ConfigMgr::getInstance().set(component, std::move(key), std::move(value));
-    }
-    ~ScopedOption() {
-        ConfigMgr::getInstance().clear();
-    }
-    ScopedOption(const ScopedOption &) = delete;
-    ScopedOption &operator=(const ScopedOption &) = delete;
-};
 
 BOOST_AUTO_TEST_SUITE(ktplace_abacus)
 
-BOOST_AUTO_TEST_CASE(members_far_outside_are_brought_into_their_fence) {
+BOOST_AUTO_TEST_CASE(a_pile_of_cells_becomes_legal) {
     ktDM db;
     addRows(db);
-    const auto members = addCells(db, "m", 40, 90.0, 85.0);
-    addFence(db, 20.0, 20.0, 50.0, 60.0, "m");
-
+    addCells(db, "c", 50, Point(50.0, 50.0));
     legalize(db);
-    BOOST_TEST(isEveryCellOnARow(db));
-    for (const std::size_t id : members) {
-        BOOST_TEST(isInsideBox(db, id, 20.0, 20.0, 50.0, 60.0), "member " << id << " outside");
-    }
+    BOOST_TEST(db.getDefects().empty());
 }
 
-BOOST_AUTO_TEST_CASE(non_members_inside_a_fence_are_moved_out) {
+BOOST_AUTO_TEST_CASE(every_cell_ends_on_its_side_of_a_fence) {
     ktDM db;
     addRows(db);
-    const auto members = addCells(db, "m", 5, 30.0, 30.0);
-    const auto others = addCells(db, "o", 30, 30.0, 30.0);
-    addFence(db, 20.0, 20.0, 50.0, 60.0, "m");
-
+    addCells(db, "m", 40, Point(90.0, 85.0));
+    addCells(db, "o", 30, Point(30.0, 30.0));
+    fenceMembers(db, BBox(Point(20.0, 20.0), Point(50.0, 60.0)));
     legalize(db);
-    BOOST_TEST(isEveryCellOnARow(db));
-    for (const std::size_t id : others) {
-        BOOST_TEST(!overlapsBox(db, id, 20.0, 20.0, 50.0, 60.0), "non-member " << id << " inside");
-    }
-    for (const std::size_t id : members) {
-        BOOST_TEST(isInsideBox(db, id, 20.0, 20.0, 50.0, 60.0));
-    }
+    BOOST_TEST(db.getDefects().empty());
 }
 
-BOOST_AUTO_TEST_CASE(a_fence_whose_edge_overflows_is_filled_from_the_left) {
+BOOST_AUTO_TEST_CASE(a_fence_without_a_spare_site_is_filled) {
     ktDM db;
     addRows(db);
-    const auto members = addCells(db, "m", 12, 95.0, 40.0);
-    addFence(db, 10.0, 40.0, 22.0, 50.0, "m");
-
+    addCells(db, "m", 12, Point(95.0, 40.0));
+    fenceMembers(db, BBox(Point(10.0, 40.0), Point(22.0, 50.0)));
     legalize(db);
-    BOOST_TEST(isEveryCellOnARow(db));
-    BOOST_TEST(getOverlappingPairs(db) == 0u);
-    for (const std::size_t id : members) {
-        BOOST_TEST(isInsideBox(db, id, 10.0, 40.0, 22.0, 50.0), "member " << id << " outside");
-    }
-}
-
-BOOST_AUTO_TEST_CASE(an_unfenced_design_is_legalized_as_before) {
-    ktDM db;
-    addRows(db);
-    const auto cells = addCells(db, "c", 50, 50.0, 50.0);
-    legalize(db);
-    BOOST_TEST(isEveryCellOnARow(db));
-    BOOST_TEST(getOverlappingPairs(db) == 0u);
-    (void)cells;
-}
-
-BOOST_AUTO_TEST_CASE(frame_count_is_abacus_own_option) {
-    const auto framesOffered = [] {
-        ktDM db;
-        addRows(db);
-        (void)addCells(db, "c", 30, 30.0, 30.0);
-        std::size_t frames = 0;
-        (void)abacus::runAbacus(db, loadOptions<AbacusOptions>(),
-                                {.onFrame = [&frames](const Solution &, const FrameInfo &) {
-                                    ++frames;
-                                }});
-        return frames;
-    };
-    {
-        const ScopedOption none(Component::Abacus, "frames", OptionValue{0});
-        BOOST_TEST(framesOffered() == 2u);
-    }
-    const ScopedOption five(Component::Abacus, "frames", OptionValue{5});
-    BOOST_TEST(framesOffered() == 2u + 5u);
+    BOOST_TEST(db.getDefects().empty());
 }
 
 BOOST_AUTO_TEST_CASE(a_cell_goes_to_the_nearest_row_in_either_direction) {
     for (const auto &[y, nearest] : {std::pair(39.0, 40.0), std::pair(31.0, 30.0)}) {
         ktDM db;
         addRows(db);
-        const std::vector<std::size_t> ids = addCells(db, "c", 1, 30.0, y);
+        addCells(db, "c", 1, Point(30.0, y));
         legalize(db);
-        BOOST_TEST(db.getCellPosition(ids.front()).y == nearest);
+        BOOST_TEST(db.getCellPosition("c0").y == nearest);
+    }
+}
+
+BOOST_AUTO_TEST_CASE(frames_follow_their_option) {
+    for (const std::size_t between : {0, 5}) {
+        ktDM db;
+        addRows(db);
+        addCells(db, "c", 30, Point(30.0, 30.0));
+        AbacusOptions options;
+        options.frames = between;
+        std::size_t offered = 0;
+        (void)abacus::runAbacus(db, options, {.onFrame = [&](const Solution &, const FrameInfo &) {
+                                    ++offered;
+                                }});
+        BOOST_TEST(offered == 2 + between);
     }
 }
 

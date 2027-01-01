@@ -5,6 +5,7 @@
 #include "datamodel/kt_rows.h"
 #include "datamodel/kt_solution.h"
 #include "geometry/kt_geometry.h"
+#include "legalizer/multirow/multirow.h"
 #include "legalizer/ripplelg/ripplelg_options.h"
 #include "solver/kt_assignment.h"
 #include "solver/kt_networkSimplex.h"
@@ -113,13 +114,9 @@ private:
         std::vector<std::pair<std::uint32_t, double>> moved;
     };
 
-    [[nodiscard]] std::size_t getSpan(double height) const;
     [[nodiscard]] std::size_t getNearestRow(double y) const;
-    [[nodiscard]] double snapUp(double x, std::size_t row) const;
-    [[nodiscard]] double snapDown(double x, std::size_t row) const;
+    void placeTallCells(const std::vector<std::size_t> &tallCells);
     void buildPieces();
-    [[nodiscard]] std::vector<Interval> getFreeBlockX(std::size_t bottomRow, std::uint32_t v) const;
-    void placeTallCells(std::vector<std::uint32_t> tall);
     void commit(std::uint32_t t, const Insertion &best);
     void legalizeCells(std::vector<std::uint32_t> cells, Stats &stats);
     using MatchingBin = std::pair<long, long>;
@@ -156,15 +153,9 @@ private:
     std::vector<char> placed;
     std::vector<BBox> blocked = db.getFixedCellAndIoPinBoxes();
     std::vector<std::vector<Subrow>> pieces;
-    std::vector<double> rowOrigin;
-    std::vector<double> rowPitch;
     std::vector<std::vector<std::uint32_t>> rowCells;
     double widest = 0.0;
 };
-
-std::size_t RippleLegalizer::getSpan(double height) const {
-    return static_cast<std::size_t>(std::max(1.0, std::ceil(height / rowHeight - 1e-6)));
-}
 
 std::size_t RippleLegalizer::getNearestRow(double y) const {
     const auto above = std::ranges::lower_bound(rows, y, {}, &Row::coordinate);
@@ -178,78 +169,17 @@ std::size_t RippleLegalizer::getNearestRow(double y) const {
     return k;
 }
 
-double RippleLegalizer::snapUp(double x, std::size_t row) const {
-    const double pitch = rowPitch[row];
-    return rowOrigin[row] + std::ceil((x - rowOrigin[row]) / pitch - eps) * pitch;
-}
-
-double RippleLegalizer::snapDown(double x, std::size_t row) const {
-    const double pitch = rowPitch[row];
-    return rowOrigin[row] + std::floor((x - rowOrigin[row]) / pitch + eps) * pitch;
+void RippleLegalizer::placeTallCells(const std::vector<std::size_t> &tallCells) {
+    placement = multirow::placeTallCells(db, tallCells);
+    for (const std::size_t c : tallCells) {
+        blocked.push_back(BBox::of(xs[c], ys[c], graph.getCell(c).width, graph.getCell(c).height));
+    }
 }
 
 void RippleLegalizer::buildPieces() {
     pieces.clear();
     for (const Row &row : rows) {
         pieces.push_back(getFreeSubrows(row, blocked, eps));
-    }
-}
-
-std::vector<Interval> RippleLegalizer::getFreeBlockX(std::size_t bottomRow, std::uint32_t v) const {
-    const Vertex &cell = graph.getCell(v);
-    const int region = db.getRegionOf(v);
-    const double y = rows[bottomRow].coordinate;
-    const std::vector<Interval> covers = getBlockedX(Interval(y, y + cell.height), blocked, eps);
-    std::vector<Interval> free{Interval(-inf, inf)};
-    for (std::size_t k = bottomRow; k < bottomRow + spanOf[v]; ++k) {
-        std::vector<Interval> open;
-        for (const Subrow &sub : rows[k].subrows) {
-            if (sub.region == region) {
-                std::ranges::copy(getUncovered(sub.x, covers), std::back_inserter(open));
-            }
-        }
-        std::ranges::stable_sort(open);
-        free = getIntersections(free, open);
-    }
-    return free;
-}
-
-void RippleLegalizer::placeTallCells(std::vector<std::uint32_t> tall) {
-    std::ranges::stable_sort(tall, [&](std::uint32_t a, std::uint32_t b) {
-        const Vertex &ca = graph.getCell(a);
-        const Vertex &cb = graph.getCell(b);
-        return ca.width * ca.height > cb.width * cb.height;
-    });
-    for (const std::uint32_t v : tall) {
-        const Vertex &cell = graph.getCell(v);
-        double bestCost = inf;
-        BBox best = BBox(Point(0.0, 0.0), Point(0.0, 0.0));
-        for (std::size_t r = 0; r < rows.size(); ++r) {
-            const double dy = rows[r].coordinate - gy[v];
-            if (std::abs(dy) >= bestCost || !isStacked(rows, r, spanOf[v])) {
-                continue;
-            }
-            for (const Interval &a : getFreeBlockX(r, v)) {
-                const double lo = snapUp(a.start, r);
-                const double hi = snapDown(a.end - cell.width, r);
-                if (hi < lo - eps) {
-                    continue;
-                }
-                const double x = std::clamp(snapDown(gx[v] + rowPitch[r] / 2.0, r), lo, hi);
-                const double cost = std::abs(x - gx[v]) + std::abs(dy);
-                if (cost < bestCost) {
-                    bestCost = cost;
-                    best = BBox::of(x, rows[r].coordinate, cell.width, cell.height);
-                }
-            }
-        }
-        if (!std::isfinite(bestCost)) {
-            continue;
-        }
-        xs[v] = best.lowerLeft.x;
-        ys[v] = best.lowerLeft.y;
-        placed[v] = 1;
-        blocked.push_back(best);
     }
 }
 
@@ -449,8 +379,9 @@ bool RippleLegalizer::Window::assignMembers() {
                 return false;
             }
             piece->members.push_back(i);
-            cell.earliest = std::max(cell.earliest, legalizer.snapUp(piece->x.start, k));
-            cell.latest = std::min(cell.latest, legalizer.snapDown(piece->x.end - cell.width, k));
+            const SiteGrid &sites = legalizer.rows[k].sites;
+            cell.earliest = std::max(cell.earliest, sites.getSiteAtOrAfter(piece->x.start));
+            cell.latest = std::min(cell.latest, sites.getSiteAtOrBefore(piece->x.end - cell.width));
         }
     }
     return true;
@@ -529,18 +460,19 @@ bool RippleLegalizer::Window::cutAt(std::size_t bottom, double at) {
         if (piece == nullptr || piece->region != legalizer.db.getRegionOf(target)) {
             return false;
         }
+        const SiteGrid &sites = legalizer.rows[k].sites;
         const auto after = std::ranges::partition_point(piece->members, [&](std::size_t i) {
             return cells[i].getCentre() < at;
         });
         if (after == piece->members.begin()) {
-            split.lo = std::max(split.lo, legalizer.snapUp(piece->x.start, k));
+            split.lo = std::max(split.lo, sites.getSiteAtOrAfter(piece->x.start));
         } else {
             const std::size_t before = *std::prev(after);
             split.lo = std::max(split.lo, cells[before].earliest + cells[before].width);
             split.lefts.push_back(before);
         }
         if (after == piece->members.end()) {
-            split.hi = std::min(split.hi, legalizer.snapDown(piece->x.end - width, k));
+            split.hi = std::min(split.hi, sites.getSiteAtOrBefore(piece->x.end - width));
         } else {
             split.hi = std::min(split.hi, cells[*after].latest - width);
             split.rights.push_back(*after);
@@ -676,8 +608,9 @@ void RippleLegalizer::Window::trySplit(std::size_t bottom, double limit, Inserti
     }
     measureReach();
     const double ideal = getCheapestX();
-    const double down = getClamped(legalizer.snapDown(ideal, bottom));
-    const double up = getClamped(legalizer.snapUp(ideal, bottom));
+    const SiteGrid &sites = legalizer.rows[bottom].sites;
+    const double down = getClamped(sites.getSiteAtOrBefore(ideal));
+    const double up = getClamped(sites.getSiteAtOrAfter(ideal));
     const double costDown = getCostAt(down);
     const double costUp = getCostAt(up);
     const double total = std::min(costDown, costUp) + dy;
@@ -937,9 +870,7 @@ bool RippleLegalizer::refineFixedOrder() {
     std::vector<std::tuple<std::uint32_t, double, double>> ranges;
     for (std::size_t node = 1; node < cellOf.size(); ++node) {
         const std::uint32_t c = cellOf[node];
-        const double wanted = std::round((gx[c] - rowOrigin[bottomOf[c]]) / rowPitch[bottomOf[c]]) *
-                                  rowPitch[bottomOf[c]] +
-                              rowOrigin[bottomOf[c]];
+        const double wanted = rows[bottomOf[c]].sites.getNearestSite(gx[c]);
         flow.addArc(node, 0, 1.0, wanted);
         flow.addArc(0, node, 1.0, -wanted);
     }
@@ -958,8 +889,8 @@ bool RippleLegalizer::refineFixedOrder() {
             const Subrow &piece = pieces[k][p];
             const bool first = m == 0 || xs[list[m - 1]] < piece.x.start - eps;
             const bool last = m + 1 == list.size() || xs[list[m + 1]] >= piece.x.end - eps;
-            const double lo = snapUp(piece.x.start, k);
-            const double hi = snapDown(piece.x.end - width, k);
+            const double lo = rows[k].sites.getSiteAtOrAfter(piece.x.start);
+            const double hi = rows[k].sites.getSiteAtOrBefore(piece.x.end - width);
             ranges.emplace_back(c, lo, hi);
             if (first) {
                 flow.addArc(0, nodeOf[c], solver::unlimited, -lo);
@@ -982,9 +913,7 @@ bool RippleLegalizer::refineFixedOrder() {
     std::vector<double> next = xs;
     for (std::size_t node = 1; node < cellOf.size(); ++node) {
         const std::uint32_t c = cellOf[node];
-        const std::size_t row = bottomOf[c];
-        const double x = potential[0] - potential[node];
-        next[c] = rowOrigin[row] + std::round((x - rowOrigin[row]) / rowPitch[row]) * rowPitch[row];
+        next[c] = rows[bottomOf[c]].sites.getNearestSite(potential[0] - potential[node]);
     }
     const bool legal =
         std::ranges::all_of(neighbours,
@@ -1047,13 +976,6 @@ Stats RippleLegalizer::run(const RipplelgOptions &options) {
     if (rows.empty() || !std::isfinite(rowHeight)) {
         return stats;
     }
-    rowOrigin.assign(rows.size(), 0.0);
-    rowPitch.assign(rows.size(), 1.0);
-    for (std::size_t k = 0; k < rows.size(); ++k) {
-        rowOrigin[k] = rows[k].subrows.empty() ? 0.0 : rows[k].subrows.front().x.start;
-        rowPitch[k] = rows[k].getPitch() > 0.0 ? rows[k].getPitch() : 1.0;
-    }
-    std::vector<std::uint32_t> tall;
     std::vector<std::uint32_t> cells;
     for (std::uint32_t c = 0; c < n; ++c) {
         const Vertex &cell = graph.getCell(c);
@@ -1061,23 +983,22 @@ Stats RippleLegalizer::run(const RipplelgOptions &options) {
             continue;
         }
         ++stats.movable;
-        spanOf[c] = getSpan(cell.height);
+        spanOf[c] = getRowSpan(cell.height, rowHeight);
         stats.multiRow += spanOf[c] > 1 ? 1 : 0;
-        if (spanOf[c] > opts.maxCellRows) {
-            tall.push_back(c);
-        } else {
+        if (spanOf[c] <= opts.maxCellRows) {
             small[c] = 1;
             cells.push_back(c);
             widest = std::max(widest, cell.width);
         }
     }
-    stats.tall = tall.size();
+    const std::vector<std::size_t> tallCells = db.getCellsTallerThan(opts.maxCellRows);
+    stats.tall = tallCells.size();
     writeFrame("Input - global placement", 0);
     const auto clock = [] {
         return std::chrono::steady_clock::now();
     };
     auto start = clock();
-    placeTallCells(tall);
+    placeTallCells(tallCells);
     buildPieces();
     rowCells.assign(rows.size(), {});
     legalizeCells(cells, stats);

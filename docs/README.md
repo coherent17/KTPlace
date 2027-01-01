@@ -7,7 +7,7 @@ placement. A run goes through three stages, each a separate algorithm:
 ```mermaid
 flowchart LR
     read[read design]:::io --> gp["global placement<br/>SimPL, Kraftwerk2 or NTUplace"]:::stage
-    gp --> lg["legalization<br/>Abacus or multi-row"]:::stage
+    gp --> lg["legalization<br/>Abacus, Tetris or RippleLG"]:::stage
     lg --> dp["detailed placement<br/>FastDP"]:::stage
     dp --> out[placed.pl]:::io
     classDef io fill:#fef3c7,stroke:#d97706,color:#451a03

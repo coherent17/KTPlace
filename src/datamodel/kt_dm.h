@@ -86,9 +86,8 @@ public:
 
     [[nodiscard]] BBox getPlacementDieBox() const;
 
-    [[nodiscard]] std::size_t getMultiRowCells() const;
     [[nodiscard]] double getRowHeight() const;
-    [[nodiscard]] double getMacroHeight() const;
+    [[nodiscard]] std::vector<std::size_t> getCellsTallerThan(std::size_t rows) const;
     [[nodiscard]] std::vector<Row> getFencedRows() const;
     [[nodiscard]] int getRegionOf(std::size_t cellId) const;
 
@@ -101,15 +100,6 @@ public:
 
     void clear();
 
-    struct Utilisation {
-        double cellArea = 0.0;
-        double fixedArea = 0.0;
-        double rowArea = 0.0;
-        double rowHeight = 0.0;
-        std::size_t multiRow = 0;
-        std::size_t cells = 0;
-    };
-
     void report() const;
     void reportStatistics() const;
     void reportUtilisation() const;
@@ -117,8 +107,7 @@ public:
     [[nodiscard]] std::uint32_t getChecksum() const;
 
 private:
-    [[nodiscard]] std::pair<std::size_t, std::size_t> getStats() const;
-    [[nodiscard]] Utilisation measureUtilisation() const;
+    [[nodiscard]] std::vector<Defect> getLegalityCounts() const;
 
     Graph graph;
     DieInfo dieInfo;

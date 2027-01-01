@@ -10,7 +10,6 @@
 #include <boost/test/unit_test.hpp>
 #include <string>
 #include <utility>
-#include <vector>
 
 using namespace ktplace;
 
@@ -18,10 +17,10 @@ namespace {
 
 constexpr double rowHeight = 10.0;
 
-void addRows(ktDM &db, int count, double width, double originX = 0.0) {
-    for (int r = 0; r < count; ++r) {
+void addRows(ktDM &db, double originX = 0.0) {
+    for (int r = 0; r < 10; ++r) {
         const std::size_t row = db.addRow(r * rowHeight, rowHeight, 1.0, 1.0);
-        (void)db.addSubrow(row, originX, width);
+        (void)db.addSubrow(row, originX, 100.0);
     }
 }
 
@@ -32,83 +31,67 @@ std::size_t addCell(ktDM &db, const std::string &name, double width, int rowsTal
     return id;
 }
 
-void fenceLeftHalf(ktDM &db) {
-    ConstraintMgr fences;
-    const int id = fences.addRegion("f0", {Point(0.0, 0.0), Point(50.0, 100.0)});
-    (void)fences.assignByPrefix(id, "m", db.getGraph());
-    db.setConstraints(std::move(fences));
-}
-
-void legalize(ktDM &db) {
-    db.setSolution(multirow::runMultiRow(db, MultiRowOptions{}));
+void placeTallCells(ktDM &db) {
+    db.setSolution(multirow::placeTallCells(db, db.getCellsTallerThan(1)));
 }
 
 }  // namespace
 
 BOOST_AUTO_TEST_SUITE(ktplace_multirow)
 
-BOOST_AUTO_TEST_CASE(a_mixed_height_cluster_becomes_legal) {
+BOOST_AUTO_TEST_CASE(a_pile_of_tall_cells_becomes_legal_and_small_cells_stay) {
     ktDM db;
-    addRows(db, 10, 100.0);
-    for (int i = 0; i < 60; ++i) {
-        (void)addCell(db, "c" + std::to_string(i), 4.0, 1 + i % 5, Point(40.3, 33.0));
+    addRows(db);
+    for (int i = 0; i < 40; ++i) {
+        (void)addCell(db, "c" + std::to_string(i), 4.0, 2 + i % 4, Point(40.3, 33.0));
     }
-    legalize(db);
+    placeTallCells(db);
+    BOOST_TEST(db.getDefects().empty());
+
+    const std::size_t small = addCell(db, "small", 4.0, 1, Point(45.5, 33.0));
+    placeTallCells(db);
+    BOOST_TEST((db.getCellPosition(small) == Point(45.5, 33.0)));
+}
+
+BOOST_AUTO_TEST_CASE(the_largest_cell_gets_the_place_it_wants) {
+    ktDM db;
+    addRows(db);
+    const std::size_t narrow = addCell(db, "narrow", 4.0, 2, Point(40.0, 20.0));
+    const std::size_t wide = addCell(db, "wide", 30.0, 5, Point(30.0, 20.0));
+    placeTallCells(db);
+    BOOST_TEST((db.getCellPosition(wide) == Point(30.0, 20.0)));
+    BOOST_TEST((db.getCellPosition(narrow) != Point(40.0, 20.0)));
     BOOST_TEST(db.getDefects().empty());
 }
 
-BOOST_AUTO_TEST_CASE(legal_macros_stay_put_when_the_cells_are_legalized) {
+BOOST_AUTO_TEST_CASE(tall_cells_end_on_their_side_of_a_fence) {
     ktDM db;
-    addRows(db, 10, 100.0);
-    const std::size_t left = addCell(db, "left", 20.0, 5, Point(40.3, 21.0));
-    const std::size_t right = addCell(db, "right", 20.0, 5, Point(45.0, 22.0));
-    const std::size_t small = addCell(db, "small", 4.0, 1, Point(45.0, 30.0));
-    BOOST_TEST(multirow::getMacros(db, MultiRowOptions{}) == (std::vector{left, right}),
-               boost::test_tools::per_element());
-    db.setSolution(multirow::legalizeMacros(db, MultiRowOptions{}));
-    BOOST_TEST((db.getCellPosition(small) == Point(45.0, 30.0)));
-    const Point leftBefore = db.getCellPosition(left);
-    const Point rightBefore = db.getCellPosition(right);
-    legalize(db);
-    BOOST_TEST((db.getCellPosition(left) == leftBefore));
-    BOOST_TEST((db.getCellPosition(right) == rightBefore));
-    BOOST_TEST(db.getDefects().empty());
+    addRows(db);
+    const std::size_t member = addCell(db, "m", 20.0, 5, Point(70.0, 20.0));
+    const std::size_t other = addCell(db, "o", 20.0, 5, Point(20.0, 20.0));
+    ConstraintMgr fences;
+    const int region = fences.addRegion("f0", {Point(0.0, 0.0), Point(50.0, 100.0)});
+    (void)fences.assignByPrefix(region, "m", db.getGraph());
+    db.setConstraints(std::move(fences));
+    placeTallCells(db);
+    BOOST_TEST((db.getCellPosition(member) == Point(30.0, 20.0)));
+    BOOST_TEST((db.getCellPosition(other) == Point(50.0, 20.0)));
 }
 
-BOOST_AUTO_TEST_CASE(a_macro_outside_the_fence_stays_outside) {
+BOOST_AUTO_TEST_CASE(a_cell_takes_the_nearest_site_and_the_lower_of_two_equally_near_rows) {
     ktDM db;
-    addRows(db, 10, 100.0);
-    const std::size_t macro = addCell(db, "o", 20.0, 5, Point(20.0, 20.0));
-    fenceLeftHalf(db);
-    legalize(db);
-    BOOST_TEST(db.getCellPosition(macro).x >= 50.0);
-    BOOST_TEST(db.getDefects().empty());
+    addRows(db, 0.5);
+    const std::size_t cell = addCell(db, "m", 20.0, 5, Point(20.2, 25.0));
+    placeTallCells(db);
+    BOOST_TEST((db.getCellPosition(cell) == Point(20.5, 20.0)));
 }
 
-BOOST_AUTO_TEST_CASE(a_fenced_macro_ends_inside_its_fence) {
+BOOST_AUTO_TEST_CASE(a_cell_that_fits_nowhere_keeps_its_position) {
     ktDM db;
-    addRows(db, 10, 100.0);
-    const std::size_t macro = addCell(db, "m", 20.0, 5, Point(70.0, 20.0));
-    fenceLeftHalf(db);
-    legalize(db);
-    BOOST_TEST(db.getCellPosition(macro).x + 20.0 <= 50.0);
-    BOOST_TEST(db.getDefects().empty());
-}
-
-BOOST_AUTO_TEST_CASE(a_macro_halfway_between_two_rows_takes_the_lower_one) {
-    ktDM db;
-    addRows(db, 10, 100.0);
-    const std::size_t macro = addCell(db, "m", 20.0, 5, Point(20.0, 25.0));
-    legalize(db);
-    BOOST_TEST(db.getCellPosition(macro).y == 20.0);
-}
-
-BOOST_AUTO_TEST_CASE(a_macro_lands_on_the_sites_of_its_row) {
-    ktDM db;
-    addRows(db, 10, 100.0, 0.5);
-    const std::size_t macro = addCell(db, "m", 20.0, 5, Point(20.2, 20.0));
-    legalize(db);
-    BOOST_TEST(db.getCellPosition(macro).x == 20.5);
+    addRows(db);
+    const std::size_t cell = addCell(db, "m", 120.0, 2, Point(3.0, 4.0));
+    placeTallCells(db);
+    BOOST_TEST((db.getCellPosition(cell) == Point(3.0, 4.0)));
 }
 
 BOOST_AUTO_TEST_SUITE_END()
