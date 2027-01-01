@@ -349,8 +349,8 @@ BOOST_AUTO_TEST_CASE(clicking_a_cell_selects_it_and_its_nets_are_known) {
     const ScratchDir dir("select");
     const std::unique_ptr<ktDM> db = readDesign(dir.getDesign());
     const auto geometry = LayoutGeometry::of(*db);
-    BOOST_REQUIRE_EQUAL(geometry->netPinStart.size(), 3U);
-    BOOST_TEST(geometry->netPinStart[2] == 8U);
+    BOOST_REQUIRE_EQUAL(geometry->pins.netPinStart.size(), 3U);
+    BOOST_TEST(geometry->pins.netPinStart[2] == 8U);
     BOOST_TEST(geometry->cellNetStart[1] - geometry->cellNetStart[0] == 2U);
     BOOST_TEST(geometry->name[6] == "block");
 
@@ -378,7 +378,6 @@ BOOST_AUTO_TEST_CASE(every_net_adds_exactly_one_to_the_demand_map) {
     for (const float value : map.demand) {
         total += value;
     }
-    BOOST_TEST(map.nets == 2U);
     BOOST_TEST(total == 2.0, boost::test_tools::tolerance(1e-4));
 
     LayoutView view;

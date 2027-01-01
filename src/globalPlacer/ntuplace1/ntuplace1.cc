@@ -89,8 +89,8 @@ void report(const Stats &r) {
 
 class RatioPlacer {
 public:
-    RatioPlacer(const ktDM &database, FrameHook frameHook)
-        : db(database), onFrame(std::move(frameHook)) {}
+    RatioPlacer(const ktDM &database, const ProgressHooks &callbacks)
+        : db(database), hooks(callbacks) {}
 
     Stats place(const Ntuplace1Options &params);
 
@@ -123,10 +123,9 @@ private:
                            double free0, double free1, RatioRegion &r0, RatioRegion &r1);
     void placeLeaf(const RatioRegion &r);
     void setRegionCentre(const RatioRegion &r);
-    void writeFrame(std::size_t depth, const char *note) const;
 
     const ktDM &db;
-    FrameHook onFrame;
+    const ProgressHooks &hooks;
     const Graph &graph = db.getGraph();
     const std::vector<std::size_t> movable = db.getMovableCells();
     const std::vector<BBox> fixedRects = db.getFixedCellAndIoPinBoxes();
@@ -221,10 +220,10 @@ double RatioPlacer::getFreeAreaIn(const BBox &area) const {
         return std::max(0.0, area.getArea());
     }
     double rows = 0.0;
-    auto it = std::lower_bound(rowRects.begin(), rowRects.end(), area.lowerLeft.y - maxRowH,
-                               [](const BBox &r, double y) {
-                                   return r.lowerLeft.y < y;
-                               });
+    auto it =
+        std::ranges::lower_bound(rowRects, area.lowerLeft.y - maxRowH, {}, [](const BBox &row) {
+            return row.lowerLeft.y;
+        });
     for (; it != rowRects.end() && it->lowerLeft.y < area.upperRight.y; ++it) {
         rows += getOverlap(*it, area);
     }
@@ -544,22 +543,6 @@ void RatioPlacer::placeLeaf(const RatioRegion &r) {
     }
 }
 
-void RatioPlacer::writeFrame(std::size_t depth, const char *note) const {
-    if (!onFrame) {
-        return;
-    }
-    Solution frame = solution;
-    for (std::size_t i = 0; i < movable.size(); ++i) {
-        frame.x[movable[i]] = posX[i] - 0.5 * graph.getCell(movable[i]).width;
-        frame.y[movable[i]] = posY[i] - 0.5 * graph.getCell(movable[i]).height;
-    }
-    FrameInfo info;
-    info.note = note;
-    info.step = depth;
-    info.numSteps = opts.maxLevels;
-    onFrame(frame, info);
-}
-
 int RatioPlacer::getForcedSide(int region, const RatioRegion &r0, const RatioRegion &r1) const {
     const Region *reg = fences.getRegion(region);
     if (reg == nullptr) {
@@ -691,7 +674,10 @@ void RatioPlacer::divide(RatioRegion r) {
                 numCutNets);
     setRegionCentre(r0);
     setRegionCentre(r1);
-    writeFrame(r.depth, "ratio bipartition");
+    if (hooks.onFrame && r.depth < opts.drawnCutLevels) {
+        copyCentres();
+        hooks.onFrame(solution, {.note = std::format("Ratio cut at level {}", r.depth + 1)});
+    }
     divide(std::move(r0));
     divide(std::move(r1));
 }
@@ -727,6 +713,7 @@ Stats RatioPlacer::place(const Ntuplace1Options &params) {
     copyCentres();
     result.fenceRegions = fences.getNumRegions();
     result.fenceViolations = applyFences();
+    hooks.showFrame(solution, {.note = "Partitioned placement"});
 
     double total = 0.0;
     for (const HyperNet &n : hyperNets) {
@@ -747,7 +734,7 @@ Stats RatioPlacer::place(const Ntuplace1Options &params) {
 }
 
 Solution runNtuplace1(const ktDM &db, const Ntuplace1Options &options, const ProgressHooks &hooks) {
-    RatioPlacer placer(db, hooks.onFrame);
+    RatioPlacer placer(db, hooks);
     report(placer.place(options));
     return placer.getSolution();
 }

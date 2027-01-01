@@ -6,7 +6,9 @@
 #include "datamodel/kt_rows.h"
 
 #include <boost/test/unit_test.hpp>
-#include <cstdint>
+#include <cmath>
+#include <cstddef>
+#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -214,34 +216,31 @@ BOOST_AUTO_TEST_SUITE_END()
 BOOST_AUTO_TEST_SUITE(routing_demand)
 
 BOOST_AUTO_TEST_CASE(a_net_spreads_one_unit_evenly_over_its_bounding_box) {
-    const std::vector<std::uint32_t> netPinStart{0, 2};
-    const std::vector<std::uint32_t> pinCell{0, 1};
-    const std::vector<float> offsets{0.0F, 0.0F};
-    const std::vector<float> x{0.5F, 3.5F};
+    const NetlistPins pins{
+        .netPinStart = {0, 2}, .pinCell = {0, 1}, .pinDx = {0.0F, 0.0F}, .pinDy = {0.0F, 0.0F}};
+    const std::vector<float> x{0.5F, 3.0F};
     const std::vector<float> y{0.5F, 1.5F};
-    const RoutingDemand map = getRoutingDemand(netPinStart, pinCell, offsets, offsets, x, y,
-                                               BBox(Point(0.0, 0.0), Point(4.0, 2.0)), 2);
-    BOOST_REQUIRE_EQUAL(map.nx, 2U);
-    BOOST_REQUIRE_EQUAL(map.ny, 1U);
-    BOOST_TEST(map.at(0, 0) == 0.5F, boost::test_tools::tolerance(1e-6F));
-    BOOST_TEST(map.at(1, 0) == 0.5F, boost::test_tools::tolerance(1e-6F));
-    BOOST_TEST(map.nets == 1U);
+    const RoutingDemand map =
+        getRoutingDemand(pins, x, y, BBox(Point(0.0, 0.0), Point(4.0, 2.0)), 4);
+    BOOST_REQUIRE_EQUAL(map.nx, 4U);
+    BOOST_REQUIRE_EQUAL(map.ny, 2U);
+    const std::vector<float> expected{0.1F, 0.2F, 0.2F, 0.0F, 0.1F, 0.2F, 0.2F, 0.0F};
+    for (std::size_t bin = 0; bin < expected.size(); ++bin) {
+        BOOST_TEST(std::abs(map.demand[bin] - expected[bin]) < 1e-6F);
+    }
 }
 
-BOOST_AUTO_TEST_CASE(a_net_on_one_line_still_adds_its_whole_unit) {
-    const std::vector<std::uint32_t> netPinStart{0, 2, 3};
-    const std::vector<std::uint32_t> pinCell{0, 1, 0};
-    const std::vector<float> offsets{0.0F, 0.0F, 0.0F};
+BOOST_AUTO_TEST_CASE(a_net_on_one_line_adds_its_whole_unit_and_a_lone_pin_adds_nothing) {
+    const NetlistPins pins{.netPinStart = {0, 2, 3},
+                           .pinCell = {0, 1, 0},
+                           .pinDx = {0.0F, 0.0F, 0.0F},
+                           .pinDy = {0.0F, 0.0F, 0.0F}};
     const std::vector<float> x{1.0F, 1.0F};
     const std::vector<float> y{0.2F, 3.8F};
-    const RoutingDemand map = getRoutingDemand(netPinStart, pinCell, offsets, offsets, x, y,
-                                               BBox(Point(0.0, 0.0), Point(4.0, 4.0)), 4);
-    double total = 0.0;
-    for (const float value : map.demand) {
-        total += value;
-    }
-    BOOST_TEST(map.nets == 1U);
-    BOOST_TEST(total == 1.0, boost::test_tools::tolerance(1e-4));
+    const RoutingDemand map =
+        getRoutingDemand(pins, x, y, BBox(Point(0.0, 0.0), Point(4.0, 4.0)), 4);
+    BOOST_TEST(std::accumulate(map.demand.begin(), map.demand.end(), 0.0) == 1.0,
+               boost::test_tools::tolerance(1e-4));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

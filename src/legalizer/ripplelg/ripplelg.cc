@@ -24,7 +24,6 @@
 #include <iterator>
 #include <limits>
 #include <map>
-#include <numeric>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -95,8 +94,8 @@ void report(const Stats &s) {
 
 class RippleLegalizer {
 public:
-    RippleLegalizer(const ktDM &database, FrameHook frameHook)
-        : db(database), onFrame(std::move(frameHook)) {}
+    RippleLegalizer(const ktDM &database, const ProgressHooks &callbacks)
+        : db(database), hooks(callbacks) {}
 
     Stats run(const RipplelgOptions &options);
 
@@ -132,10 +131,9 @@ private:
     bool refineFixedOrder();
     [[nodiscard]] std::size_t getSlot(std::size_t row, std::uint32_t cell) const;
     void recordStage(const std::string &name, double seconds, Stats &stats) const;
-    void writeFrame(const std::string &note, std::size_t step) const;
 
     const ktDM &db;
-    FrameHook onFrame;
+    const ProgressHooks &hooks;
     const Graph &graph = db.getGraph();
     const std::vector<Row> rows = db.getFencedRows();
     const BBox die = db.getPlacementDieBox();
@@ -680,7 +678,7 @@ void RippleLegalizer::legalizeCells(std::vector<std::uint32_t> cells, Stats &sta
         return gx[a] < gx[b];
     });
     const std::size_t frameInterval =
-        onFrame && opts.frames > 0 ? (cells.size() + opts.frames - 1) / opts.frames : 0;
+        opts.frames > 0 ? (cells.size() + opts.frames - 1) / opts.frames : 0;
     std::size_t visited = 0;
     for (const std::uint32_t t : cells) {
         double halfWidth = opts.windowWidth * rowHeight;
@@ -699,7 +697,7 @@ void RippleLegalizer::legalizeCells(std::vector<std::uint32_t> cells, Stats &sta
         stats.unplaced += done ? 0 : 1;
         ++visited;
         if (frameInterval > 0 && visited % frameInterval == 0) {
-            writeFrame("Inserting cells (MGL)", visited);
+            hooks.showFrame(placement, {.note = "Inserting cells (MGL)"});
         }
     }
 }
@@ -950,19 +948,6 @@ void RippleLegalizer::recordStage(const std::string &name, double seconds, Stats
     stats.stages.push_back(result);
 }
 
-void RippleLegalizer::writeFrame(const std::string &note, std::size_t step) const {
-    if (!onFrame) {
-        return;
-    }
-    FrameInfo info;
-    info.note = note;
-    info.step = step;
-    info.numSteps = xs.size();
-    info.hpwl = db.getHpwl(placement);
-    info.mandatory = true;
-    onFrame(placement, info);
-}
-
 Stats RippleLegalizer::run(const RipplelgOptions &options) {
     ScopedTimer timer("ripplelg");
     opts = options;
@@ -993,7 +978,7 @@ Stats RippleLegalizer::run(const RipplelgOptions &options) {
     }
     const std::vector<std::size_t> tallCells = db.getCellsTallerThan(opts.maxCellRows);
     stats.tall = tallCells.size();
-    writeFrame("Input - global placement", 0);
+    hooks.showFrame(placement, {.note = "Input - global placement"});
     const auto clock = [] {
         return std::chrono::steady_clock::now();
     };
@@ -1004,13 +989,13 @@ Stats RippleLegalizer::run(const RipplelgOptions &options) {
     legalizeCells(cells, stats);
     recordStage("multi-row global legalization",
                 std::chrono::duration<double>(clock() - start).count(), stats);
-    writeFrame("After MGL", 1);
+    hooks.showFrame(placement, {.note = "After MGL"});
     if (opts.matching) {
         start = clock();
         stats.matched = matchDisplacement();
         recordStage("max displacement matching",
                     std::chrono::duration<double>(clock() - start).count(), stats);
-        writeFrame("After matching", 2);
+        hooks.showFrame(placement, {.note = "After matching"});
     }
     if (opts.fixedOrder) {
         start = clock();
@@ -1018,12 +1003,12 @@ Stats RippleLegalizer::run(const RipplelgOptions &options) {
         recordStage("fixed row and order (min-cost flow)",
                     std::chrono::duration<double>(clock() - start).count(), stats);
     }
-    writeFrame("Legal placement", 3);
+    hooks.showFrame(placement, {.note = "Legal placement"});
     return stats;
 }
 
 Solution runRipplelg(const ktDM &db, const RipplelgOptions &options, const ProgressHooks &hooks) {
-    RippleLegalizer legalizer(db, hooks.onFrame);
+    RippleLegalizer legalizer(db, hooks);
     report(legalizer.run(options));
     return legalizer.getSolution();
 }

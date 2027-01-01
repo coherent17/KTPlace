@@ -13,6 +13,7 @@ struct Ntuplace1Options {
     std::size_t targetLeafCells = 100;
     std::size_t maxLevels = 32;
     std::size_t maxRatioRetries = 4;
+    std::size_t drawnCutLevels = 6;
     bool verbose = false;
 
     static constexpr auto getConfigurableOptions() {

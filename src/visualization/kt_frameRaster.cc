@@ -1,19 +1,21 @@
 #include "visualization/kt_frameRaster.h"
 
+#include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
-#include "util/kt_log.h"
-#include "visualization/kt_gif.h"
-#include "visualization/kt_png.h"
+#include "datamodel/kt_solution.h"
+#include "geometry/kt_geometry.h"
+#include "visualization/kt_frame.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <format>
-#include <fstream>
-#include <memory>
-#include <mutex>
-#include <oneapi/tbb/parallel_for.h>
+#include <ranges>
+#include <span>
+#include <string>
+#include <utility>
 #include <vector>
 
 #define cimg_display 0
@@ -25,38 +27,35 @@ namespace ktplace {
 
 namespace {
 
-constexpr float faintDemand = 0.03F;
+using TextMask = cimg_library::CImg<unsigned char>;
 
-using Image = cimg_library::CImg<unsigned char>;
-using Font = cimg_library::CImgList<unsigned char>;
+constexpr Rgb black = Rgb::of(0x000000);
+constexpr Rgb white = Rgb::of(0xffffff);
+constexpr Rgb background = Rgb::of(0x101418);
+constexpr Rgb textPrimary = Rgb::of(0xe6edf3);
+constexpr Rgb textSecondary = Rgb::of(0x9aa7b4);
+constexpr Rgb dieEdge = Rgb::of(0x8b97a3);
 
-constexpr Rgb getHexColour(std::string_view hex) {
-    const auto getDigit = [](char c) {
-        return c <= '9' ? c - '0' : c - 'a' + 10;
+constexpr Rgb getMix(Rgb under, Rgb over, float share) {
+    const auto mix = [share](std::uint8_t from, std::uint8_t to) {
+        const float value = static_cast<float>(from) + share * static_cast<float>(to - from);
+        return static_cast<std::uint8_t>(value + 0.5F);
     };
-    const auto getChannel = [&](std::size_t at) {
-        return static_cast<std::uint8_t>(getDigit(hex[at]) * 16 + getDigit(hex[at + 1]));
-    };
-    return {.r = getChannel(1), .g = getChannel(3), .b = getChannel(5)};
+    return {.r = mix(under.r, over.r), .g = mix(under.g, over.g), .b = mix(under.b, over.b)};
 }
 
-constexpr Rgb background = getHexColour("#101418");
-constexpr Rgb textPrimary = getHexColour("#e6edf3");
-constexpr Rgb textSecondary = getHexColour("#9aa7b4");
-constexpr Rgb dieEdge = getHexColour("#8b97a3");
+constexpr Rgb rowColour = getMix(background, Rgb::of(0x8fa3b8), 0.34F);
+constexpr Rgb movableFill = getMix(background, Rgb::of(0x4fc3f7), 0.92F);
+constexpr Rgb fixedFill = getMix(background, Rgb::of(0xef5350), 0.9F);
 
-Rgb getBlended(Rgb colour, double alpha, Rgb under = background) {
-    const auto mix = [alpha](std::uint8_t top, std::uint8_t bottom) {
-        return static_cast<std::uint8_t>(std::lround(alpha * top + (1.0 - alpha) * bottom));
-    };
-    return {.r = mix(colour.r, under.r), .g = mix(colour.g, under.g), .b = mix(colour.b, under.b)};
+constexpr int shareLevels = 6;
+
+constexpr int getLevel(float share) {
+    return static_cast<int>(share * static_cast<float>(shareLevels) + 0.5F);
 }
 
-const Rgb movableFill = getBlended(getHexColour("#4fc3f7"), 0.92);
-const Rgb fixedFill = getBlended(getHexColour("#ef5350"), 0.9);
-
-Rgb getRimColour(Rgb fill) {
-    return getBlended(fill, 0.72, Rgb{});
+constexpr float getShare(int level) {
+    return static_cast<float>(level) / static_cast<float>(shareLevels);
 }
 
 std::string getGrouped(std::size_t n) {
@@ -67,447 +66,442 @@ std::string getGrouped(std::size_t n) {
     return digits;
 }
 
-int getTextWidth(const Font &font, std::string_view text) {
-    const int height = font[0].height();
-    const int padding =
-        height < 48 ? 1 : std::min(4, static_cast<int>(std::ceil(height / 51.0F + 0.745F)));
-    int width = 0;
-    for (const char c : text) {
-        const auto glyph = static_cast<int>(static_cast<unsigned char>(c));
-        width += c == ' '               ? font[32].width()
-                 : glyph < font.width() ? font[glyph].width() + padding
-                                        : 0;
-    }
-    return width;
+TextMask getTextMask(const std::string &text, double height) {
+    constexpr unsigned char ink = 255;
+    const auto &font =
+        cimg_library::CImgList<unsigned char>::font(static_cast<unsigned int>(std::lround(height)));
+    TextMask mask;
+    mask.draw_text(0, 0, "%s", &ink, 0, 1.0F, &font, text.c_str());
+    return mask;
 }
 
-std::vector<std::uint8_t> getInterleaved(const Image &image) {
-    const auto width = static_cast<std::size_t>(image.width());
-    std::vector<std::uint8_t> rgb(width * static_cast<std::size_t>(image.height()) * 3);
-    tbb::parallel_for(0, image.height(), [&](int y) {
-        std::uint8_t *out = rgb.data() + static_cast<std::size_t>(y) * width * 3;
-        for (int channel = 0; channel < 3; ++channel) {
-            const unsigned char *in = image.data(0, y, 0, channel);
-            for (std::size_t x = 0; x < width; ++x) {
-                out[x * 3 + static_cast<std::size_t>(channel)] = in[x];
-            }
-        }
-    });
-    return rgb;
-}
-
-bool saveImage(const std::string &path, const Image &image) {
-    const std::vector<std::uint8_t> rgb = getInterleaved(image);
-    if (path.ends_with(".png")) {
-        return writePng(path, image.width(), image.height(), rgb);
-    }
-    std::ofstream out(path, std::ios::binary);
-    out << std::format("P6\n{} {}\n255\n", image.width(), image.height());
-    out.write(reinterpret_cast<const char *>(rgb.data()), static_cast<std::streamsize>(rgb.size()));
-    out.close();
-    return out.good();
-}
-
-class FrameCanvas {
+class CoverLayer {
 public:
-    FrameCanvas(const BBox &dieBox, double frameZoom)
-        : zoom(std::max(frameZoom, 1.0)),
-          view(dieBox, zoom),
-          die(dieBox),
-          image(getPixels(frameSize), getPixels(frameSize), 1, 3) {
-        fillRow(0, 0, image.width() * image.height(), background);
-    }
+    CoverLayer(int layerWidth, int layerHeight)
+        : width(layerWidth),
+          height(layerHeight),
+          pixels(static_cast<std::size_t>(width) * static_cast<std::size_t>(height)) {}
 
-    [[nodiscard]] int getPixels(double length) const {
-        return static_cast<int>(std::lround(length * zoom));
-    }
-
-    void fill(double x0, double y0, double x1, double y1, Rgb colour) {
-        if (x1 <= x0 || y1 <= y0) {
-            return;
+    void add(const BBox &box, double rim = 0.0) {
+        const Interval spanX = box.getX();
+        const Interval spanY = box.getY();
+        const int firstColumn = getFirstPixel(spanX, width);
+        columns.clear();
+        for (int column = firstColumn; column < getEndPixel(spanX, width); ++column) {
+            columns.push_back(getLengths(spanX, rim, column));
         }
-        const int left = std::max(0, static_cast<int>(std::floor(x0)));
-        const int top = std::max(0, static_cast<int>(std::floor(y0)));
-        const int right = std::min(image.width(), static_cast<int>(std::ceil(x1)));
-        const int bottom = std::min(image.height(), static_cast<int>(std::ceil(y1)));
-        const int firstWhole = std::min(right, std::max(left, static_cast<int>(std::ceil(x0))));
-        const int endWhole =
-            std::max(firstWhole, std::min(right, static_cast<int>(std::floor(x1))));
-        for (int y = top; y < bottom; ++y) {
-            const double coverY = std::min(y1, y + 1.0) - std::max(y0, static_cast<double>(y));
-            const auto cover = [&](int x) {
-                return coverY * (std::min(x1, x + 1.0) - std::max(x0, static_cast<double>(x)));
-            };
-            for (int x = left; x < firstWhole; ++x) {
-                blendRow(x, y, 1, colour, cover(x));
-            }
-            blendRow(firstWhole, y, endWhole - firstWhole, colour, coverY);
-            for (int x = endWhole; x < right; ++x) {
-                blendRow(x, y, 1, colour, cover(x));
+        for (int row = getFirstPixel(spanY, height); row < getEndPixel(spanY, height); ++row) {
+            const auto [lineAll, lineInside] = getLengths(spanY, rim, row);
+            auto pixel = pixels.begin() + static_cast<std::ptrdiff_t>(row) * width + firstColumn;
+            for (const auto &[all, inside] : columns) {
+                putOnTop(*pixel++, getCover(all * lineAll), getCover(inside * lineInside));
             }
         }
     }
 
-    void stroke(double x0, double y0, double x1, double y1, double thickness, Rgb colour) {
-        if (thickness <= 0.0 || x1 <= x0 || y1 <= y0) {
-            return;
+    void paint(Image &image, Rgb fill) const {
+        const Rgb rimColour = getMix(black, fill, 0.72F);
+        std::array<Rgb, shareLevels + 1> shades;
+        for (int level = 0; level <= shareLevels; ++level) {
+            shades[static_cast<std::size_t>(level)] = getMix(rimColour, fill, getShare(level));
         }
-        fill(x0, y0, x1, y0 + thickness, colour);
-        fill(x0, y1 - thickness, x1, y1, colour);
-        fill(x0, y0 + thickness, x0 + thickness, y1 - thickness, colour);
-        fill(x1 - thickness, y0 + thickness, x1, y1 - thickness, colour);
-    }
-
-    void strokeBox(const BBox &box, double thickness, Rgb colour) {
-        stroke(view.getX(box.lowerLeft.x), view.getY(box.upperRight.y), view.getX(box.upperRight.x),
-               view.getY(box.lowerLeft.y), thickness, colour);
-    }
-
-    void fillBox(const BBox &box, Rgb colour) {
-        fill(view.getX(box.lowerLeft.x), view.getY(box.upperRight.y), view.getX(box.upperRight.x),
-             view.getY(box.lowerLeft.y), colour);
-    }
-
-    void drawCell(const BBox &box, double minWidth, Rgb colour, Rgb rim) {
-        constexpr double maxRim = 0.55;
-        constexpr double minRim = 0.2;
-        constexpr double rimShare = 0.18;
-        const double x0 = view.getX(box.lowerLeft.x);
-        const double x1 = x0 + std::max(minWidth, box.getWidth() * view.getScale());
-        const double y0 = view.getY(box.upperRight.y);
-        const double y1 = view.getY(box.lowerLeft.y);
-        fill(x0, y0, x1, y1, colour);
-        const double width = std::min({maxRim, (x1 - x0) * rimShare, (y1 - y0) * rimShare});
-        if (width >= minRim) {
-            const double inset = width / 2.0;
-            stroke(x0 + inset, y0 + inset, x1 - inset, y1 - inset, width, rim);
-        }
-    }
-
-    void drawDie() {
-        const auto getEdge = [](double at) {
-            return static_cast<double>(std::lround(at));
-        };
-        const double x0 = getEdge(view.getX(die.lowerLeft.x));
-        const double x1 = std::max(x0 + 1.0, getEdge(view.getX(die.upperRight.x)));
-        const double y0 = getEdge(view.getY(die.upperRight.y));
-        const double y1 = std::max(y0 + 1.0, getEdge(view.getY(die.lowerLeft.y)));
-        const double inset = std::max(1, getPixels(2.0));
-        stroke(x0 - 1.0, y0 - 1.0, x1 + 1.0, y1 + 1.0, 1.0, Rgb{});
-        stroke(x0 + inset, y0 + inset, x1 - inset, y1 - inset, std::max(1.0, 1.25 * zoom), dieEdge);
-    }
-
-    void drawRowLine(double y) {
-        const double top = static_cast<double>(std::lround(view.getY(y)));
-        fill(view.getX(die.lowerLeft.x), top, view.getX(die.upperRight.x), top + 1.0,
-             getBlended(getHexColour("#8fa3b8"), 0.34));
-    }
-
-    void drawFences(const ConstraintMgr &fences) {
-        for (std::size_t i = 0; i < fences.getNumRegions(); ++i) {
-            const Region &region = *fences.getRegion(static_cast<int>(i));
-            const Rgb colour = getHexColour(fenceColours[i % fenceColours.size()]);
-            const Rgb edge = getBlended(colour, 0.9);
-            for (const BBox &rect : region.rects) {
-                fillBox(rect, getBlended(colour, 0.13));
-                strokeBox(rect, 1.0, edge);
+        for (std::size_t i = 0; i < pixels.size(); ++i) {
+            const auto [all, inside] = pixels[i];
+            if (const int level = getLevel(all / full); level > 0) {
+                const auto shade =
+                    static_cast<std::size_t>(getLevel(static_cast<float>(inside) / all));
+                image.pixels[i] = getMix(image.pixels[i], shades[shade], getShare(level));
             }
-            drawText(static_cast<int>(view.getX(region.bounds.lowerLeft.x)) + getPixels(3.0),
-                     static_cast<int>(view.getY(region.bounds.lowerLeft.y)) - getPixels(3.0),
-                     region.name, edge, bodyFont);
-        }
-    }
-
-    void drawText(int x, int y, const std::string &text, Rgb colour, const Font &font) {
-        const std::array ink{colour.r, colour.g, colour.b};
-        image.draw_text(x, y, "%s", ink.data(), 0, 1.0F, &font, text.c_str());
-    }
-
-    void drawHeader(const std::string &heading, const std::string &note, const std::string &value,
-                    const std::string &detail) {
-        const int left = getPixels(frameMargin);
-        const int right = getPixels(frameSize - frameMargin);
-        drawText(left, getPixels(14.0), heading, textPrimary, titleFont);
-        drawText(left, getPixels(40.0), note, textSecondary, bodyFont);
-        drawText(right - getTextWidth(titleFont, value), getPixels(14.0), value, textPrimary,
-                 titleFont);
-        drawText(right - getTextWidth(bodyFont, detail), getPixels(40.0), detail, textSecondary,
-                 bodyFont);
-        legendX = left;
-    }
-
-    void addLegendText(const std::string &text, double gapAfter) {
-        drawText(legendX, getPixels(legendTop), text, textSecondary, bodyFont);
-        legendX += getTextWidth(bodyFont, text) + getPixels(gapAfter);
-    }
-
-    void addLegendEntry(Rgb colour, const std::string &label) {
-        const int size = getPixels(10.0);
-        const int top = getPixels(legendTop) + (bodyFont[0].height() - size) / 2;
-        fill(legendX, top, legendX + size + 1, top + size + 1, colour);
-        legendX += size + getPixels(7.0);
-        addLegendText(label, 22.0);
-    }
-
-    template <typename GetColour>
-    void addLegendBar(double width, GetColour getColour) {
-        const int length = getPixels(width);
-        const int top = getPixels(legendTop) + getPixels(2.0);
-        for (int i = 0; i < length; ++i) {
-            fill(legendX + i, top, legendX + i + 1, top + getPixels(10.0) + 1,
-                 getColour(static_cast<float>(i) / static_cast<float>(length - 1)));
-        }
-        legendX += length + getPixels(8.0);
-    }
-
-    void save(const std::string &path) const {
-        if (!saveImage(path, image)) {
-            ktlog.warning("cannot write '{}'", path);
         }
     }
 
 private:
-    static constexpr double legendTop = 68.0;
+    struct Cover {
+        std::uint8_t all = 0;
+        std::uint8_t inside = 0;
+    };
+    static constexpr float full = 255.0F;
 
-    double zoom;
-    ViewPort view;
-    BBox die;
-    Image image;
-    const Font &bodyFont = Font::font(static_cast<unsigned int>(getPixels(13.0)));
-    const Font &titleFont = Font::font(static_cast<unsigned int>(getPixels(19.0)));
-    int legendX = 0;
+    int width;
+    int height;
+    std::vector<Cover> pixels;
+    std::vector<std::pair<float, float>> columns;
 
-    void fillRow(int x, int y, int count, Rgb colour) {
-        const std::array channels{colour.r, colour.g, colour.b};
-        for (int channel = 0; channel < 3; ++channel) {
-            std::fill_n(image.data(x, y, 0, channel), count,
-                        channels[static_cast<std::size_t>(channel)]);
+    static int getFirstPixel(const Interval &span, int size) {
+        return static_cast<int>(std::clamp<double>(span.start, 0.0, size));
+    }
+    static int getEndPixel(const Interval &span, int size) {
+        return static_cast<int>(std::ceil(std::clamp<double>(span.end, 0.0, size)));
+    }
+
+    static std::pair<float, float> getLengths(const Interval &span, double rim, int pixel) {
+        const auto getLength = [pixel](double start, double end) {
+            return static_cast<float>(
+                std::max(0.0, std::min(end, pixel + 1.0) - std::max<double>(start, pixel)));
+        };
+        return {getLength(span.start, span.end), getLength(span.start + rim, span.end - rim)};
+    }
+
+    static int getCover(float share) {
+        return static_cast<int>(share * full + 0.5F);
+    }
+
+    static void putOnTop(Cover &pixel, int all, int inside) {
+        const int before = pixel.all;
+        const int visible = std::min(before, getCover(1.0F) - all);
+        const int visibleInside =
+            visible == before ? pixel.inside : pixel.inside * visible / before;
+        pixel = {.all = static_cast<std::uint8_t>(visible + all),
+                 .inside = static_cast<std::uint8_t>(visibleInside + inside)};
+    }
+};
+
+class Canvas {
+public:
+    Canvas(int width, int height, Rgb colour)
+        : image{.width = width,
+                .height = height,
+                .pixels = std::vector<Rgb>(
+                    static_cast<std::size_t>(width) * static_cast<std::size_t>(height), colour)} {}
+
+    [[nodiscard]] CoverLayer getEmptyLayer() const {
+        return {image.width, image.height};
+    }
+
+    void paint(const CoverLayer &layer, Rgb fill) {
+        layer.paint(image, fill);
+    }
+
+    void fill(const BBox &box, Rgb colour) {
+        fill(getEdge(box.lowerLeft.x), getEdge(box.lowerLeft.y), getEdge(box.upperRight.x),
+             getEdge(box.upperRight.y), colour);
+    }
+
+    void outline(const BBox &box, int thickness, Rgb colour) {
+        const int left = getEdge(box.lowerLeft.x);
+        const int top = getEdge(box.lowerLeft.y);
+        const int right = std::max(getEdge(box.upperRight.x), left + thickness);
+        const int bottom = std::max(getEdge(box.upperRight.y), top + thickness);
+        fill(left, top, right, top + thickness, colour);
+        fill(left, bottom - thickness, right, bottom, colour);
+        fill(left, top, left + thickness, bottom, colour);
+        fill(right - thickness, top, right, bottom, colour);
+    }
+
+    void drawText(const Point &at, const TextMask &text, Rgb colour) {
+        const int left = getEdge(at.x);
+        const int top = getEdge(at.y);
+        for (int y = std::max(top, 0); y < std::min(top + text.height(), image.height); ++y) {
+            for (int x = std::max(left, 0); x < std::min(left + text.width(), image.width); ++x) {
+                const int level = getLevel(static_cast<float>(text(x - left, y - top)) / 255.0F);
+                Rgb &pixel = *getPixel(x, y);
+                pixel = getMix(pixel, colour, getShare(level));
+            }
         }
     }
 
-    void blendRow(int x, int y, int count, Rgb colour, double cover) {
-        constexpr double coverLevels = 6.0;
-        const double alpha = std::round(cover * coverLevels) / coverLevels;
-        if (count <= 0 || alpha <= 0.0) {
-            return;
-        }
-        if (alpha >= 1.0) {
-            fillRow(x, y, count, colour);
-            return;
-        }
-        const std::array channels{colour.r, colour.g, colour.b};
-        for (int channel = 0; channel < 3; ++channel) {
-            const double top = channels[static_cast<std::size_t>(channel)];
-            unsigned char *at = image.data(x, y, 0, channel);
-            for (int i = 0; i < count; ++i) {
-                const double under = at[i];
-                at[i] = static_cast<unsigned char>(under + alpha * (top - under) + 0.5);
-            }
+    [[nodiscard]] Image takeImage() {
+        return std::move(image);
+    }
+
+private:
+    Image image;
+
+    [[nodiscard]] static int getEdge(double at) {
+        return static_cast<int>(std::lround(at));
+    }
+
+    [[nodiscard]] std::vector<Rgb>::iterator getPixel(int x, int y) {
+        return image.pixels.begin() + static_cast<std::ptrdiff_t>(y) * image.width + x;
+    }
+
+    void fill(int left, int top, int right, int bottom, Rgb colour) {
+        left = std::max(left, 0);
+        right = std::min(right, image.width);
+        for (int y = std::max(top, 0); y < std::min(bottom, image.height) && left < right; ++y) {
+            std::fill(getPixel(left, y), getPixel(right, y), colour);
         }
     }
 };
 
-void drawCells(FrameCanvas &canvas, const FrameScene &scene) {
-    const auto drawAll = [&](Rgb fill, double minWidth, auto isWanted) {
-        const Rgb rim = getRimColour(fill);
-        for (std::size_t v = 0; v < scene.graph.getNumCells(); ++v) {
-            const Vertex &cell = scene.graph.getCell(v);
-            if (isWanted(cell)) {
-                canvas.drawCell(BBox::of(scene.x[v], scene.y[v], cell.width, cell.height), minWidth,
-                                fill, rim);
+class Frame {
+public:
+    Frame(const FrameScene &frameScene, double frameZoom)
+        : scene(frameScene),
+          zoom(std::max(frameZoom, 1.0)),
+          view(scene.die, zoom),
+          canvas(getPixels(frameSize), getPixels(frameSize), background) {}
+
+    void drawDie() {
+        const BBox die = view.getPixels(scene.die);
+        canvas.outline(getWidened(die, 1.0), 1, black);
+        canvas.outline(getWidened(die, -getPixels(2.0)), getPixels(1.25), dieEdge);
+    }
+
+    void drawFences() {
+        for (std::size_t i = 0; i < scene.fences.size(); ++i) {
+            const Region &region = scene.fences[i];
+            const Rgb colour = Rgb::of(fenceColours[i % fenceColours.size()]);
+            const Rgb edge = getMix(background, colour, 0.9F);
+            for (const BBox &rect : region.rects) {
+                canvas.fill(view.getPixels(rect), getMix(background, colour, 0.13F));
+                canvas.outline(view.getPixels(rect), 1, edge);
+            }
+            const Point corner = view.getPixel(region.bounds.lowerLeft);
+            canvas.drawText(Point(corner.x + getPixels(3.0), corner.y - getPixels(3.0)),
+                            getTextMask(region.name, bodyHeight * zoom), edge);
+        }
+    }
+
+    void drawRows() {
+        for (std::size_t i = 0; i < scene.rows.size(); i += rowLineEvery) {
+            const Point start = view.getPixel(Point(scene.die.lowerLeft.x, scene.rows[i]));
+            const Point end = view.getPixel(Point(scene.die.upperRight.x, scene.rows[i]));
+            canvas.fill(BBox(start, Point(end.x, end.y + 1.0)), rowColour);
+        }
+    }
+
+    void drawCells(auto &&cells, double minWidth, Rgb fill) {
+        constexpr double rimWidth = 0.55;
+        constexpr double smallestWithRim = 3.0;
+        CoverLayer layer = canvas.getEmptyLayer();
+        for (const BBox &cell : cells) {
+            BBox box = view.getPixels(cell);
+            box.upperRight.x = std::max(box.upperRight.x, box.lowerLeft.x + minWidth);
+            const bool hasRim = std::min(box.getWidth(), box.getHeight()) >= smallestWithRim;
+            layer.add(box, hasRim ? rimWidth : 0.0);
+        }
+        canvas.paint(layer, fill);
+    }
+
+    void drawDemand(const RoutingDemand &demand) {
+        const float top = demand.p99 > 0.0F ? demand.p99 : std::max(demand.peak, 1e-9F);
+        for (std::size_t iy = 0; iy < demand.ny; ++iy) {
+            for (std::size_t ix = 0; ix < demand.nx; ++ix) {
+                const BBox bin =
+                    BBox::of(demand.origin.x + static_cast<double>(ix) * demand.binSize,
+                             demand.origin.y + static_cast<double>(iy) * demand.binSize,
+                             demand.binSize, demand.binSize);
+                canvas.fill(view.getPixels(bin), getHeat(demand.at(ix, iy) / top));
             }
         }
-    };
-    drawAll(fixedFill, 2.0, [](const Vertex &cell) {
-        return cell.isFixed || cell.isTerminal;
-    });
-    drawAll(movableFill, 0.75, [](const Vertex &cell) {
-        return !cell.isFixed && !cell.isTerminal;
-    });
+        for (const BBox &cell : scene.fixedCells) {
+            canvas.outline(view.getPixels(cell), getPixels(0.6),
+                           getMix(background, fixedFill, 0.6F));
+        }
+    }
+
+    void drawHeader(const std::string &heading, const std::string &note, const std::string &value,
+                    const std::string &detail) {
+        drawText(frameMargin, 14.0, heading, titleHeight, textPrimary);
+        drawText(frameMargin, 40.0, note, bodyHeight, textSecondary);
+        drawTextEndingAt(frameSize - frameMargin, 14.0, value, titleHeight, textPrimary);
+        drawTextEndingAt(frameSize - frameMargin, 40.0, detail, bodyHeight, textSecondary);
+    }
+
+    void addLegendText(const std::string &text, double gapAfter) {
+        const TextMask mask = getTextMask(text, bodyHeight * zoom);
+        canvas.drawText(Point(legendX, getPixels(legendTop)), mask, textSecondary);
+        legendX += mask.width() + getPixels(gapAfter);
+    }
+
+    void addLegendEntry(Rgb colour, const std::string &label) {
+        const double size = getPixels(10.0);
+        canvas.fill(BBox::of(legendX, getPixels(legendTop + 1.5), size, size), colour);
+        legendX += size + getPixels(7.0);
+        addLegendText(label, 22.0);
+    }
+
+    void addHeatBar() {
+        const int length = getPixels(220.0);
+        for (int i = 0; i < length; ++i) {
+            canvas.fill(BBox::of(legendX + i, getPixels(legendTop + 2.0), 1.0, getPixels(10.0)),
+                        getHeat(static_cast<float>(i) / static_cast<float>(length)));
+        }
+        legendX += length + getPixels(8.0);
+    }
+
+    [[nodiscard]] Image takeImage() {
+        return canvas.takeImage();
+    }
+
+private:
+    static constexpr double titleHeight = 19.0;
+    static constexpr double bodyHeight = 13.0;
+    static constexpr double legendTop = 68.0;
+
+    const FrameScene &scene;
+    double zoom;
+    ViewPort view;
+    Canvas canvas;
+    double legendX = getPixels(frameMargin);
+
+    [[nodiscard]] int getPixels(double length) const {
+        return std::max(1, static_cast<int>(std::lround(length * zoom)));
+    }
+
+    [[nodiscard]] static BBox getWidened(const BBox &box, double by) {
+        return BBox(Point(box.lowerLeft.x - by, box.lowerLeft.y - by),
+                    Point(box.upperRight.x + by, box.upperRight.y + by));
+    }
+
+    [[nodiscard]] static Rgb getHeat(float scaled) {
+        constexpr float heatLevels = 64.0F;
+        const float level = std::floor(std::min(scaled, 1.0F) * heatLevels);
+        const auto [r, g, b, alpha] = getDemandColour(level / heatLevels);
+        return getMix(background, {.r = r, .g = g, .b = b}, static_cast<float>(alpha) / 255.0F);
+    }
+
+    void drawText(double x, double y, const std::string &text, double height, Rgb colour) {
+        canvas.drawText(Point(getPixels(x), getPixels(y)), getTextMask(text, height * zoom),
+                        colour);
+    }
+    void drawTextEndingAt(double x, double y, const std::string &text, double height, Rgb colour) {
+        const TextMask mask = getTextMask(text, height * zoom);
+        canvas.drawText(Point(getPixels(x) - mask.width(), getPixels(y)), mask, colour);
+    }
+};
+
+void addLine(CoverLayer &layer, const Point &from, const Point &to, double thickness) {
+    const double slope = (to.y - from.y) / (to.x - from.x);
+    for (double x = from.x; x < to.x; x += 1.0) {
+        const double length = std::min(1.0, to.x - x);
+        const double y = from.y + slope * (x - from.x);
+        const auto [low, high] = std::minmax({y, y + slope * length});
+        layer.add(BBox(Point(x, low - 0.5 * thickness), Point(x + length, high + 0.5 * thickness)));
+    }
 }
 
-std::string getDetail(const FrameCaption &caption) {
+std::string getDetail(const Snapshot &snapshot) {
     std::string detail;
-    if (caption.hpwl > 0.0 && caption.hpwlInitial > 0.0) {
-        detail = std::format("{:+.2f}% vs stage input",
-                             100.0 * (caption.hpwl - caption.hpwlInitial) / caption.hpwlInitial);
+    if (snapshot.hpwlBefore > 0.0) {
+        detail = std::format("{:+.2f}% vs stage input   ",
+                             100.0 * (snapshot.hpwl / snapshot.hpwlBefore - 1.0));
     }
-    if (caption.hpwl > 0.0 && caption.overflow > 0.0) {
-        detail += std::format("{}overflow {:.1f}%", detail.empty() ? "" : "   ",
-                              100.0 * caption.overflow);
+    if (snapshot.overflow > 0.0) {
+        detail += std::format("overflow {:.1f}%", 100.0 * snapshot.overflow);
     }
     return detail;
-}
-
-std::shared_ptr<const NetlistPins> getPinsOf(const Graph &graph) {
-    static std::mutex guard;
-    static const Graph *cachedGraph = nullptr;
-    static std::size_t cachedPins = 0;
-    static std::shared_ptr<const NetlistPins> cached;
-    const std::scoped_lock lock(guard);
-    if (cachedGraph != &graph || cachedPins != graph.getNumPins() || !cached) {
-        cached = std::make_shared<const NetlistPins>(NetlistPins::of(graph));
-        cachedGraph = &graph;
-        cachedPins = graph.getNumPins();
-    }
-    return cached;
 }
 
 }  // namespace
 
 std::array<std::uint8_t, 4> getDemandColour(float scaled) {
-    const float v = std::clamp(scaled, 0.0F, 1.0F);
-    struct Stop {
-        float at;
-        float r, g, b;
-    };
-    constexpr std::array<Stop, 5> stops{{{.at = 0.0F, .r = 0x1f, .g = 0x4e, .b = 0xd8},
-                                         {.at = 0.35F, .r = 0x1f, .g = 0xb5, .b = 0x8f},
-                                         {.at = 0.6F, .r = 0xe6, .g = 0xd2, .b = 0x2e},
-                                         {.at = 0.8F, .r = 0xf0, .g = 0x8a, .b = 0x24},
-                                         {.at = 1.0F, .r = 0xe5, .g = 0x2b, .b = 0x2b}}};
+    constexpr float faintDemand = 0.03F;
+    constexpr std::array<std::pair<float, Rgb>, 5> stops{{{0.0F, Rgb::of(0x1f4ed8)},
+                                                          {0.35F, Rgb::of(0x1fb58f)},
+                                                          {0.6F, Rgb::of(0xe6d22e)},
+                                                          {0.8F, Rgb::of(0xf08a24)},
+                                                          {1.0F, Rgb::of(0xe52b2b)}}};
+    const float value = std::clamp(scaled, 0.0F, 1.0F);
+    if (value < faintDemand) {
+        return {};
+    }
     std::size_t k = 1;
-    while (k + 1 < stops.size() && v > stops[k].at) {
+    while (k + 1 < stops.size() && value > stops[k].first) {
         ++k;
     }
-    const Stop &a = stops[k - 1];
-    const Stop &b = stops[k];
-    const float t = std::clamp((v - a.at) / (b.at - a.at), 0.0F, 1.0F);
-    const auto mix = [t](float p, float q) {
-        return static_cast<std::uint8_t>(std::lround(p + (q - p) * t));
-    };
-    const auto alpha = static_cast<std::uint8_t>(
-        v < faintDemand ? 0 : std::lround(255.0F * 0.78F * std::pow(v, 0.6F)));
-    return {mix(a.r, b.r), mix(a.g, b.g), mix(a.b, b.b), alpha};
+    const auto &[low, lowColour] = stops[k - 1];
+    const auto &[high, highColour] = stops[k];
+    const Rgb colour = getMix(lowColour, highColour, (value - low) / (high - low));
+    const auto alpha = std::lround(255.0F * 0.78F * std::pow(value, 0.6F));
+    return {colour.r, colour.g, colour.b, static_cast<std::uint8_t>(alpha)};
 }
 
-void writeFrameRaster(const std::string &path, const FrameScene &scene, const FrameCaption &caption,
-                      double zoom, bool drawRows) {
-    FrameCanvas canvas(scene.die, zoom);
-    canvas.drawDie();
-    if (scene.fences != nullptr) {
-        canvas.drawFences(*scene.fences);
+Image drawPlacement(const FrameScene &scene, const CellPositions &cells, const Snapshot &snapshot,
+                    double zoom, bool withRows) {
+    Frame frame(scene, zoom);
+    frame.drawDie();
+    frame.drawFences();
+    if (withRows) {
+        frame.drawRows();
     }
-    const std::vector<double> rows = drawRows ? getRowLines(scene) : std::vector<double>{};
-    for (std::size_t i = 0; i < rows.size(); i += rowLineEvery) {
-        canvas.drawRowLine(rows[i]);
-    }
-    drawCells(canvas, scene);
+    frame.drawCells(scene.fixedCells, 2.0, fixedFill);
+    frame.drawCells(scene.movableCells | std::views::transform([&cells](const FrameCell &cell) {
+                        return cells.getBox(cell);
+                    }),
+                    0.75, movableFill);
 
-    canvas.drawHeader(caption.heading, caption.note,
-                      caption.hpwl > 0.0 ? std::format("HPWL {:.4e}", caption.hpwl) : "",
-                      getDetail(caption));
-    const CellCounts counts = CellCounts::of(scene.graph);
-    canvas.addLegendEntry(movableFill, "Movable cells " + getGrouped(counts.movable));
-    if (counts.fixed > 0) {
-        canvas.addLegendEntry(fixedFill, "Fixed macros " + getGrouped(counts.fixed));
+    frame.drawHeader(snapshot.heading, snapshot.note, std::format("HPWL {:.4e}", snapshot.hpwl),
+                     getDetail(snapshot));
+    frame.addLegendEntry(movableFill, "Movable cells " + getGrouped(scene.movableCells.size()));
+    if (const std::size_t numFixed = scene.fixedCells.size() - scene.numPads; numFixed > 0) {
+        frame.addLegendEntry(fixedFill, "Fixed macros " + getGrouped(numFixed));
     }
-    if (counts.pads > 0) {
-        canvas.addLegendEntry(fixedFill, "I/O pads " + getGrouped(counts.pads));
+    if (scene.numPads > 0) {
+        frame.addLegendEntry(fixedFill, "I/O pads " + getGrouped(scene.numPads));
     }
-    if (!rows.empty()) {
-        canvas.addLegendEntry(getBlended(getHexColour("#5c6b7a"), 0.9),
-                              "Rows " + getGrouped(rows.size()));
+    if (withRows) {
+        frame.addLegendEntry(rowColour, "Rows " + getGrouped(scene.rows.size()));
     }
-    canvas.save(path);
+    return frame.takeImage();
 }
 
-void writeDemandRaster(const std::string &path, const FrameScene &scene,
-                       const FrameCaption &caption, double zoom, std::size_t bins) {
-    FrameCanvas canvas(scene.die, zoom);
-    const std::shared_ptr<const NetlistPins> pins = getPinsOf(scene.graph);
-    const RoutingDemand map = getRoutingDemand(pins->netPinStart, pins->pinCell, pins->pinDx,
-                                               pins->pinDy, scene.x, scene.y, scene.die, bins);
-    const float top = map.p99 > 0.0F ? map.p99 : std::max(map.peak, 1e-9F);
-    const auto getHeat = [](float scaled) {
-        const auto [r, g, b, alpha] = getDemandColour(scaled);
-        return getBlended(Rgb{.r = r, .g = g, .b = b}, alpha / 255.0);
-    };
-    for (std::size_t iy = 0; iy < map.ny; ++iy) {
-        for (std::size_t ix = 0; ix < map.nx; ++ix) {
-            const Rgb heat = getHeat(map.at(ix, iy) / top);
-            if (heat != background) {
-                canvas.fillBox(
-                    BBox::of(map.origin.x + static_cast<double>(ix) * map.binW,
-                             map.origin.y + static_cast<double>(iy) * map.binH, map.binW, map.binH),
-                    heat);
-            }
-        }
-    }
-    const Rgb macroEdge = getBlended(getHexColour("#ef5350"), 0.6);
-    for (std::size_t v = 0; v < scene.graph.getNumCells(); ++v) {
-        const Vertex &cell = scene.graph.getCell(v);
-        if (cell.isFixed) {
-            canvas.strokeBox(BBox::of(scene.x[v], scene.y[v], cell.width, cell.height),
-                             std::max(1.0, 0.6 * zoom), macroEdge);
-        }
-    }
-    canvas.drawDie();
-
-    canvas.drawHeader("Routing demand - " + caption.heading, caption.note,
-                      std::format("peak {:.2f} nets/bin", map.peak),
-                      std::format("99th pct {:.2f}   mean {:.2f}   grid {}x{}", map.p99, map.mean,
-                                  map.nx, map.ny));
-    canvas.addLegendText("nets per bin: 0", 8.0);
-    canvas.addLegendBar(220.0, [&](float t) {
-        return getHeat(std::max(0.05F, t));
-    });
-    canvas.addLegendText(std::format("{:.1f} (99th pct)", map.p99), 0.0);
-    canvas.save(path);
+Image drawDemand(const FrameScene &scene, const RoutingDemand &demand, const Snapshot &snapshot,
+                 double zoom) {
+    Frame frame(scene, zoom);
+    frame.drawDemand(demand);
+    frame.drawDie();
+    frame.drawHeader("Routing demand - " + snapshot.heading, snapshot.note,
+                     std::format("peak {:.2f} nets/bin", demand.peak),
+                     std::format("99th pct {:.2f}   mean {:.2f}   grid {}x{}", demand.p99,
+                                 demand.mean, demand.nx, demand.ny));
+    frame.addLegendText("nets per bin: 0", 8.0);
+    frame.addHeatBar();
+    frame.addLegendText(std::format("{:.1f} (99th pct)", demand.p99), 0.0);
+    return frame.takeImage();
 }
 
-bool writeBoundsPng(const std::string &path, std::string_view title,
-                    std::span<const BoundsPoint> curve) {
-    constexpr int chartW = 900;
-    constexpr int chartH = 420;
-    constexpr int left = 110;
-    constexpr int right = 30;
-    constexpr int top = 50;
-    constexpr int bottom = 50;
-    const unsigned char ink[] = {40, 40, 40};
-    const unsigned char grid[] = {225, 225, 225};
-    const unsigned char lowerInk[] = {36, 113, 163};
-    const unsigned char upperInk[] = {192, 57, 43};
+Image drawBounds(std::span<const BoundsPoint> curve) {
+    constexpr int width = 900;
+    constexpr int height = 420;
+    constexpr BBox plot(Point(110.0, 50.0), Point(width - 30.0, height - 50.0));
+    constexpr double smallText = 14.0;
+    constexpr double largeText = 20.0;
+    constexpr int gridLines = 4;
+    constexpr Rgb ink = Rgb::of(0x282828);
+    constexpr Rgb gridColour = Rgb::of(0xe1e1e1);
+    constexpr Rgb lowerColour = Rgb::of(0x2471a3);
+    constexpr Rgb upperColour = Rgb::of(0xc0392b);
 
     double highest = 1e-12;
     for (const BoundsPoint &sample : curve) {
         highest = std::max({highest, sample.upper, sample.lower});
     }
-    const auto px = [&](std::size_t i) {
-        const double t =
-            curve.size() < 2 ? 0.0 : static_cast<double>(i) / static_cast<double>(curve.size() - 1);
-        return static_cast<int>(std::lround(left + t * (chartW - left - right)));
-    };
-    const auto py = [&](double v) {
-        const double t = std::clamp(v / highest, 0.0, 1.0);
-        return static_cast<int>(std::lround(chartH - bottom - t * (chartH - top - bottom)));
+    const auto getPlace = [&](std::size_t i, double hpwl) {
+        const double steps = static_cast<double>(std::max<std::size_t>(curve.size(), 2) - 1);
+        return Point(plot.lowerLeft.x + plot.getWidth() * static_cast<double>(i) / steps,
+                     plot.upperRight.y - plot.getHeight() * hpwl / highest);
     };
 
-    Image img(chartW, chartH, 1, 3, 255);
-    for (int k = 0; k <= 4; ++k) {
-        const double v = highest * k / 4.0;
-        img.draw_line(left, py(v), chartW - right, py(v), grid);
-        const std::string label = std::format("{:.3e}", v);
-        img.draw_text(8, py(v) - 7, "%s", ink, 0, 1.0f, 14, label.c_str());
+    Canvas canvas(width, height, white);
+    for (int k = 0; k <= gridLines; ++k) {
+        const double hpwl = highest * k / gridLines;
+        const double y = getPlace(0, hpwl).y;
+        canvas.fill(BBox::of(plot.lowerLeft.x, y, plot.getWidth(), 1.0), k == 0 ? ink : gridColour);
+        canvas.drawText(Point(8.0, y - 7.0), getTextMask(std::format("{:.3e}", hpwl), smallText),
+                        ink);
     }
-    img.draw_line(left, chartH - bottom, chartW - right, chartH - bottom, ink);
-    img.draw_line(left, top, left, chartH - bottom, ink);
-    for (std::size_t i = 1; i < curve.size(); ++i) {
-        for (int thick = 0; thick < 2; ++thick) {
-            img.draw_line(px(i - 1), py(curve[i - 1].lower) + thick, px(i),
-                          py(curve[i].lower) + thick, lowerInk);
-            img.draw_line(px(i - 1), py(curve[i - 1].upper) + thick, px(i),
-                          py(curve[i].upper) + thick, upperInk);
+    canvas.fill(BBox::of(plot.lowerLeft.x, plot.lowerLeft.y, 1.0, plot.getHeight()), ink);
+    for (const auto &[bound, colour] : {std::pair(&BoundsPoint::lower, lowerColour),
+                                        std::pair(&BoundsPoint::upper, upperColour)}) {
+        CoverLayer line = canvas.getEmptyLayer();
+        for (std::size_t i = 1; i < curve.size(); ++i) {
+            addLine(line, getPlace(i - 1, curve[i - 1].*bound), getPlace(i, curve[i].*bound), 2.0);
         }
+        canvas.paint(line, colour);
     }
-    const std::string heading(title);
-    img.draw_text(left, 14, "%s", ink, 0, 1.0f, 20, heading.c_str());
-    const std::string axis =
-        std::format("iteration (0 .. {})", curve.empty() ? 0 : curve.size() - 1);
-    img.draw_text(left, chartH - bottom + 14, "%s", ink, 0, 1.0f, 14, axis.c_str());
-    img.draw_text(chartW - right - 150, top + 6, "%s", lowerInk, 0, 1.0f, 16, "lower bound");
-    img.draw_text(chartW - right - 150, top + 26, "%s", upperInk, 0, 1.0f, 16, "upper bound");
-    return saveImage(path, img);
+    canvas.drawText(Point(plot.lowerLeft.x, 14.0),
+                    getTextMask("SimPL convergence: HPWL of the lower and upper bounds", largeText),
+                    ink);
+    canvas.drawText(Point(plot.lowerLeft.x, plot.upperRight.y + 14.0),
+                    getTextMask(std::format("iteration (0 .. {})", curve.size() - 1), smallText),
+                    ink);
+    canvas.drawText(Point(plot.upperRight.x - 150.0, plot.lowerLeft.y + 6.0),
+                    getTextMask("lower bound", 16.0), lowerColour);
+    canvas.drawText(Point(plot.upperRight.x - 150.0, plot.lowerLeft.y + 26.0),
+                    getTextMask("upper bound", 16.0), upperColour);
+    return canvas.takeImage();
 }
 
 }  // namespace ktplace

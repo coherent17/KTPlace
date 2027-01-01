@@ -20,6 +20,7 @@
 #include "util/kt_log.h"
 #include "util/kt_reportTable.h"
 #include "util/kt_scopedTimer.h"
+#include "visualization/kt_frame.h"
 #include "visualization/kt_plotRecorder.h"
 
 #include <algorithm>
@@ -58,47 +59,47 @@ Solution run(const ktDM &db, const ProgressHooks &hooks) {
 
 struct AlgorithmEntry {
     std::string_view name;
+    std::string_view heading;
     Solution (*run)(const ktDM &db, const ProgressHooks &hooks) = nullptr;
-    std::string_view frameName = {};
-    std::string_view frameDirectory = {};
     bool runsAgainAroundMacros = false;
     bool placesTallCells = false;
 };
 
 constexpr AlgorithmEntry kraftwerk2Placer{.name = "kraftwerk2",
-                                          .run = run<kraftwerk2::runKraftwerk2, Kraftwerk2Options>,
-                                          .frameName = "kraftwerk2",
-                                          .frameDirectory = "kraftwerk2"};
+                                          .heading = "Global placement - Kraftwerk2",
+                                          .run = run<kraftwerk2::runKraftwerk2, Kraftwerk2Options>};
 
 constexpr AlgorithmEntry simplAroundMacros{.name = "simpl",
-                                           .run = run<simpl::resumeSimpl, SimplOptions>,
-                                           .frameName = "simpl",
-                                           .frameDirectory = "simpl"};
+                                           .heading = "Placement around macros - SimPL",
+                                           .run = run<simpl::resumeSimpl, SimplOptions>};
 
 constexpr std::array globalPlacers{
     AlgorithmEntry{.name = "simpl",
+                   .heading = "Global placement - SimPL",
                    .run = run<simpl::runSimpl, SimplOptions>,
-                   .frameName = "simpl",
-                   .frameDirectory = "simpl",
                    .runsAgainAroundMacros = true},
-    AlgorithmEntry{.name = "ntuplace1", .run = run<ntuplace1::runNtuplace1, Ntuplace1Options>},
+    AlgorithmEntry{.name = "ntuplace1",
+                   .heading = "Global placement - NTUplace1",
+                   .run = run<ntuplace1::runNtuplace1, Ntuplace1Options>},
     kraftwerk2Placer,
 };
 
 constexpr std::array legalizers{
-    AlgorithmEntry{
-        .name = "abacus", .run = run<abacus::runAbacus, AbacusOptions>, .frameName = "legalize"},
+    AlgorithmEntry{.name = "abacus",
+                   .heading = "Legalization - Abacus",
+                   .run = run<abacus::runAbacus, AbacusOptions>},
     AlgorithmEntry{.name = "tetris",
-                   .run = run<tetris::runTetris, TetrisOptions>,
-                   .frameName = "legalize_tetris"},
+                   .heading = "Legalization - Tetris",
+                   .run = run<tetris::runTetris, TetrisOptions>},
     AlgorithmEntry{.name = "ripplelg",
+                   .heading = "Legalization - RippleLG",
                    .run = run<ripplelg::runRipplelg, RipplelgOptions>,
-                   .frameName = "legalize_ripple",
                    .placesTallCells = true},
 };
 
-constexpr AlgorithmEntry detailedPlacer{
-    .name = "fastdp", .run = run<fastdp::runFastdp, FastdpOptions>, .frameName = "detailplace"};
+constexpr AlgorithmEntry detailedPlacer{.name = "fastdp",
+                                        .heading = "Detailed placement - FastDP",
+                                        .run = run<fastdp::runFastdp, FastdpOptions>};
 
 std::string getNameList(std::span<const AlgorithmEntry> entries) {
     std::string list(entries.front().name);
@@ -463,19 +464,20 @@ void FlowMgr::Impl::chooseAlgorithms() {
 }
 
 void FlowMgr::Impl::run(const AlgorithmEntry &algorithm) {
+    const double hpwlBefore = committed.size() > 1 ? committed.back().hpwl : 0.0;
+    plots.beginStage(algorithm.name, algorithm.heading, hpwlBefore);
     ProgressHooks hooks;
-    if (!algorithm.frameName.empty() && (plots.isRecording() || frameHook)) {
-        plots.beginStage(algorithm.frameName, algorithm.frameDirectory);
-        hooks.onBounds = [this](std::span<const BoundsPoint> curve) {
-            plots.recordBounds(curve);
-        };
-        hooks.onFrame = [this, name = algorithm.frameName, die = db->getPlacementDieBox()](
-                            const Solution &solution, const FrameInfo &info) {
-            const std::vector<float> xs(solution.x.begin(), solution.x.end());
-            const std::vector<float> ys(solution.y.begin(), solution.y.end());
-            plots.recordFrame(xs, ys, die, info);
+    hooks.onBounds = [this](std::span<const BoundsPoint> curve) {
+        plots.recordBounds(curve);
+    };
+    if (plots.isRecordingFrames() || frameHook) {
+        hooks.onFrame = [this, &algorithm](const Solution &solution, const FrameInfo &info) {
+            const CellPositions cells{.x = {solution.x.begin(), solution.x.end()},
+                                      .y = {solution.y.begin(), solution.y.end()}};
+            const double hpwl = db->getHpwl(solution);
+            plots.recordFrame(cells, hpwl, info);
             if (frameHook) {
-                frameHook(name, xs, ys, info.hpwl);
+                frameHook(algorithm.name, cells.x, cells.y, hpwl);
             }
         };
     }
@@ -517,7 +519,6 @@ void FlowMgr::Impl::runGlobalPlacement() {
 
 void FlowMgr::Impl::runLegalization() {
     plots.prepare(options.getPlotDir());
-    plots.releaseHeldFrames();
     runStage("legalization", [this] {
         const std::vector<std::size_t> tallCells =
             legalizer->placesTallCells ? std::vector<std::size_t>{} : db->getCellsTallerThan(1);

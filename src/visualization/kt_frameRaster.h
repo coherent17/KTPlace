@@ -1,26 +1,23 @@
 #pragma once
 
+#include "datamodel/kt_dm.h"
 #include "datamodel/kt_solution.h"
 #include "visualization/kt_frame.h"
 
 #include <array>
-#include <cstddef>
 #include <cstdint>
 #include <span>
-#include <string>
-#include <string_view>
 
 namespace ktplace {
 
-void writeFrameRaster(const std::string &path, const FrameScene &scene, const FrameCaption &caption,
-                      double zoom, bool drawRows = false);
+[[nodiscard]] Image drawPlacement(const FrameScene &scene, const CellPositions &cells,
+                                  const Snapshot &snapshot, double zoom, bool withRows = false);
 
-void writeDemandRaster(const std::string &path, const FrameScene &scene,
-                       const FrameCaption &caption, double zoom, std::size_t bins);
+[[nodiscard]] Image drawDemand(const FrameScene &scene, const RoutingDemand &demand,
+                               const Snapshot &snapshot, double zoom);
+
+[[nodiscard]] Image drawBounds(std::span<const BoundsPoint> curve);
 
 [[nodiscard]] std::array<std::uint8_t, 4> getDemandColour(float scaled);
-
-[[nodiscard]] bool writeBoundsPng(const std::string &path, std::string_view title,
-                                  std::span<const BoundsPoint> curve);
 
 }  // namespace ktplace

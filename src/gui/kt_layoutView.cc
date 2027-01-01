@@ -143,22 +143,22 @@ public:
     }
 
     [[nodiscard]] QPointF getPinOnScreen(std::uint32_t pin) const {
-        const LayoutGeometry &geometry = *frame.geometry;
-        const std::uint32_t owner = geometry.pinCell[pin];
+        const NetlistPins &pins = frame.geometry->pins;
+        const std::uint32_t owner = pins.pinCell[pin];
         return view.getWorldToScreen(
-            {frame.x[owner] + geometry.pinDx[pin], frame.y[owner] + geometry.pinDy[pin]});
+            {frame.x[owner] + pins.pinDx[pin], frame.y[owner] + pins.pinDy[pin]});
     }
 
-    [[nodiscard]] QPointF getFlyLineAnchor(std::uint32_t firstPin, std::uint32_t lastPin) const {
-        const LayoutGeometry &geometry = *frame.geometry;
+    [[nodiscard]] QPointF getFlyLineAnchor(std::uint32_t net) const {
+        const NetlistPins &pins = frame.geometry->pins;
         QPointF centroid;
-        for (std::uint32_t pin = firstPin; pin < lastPin; ++pin) {
-            if (selection.contains(geometry.pinCell[pin])) {
+        for (const std::uint32_t pin : pins.getPinsOf(net)) {
+            if (selection.contains(pins.pinCell[pin])) {
                 return getPinOnScreen(pin);
             }
             centroid += getPinOnScreen(pin);
         }
-        return centroid / static_cast<double>(lastPin - firstPin);
+        return centroid / static_cast<double>(pins.getPinsOf(net).size());
     }
 
     struct VisibleCells {
@@ -270,28 +270,18 @@ void LayoutView::Impl::paintCongestion(QPainter &painter) const {
     }
     const RoutingDemand &map = *demand;
     const QPointF topLeft = view.getWorldToScreen(
-        {map.origin.x, map.origin.y + static_cast<double>(map.ny) * map.binH});
+        {map.origin.x, map.origin.y + static_cast<double>(map.ny) * map.binSize});
     const QPointF bottomRight = view.getWorldToScreen(
-        {map.origin.x + static_cast<double>(map.nx) * map.binW, map.origin.y});
+        {map.origin.x + static_cast<double>(map.nx) * map.binSize, map.origin.y});
     painter.drawImage(QRectF(topLeft, bottomRight), heat);
 
-    const std::size_t peakX = map.peakBin % map.nx;
-    const std::size_t peakY = map.peakBin / map.nx;
     const QStringList lines{
         QStringLiteral("Routing demand: net bounding boxes, 1/(w*h) each"),
-        QStringLiteral("grid %1 x %2, bin %3, %4 nets")
-            .arg(map.nx)
-            .arg(map.ny)
-            .arg(map.binW, 0, 'f', 1)
-            .arg(map.nets),
-        QStringLiteral("peak %1 nets/bin at (%2, %3)")
+        QStringLiteral("grid %1 x %2, bin %3").arg(map.nx).arg(map.ny).arg(map.binSize, 0, 'f', 1),
+        QStringLiteral("nets/bin: peak %1, 99th pct %2, mean %3")
             .arg(map.peak, 0, 'f', 2)
-            .arg(map.origin.x + (static_cast<double>(peakX) + 0.5) * map.binW, 0, 'f', 0)
-            .arg(map.origin.y + (static_cast<double>(peakY) + 0.5) * map.binH, 0, 'f', 0),
-        QStringLiteral("mean %1, 99th pct %2, %3% of bins over 2x mean")
-            .arg(map.mean, 0, 'f', 2)
             .arg(map.p99, 0, 'f', 2)
-            .arg(100.0 * map.hotShare, 0, 'f', 1)};
+            .arg(map.mean, 0, 'f', 2)};
     const QFontMetrics metrics = painter.fontMetrics();
     int widest = 0;
     for (const QString &line : lines) {
@@ -324,7 +314,6 @@ void LayoutView::Impl::paintMarkedNets(QPainter &painter) const {
     if (nets.empty() || !style.isShown(DisplayLayer::MarkedNets)) {
         return;
     }
-    const LayoutGeometry &geometry = *frame.geometry;
     const QColor color = style[DisplayLayer::MarkedNets].color;
     const bool detailed = nets.size() <= maxDetailedNets;
     const bool boxed = nets.size() <= maxBoxedNets;
@@ -339,19 +328,18 @@ void LayoutView::Impl::paintMarkedNets(QPainter &painter) const {
             painter.setBrush(boxed ? withAlpha(color, boxFillAlpha) : QColor(Qt::transparent));
             painter.drawRect(getRectOf(box));
         }
-        const std::uint32_t first = geometry.netPinStart[net];
-        const std::uint32_t last = geometry.netPinStart[net + 1];
-        if (!detailed || last - first > maxFlyLinePins) {
+        const auto pins = frame.geometry->pins.getPinsOf(net);
+        if (!detailed || pins.size() > maxFlyLinePins) {
             continue;
         }
-        const QPointF anchor = getFlyLineAnchor(first, last);
+        const QPointF anchor = getFlyLineAnchor(net);
         painter.setPen(QPen(withAlpha(color, flyLineAlpha), 1.2));
-        for (std::uint32_t pin = first; pin < last; ++pin) {
+        for (const std::uint32_t pin : pins) {
             painter.drawLine(anchor, getPinOnScreen(pin));
         }
         painter.setPen(Qt::NoPen);
         painter.setBrush(color);
-        for (std::uint32_t pin = first; pin < last; ++pin) {
+        for (const std::uint32_t pin : pins) {
             painter.drawRect(QRectF(getPinOnScreen(pin) - QPointF(pinMarkPx / 2, pinMarkPx / 2),
                                     QSizeF(pinMarkPx, pinMarkPx)));
         }

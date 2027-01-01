@@ -1,17 +1,22 @@
 #include "visualization/kt_gif.h"
 
+#include "visualization/kt_frame.h"
+
 #include <algorithm>
-#include <bit>
 #include <cstddef>
-#include <fstream>
+#include <cstdint>
 #include <initializer_list>
-#include <string_view>
+#include <span>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace ktplace {
 
 namespace {
 
+constexpr int bitsPerPixel = 8;
+constexpr std::size_t maxColours = std::size_t{1} << bitsPerPixel;
 constexpr int maxCodeBits = 12;
 constexpr std::uint32_t maxCodes = 1U << maxCodeBits;
 
@@ -73,30 +78,6 @@ private:
     std::vector<std::uint32_t> entries = std::vector<std::uint32_t>(std::size_t{1} << slotBits);
 };
 
-class ByteWriter {
-public:
-    void put(std::initializer_list<int> values) {
-        for (const int value : values) {
-            bytes.push_back(static_cast<char>(value));
-        }
-    }
-    void put16(int value) {
-        put({value & 0xff, (value >> 8) & 0xff});
-    }
-    void put(std::string_view text) {
-        bytes.append(text);
-    }
-    void put(std::span<const std::uint8_t> data) {
-        bytes.append(data.begin(), data.end());
-    }
-    [[nodiscard]] const std::string &getBytes() const {
-        return bytes;
-    }
-
-private:
-    std::string bytes;
-};
-
 std::vector<std::uint8_t> getSubBlocks(std::span<const std::uint8_t> data) {
     constexpr std::size_t maxBlock = 255;
     std::vector<std::uint8_t> out;
@@ -111,18 +92,24 @@ std::vector<std::uint8_t> getSubBlocks(std::span<const std::uint8_t> data) {
     return out;
 }
 
-}  // namespace
-
-int GifScreen::getBitsPerPixel() const {
-    return std::max(2, static_cast<int>(std::bit_width(palette.size() - 1)));
+void putBytes(std::ofstream &out, std::initializer_list<int> values) {
+    for (const int value : values) {
+        out.put(static_cast<char>(value));
+    }
 }
 
-std::vector<std::uint8_t> gifCompress(std::span<const std::uint8_t> pixels, int bitsPerPixel) {
+void putSize(std::ofstream &out, int value) {
+    putBytes(out, {value & 0xff, value >> 8});
+}
+
+}  // namespace
+
+std::vector<std::uint8_t> getGifCompressed(std::span<const std::uint8_t> pixels) {
+    constexpr std::uint32_t clearCode = maxColours;
+    constexpr std::uint32_t endCode = clearCode + 1;
     if (pixels.empty()) {
         return {};
     }
-    const std::uint32_t clearCode = 1U << bitsPerPixel;
-    const std::uint32_t endCode = clearCode + 1;
 
     BitWriter out;
     CodeTable table;
@@ -156,48 +143,36 @@ std::vector<std::uint8_t> gifCompress(std::span<const std::uint8_t> pixels, int 
     return getSubBlocks(out.finish());
 }
 
-bool writeGif(const std::string &path, const GifScreen &screen,
-              std::span<const std::vector<std::uint8_t>> compressedFrames,
-              const GifTiming &timing) {
-    if (compressedFrames.empty() || screen.palette.empty() || screen.palette.size() > 256) {
-        return false;
+GifWriter::GifWriter(const std::string &path, int imageWidth, int imageHeight,
+                     std::span<const Rgb> palette)
+    : out(path, std::ios::binary), width(imageWidth), height(imageHeight) {
+    out << "GIF89a";
+    putSize(out, width);
+    putSize(out, height);
+    putBytes(out, {0xf0 | (bitsPerPixel - 1), 0, 0});
+    for (std::size_t i = 0; i < maxColours; ++i) {
+        const Rgb colour = i < palette.size() ? palette[i] : Rgb{};
+        putBytes(out, {colour.r, colour.g, colour.b});
     }
-    const int bitsPerPixel = screen.getBitsPerPixel();
+    putBytes(out, {0x21, 0xff, 0x0b});
+    out << "NETSCAPE2.0";
+    putBytes(out, {0x03, 0x01, 0, 0, 0});
+}
 
-    ByteWriter header;
-    header.put("GIF89a");
-    header.put16(screen.width);
-    header.put16(screen.height);
-    header.put({0xf0 | (bitsPerPixel - 1), 0, 0});
-    for (std::size_t i = 0; i < std::size_t{1} << bitsPerPixel; ++i) {
-        const Rgb colour = i < screen.palette.size() ? screen.palette[i] : Rgb{};
-        header.put({colour.r, colour.g, colour.b});
-    }
-    if (compressedFrames.size() > 1) {
-        header.put({0x21, 0xff, 0x0b});
-        header.put("NETSCAPE2.0");
-        header.put({0x03, 0x01, 0, 0, 0});
-    }
+void GifWriter::addFrame(std::span<const std::uint8_t> compressedPixels, int delayCs) {
+    constexpr int keepImage = 1 << 2;
+    constexpr int hasTransparentPixel = 1;
+    putBytes(out, {0x21, 0xf9, 0x04, keepImage | hasTransparentPixel});
+    putSize(out, delayCs);
+    putBytes(out, {unchangedPixel, 0, 0x2c, 0, 0, 0, 0});
+    putSize(out, width);
+    putSize(out, height);
+    putBytes(out, {0, bitsPerPixel});
+    out.write(reinterpret_cast<const char *>(compressedPixels.data()),
+              static_cast<std::streamsize>(compressedPixels.size()));
+}
 
-    const auto getFrameHeader = [&](int delayCs) {
-        ByteWriter frameHeader;
-        frameHeader.put({0x21, 0xf9, 0x04, 1 << 3});
-        frameHeader.put16(delayCs);
-        frameHeader.put({0, 0, 0x2c, 0, 0, 0, 0});
-        frameHeader.put16(screen.width);
-        frameHeader.put16(screen.height);
-        frameHeader.put({0, bitsPerPixel});
-        return frameHeader.getBytes();
-    };
-
-    std::ofstream out(path, std::ios::binary);
-    out << header.getBytes();
-    for (const std::vector<std::uint8_t> &frame : compressedFrames) {
-        const bool isLast = &frame == &compressedFrames.back();
-        out << getFrameHeader(isLast ? timing.lastDelayCs : timing.delayCs);
-        out.write(reinterpret_cast<const char *>(frame.data()),
-                  static_cast<std::streamsize>(frame.size()));
-    }
+bool GifWriter::finish() {
     out.put(0x3b);
     out.close();
     return out.good();

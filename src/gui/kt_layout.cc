@@ -78,16 +78,9 @@ std::shared_ptr<const LayoutGeometry> LayoutGeometry::of(const ktDM &db) {
         }
     }
 
-    geometry->netPinStart.push_back(0);
-    geometry->netName.reserve(graph.getNumNets());
+    geometry->pins = NetlistPins::of(graph);
     for (std::size_t net = 0; net < graph.getNumNets(); ++net) {
         geometry->netName.push_back(graph.getNet(net).name);
-        for (const Pin &pin : graph.getNetPins(net)) {
-            geometry->pinCell.push_back(static_cast<std::uint32_t>(pin.cellId));
-            geometry->pinDx.push_back(static_cast<float>(pin.offset.x));
-            geometry->pinDy.push_back(static_cast<float>(pin.offset.y));
-        }
-        geometry->netPinStart.push_back(static_cast<std::uint32_t>(geometry->pinCell.size()));
     }
     geometry->cellNetStart.push_back(0);
     const PinsByCell pins(graph);
@@ -139,13 +132,7 @@ BBox LayoutFrame::getCellsBounds(std::span<const std::uint32_t> cells) const {
 }
 
 BBox LayoutFrame::getNetBounds(std::uint32_t net) const {
-    const LayoutGeometry &g = *geometry;
-    BBox box = BBox::getEmpty();
-    for (std::uint32_t pin = g.netPinStart[net]; pin < g.netPinStart[net + 1]; ++pin) {
-        const std::uint32_t owner = g.pinCell[pin];
-        box.extend(x[owner] + g.pinDx[pin], y[owner] + g.pinDy[pin]);
-    }
-    return box;
+    return geometry->pins.getNetBox(net, x, y);
 }
 
 BBox LayoutFrame::getNetsBounds(std::span<const std::uint32_t> nets) const {
@@ -157,8 +144,7 @@ BBox LayoutFrame::getNetsBounds(std::span<const std::uint32_t> nets) const {
 }
 
 RoutingDemand LayoutFrame::getDemand(std::size_t binsAcross) const {
-    const LayoutGeometry &g = *geometry;
-    return getRoutingDemand(g.netPinStart, g.pinCell, g.pinDx, g.pinDy, x, y, g.die, binsAcross);
+    return getRoutingDemand(geometry->pins, x, y, geometry->die, binsAcross);
 }
 
 std::vector<std::uint32_t> matchNames(const std::vector<std::string> &names,

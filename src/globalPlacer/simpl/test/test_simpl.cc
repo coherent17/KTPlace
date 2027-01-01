@@ -97,9 +97,9 @@ double place(ktDM &db, bool useFences) {
     options.maxIters = 30;
     options.fences = useFences;
     double warmUpHpwl = 0.0;
-    const FrameHook onFrame = [&warmUpHpwl](const Solution &, const FrameInfo &info) {
-        if (info.series.starts_with("LSS_init")) {
-            warmUpHpwl = info.hpwl;
+    const FrameHook onFrame = [&](const Solution &solution, const FrameInfo &info) {
+        if (info.note.starts_with("Initial placement")) {
+            warmUpHpwl = db.getHpwl(solution);
         }
     };
     db.setSolution(simpl::runSimpl(db, options, {.onFrame = onFrame, .onBounds = {}}));
@@ -222,7 +222,7 @@ BOOST_AUTO_TEST_CASE(frames_follow_trace_every) {
         (void)simpl::runSimpl(db, options,
                               {.onFrame =
                                    [&frames](const Solution &, const FrameInfo &info) {
-                                       frames += info.series == "LSS" ? 1U : 0U;
+                                       frames += info.note.starts_with("Linear system") ? 1U : 0U;
                                    },
                                .onBounds = {}});
         BOOST_TEST(frames == every * options.maxIters);

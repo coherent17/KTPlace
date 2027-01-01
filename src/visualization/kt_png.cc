@@ -1,10 +1,15 @@
 #include "visualization/kt_png.h"
 
+#include "visualization/kt_frame.h"
+
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <fstream>
 #include <oneapi/tbb/parallel_for.h>
 #include <optional>
+#include <span>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -57,32 +62,33 @@ std::optional<Bytes> getDeflated(Bytes &raw, bool isLast) {
     return isDone ? std::optional(std::move(out)) : std::nullopt;
 }
 
-Bytes getScanlines(std::span<const std::uint8_t> rgb, std::size_t stride, std::size_t first,
-                   std::size_t last) {
+Bytes getScanlines(const Image &image, std::size_t first, std::size_t last) {
+    static_assert(sizeof(Rgb) == 3);
+    const auto width = static_cast<std::size_t>(image.width);
     Bytes raw;
-    raw.reserve((last - first) * (stride + 1));
+    raw.reserve((last - first) * (width * sizeof(Rgb) + 1));
     for (std::size_t y = first; y < last; ++y) {
-        const auto line = rgb.subspan(y * stride, stride);
+        const std::span line = std::as_bytes(std::span(image.pixels).subspan(y * width, width));
         raw.push_back(0);
-        raw.insert(raw.end(), line.begin(), line.end());
+        std::ranges::transform(line, std::back_inserter(raw), [](std::byte channel) {
+            return std::to_integer<std::uint8_t>(channel);
+        });
     }
     return raw;
 }
 
 }  // namespace
 
-bool writePng(const std::string &path, int width, int height, std::span<const std::uint8_t> rgb) {
+bool writePng(const std::string &path, const Image &image) {
     constexpr std::size_t maxBands = 64;
-    const auto numLines = static_cast<std::size_t>(std::max(height, 0));
-    const std::size_t stride = static_cast<std::size_t>(std::max(width, 0)) * 3;
-    if (stride == 0 || numLines == 0 || rgb.size() < stride * numLines) {
+    if (image.pixels.empty()) {
         return false;
     }
-
+    const auto numLines = static_cast<std::size_t>(image.height);
     std::vector<Band> bands(std::min(numLines, maxBands));
     tbb::parallel_for(std::size_t{0}, bands.size(), [&](std::size_t i) {
-        Bytes raw = getScanlines(rgb, stride, numLines * i / bands.size(),
-                                 numLines * (i + 1) / bands.size());
+        Bytes raw =
+            getScanlines(image, numLines * i / bands.size(), numLines * (i + 1) / bands.size());
         bands[i] = {.length = raw.size(),
                     .checksum = adler32(1L, raw.data(), static_cast<uInt>(raw.size())),
                     .deflated = getDeflated(raw, i + 1 == bands.size())};
@@ -102,7 +108,7 @@ bool writePng(const std::string &path, int width, int height, std::span<const st
     putBigEndian(data, checksum);
 
     Bytes header;
-    putBigEndian(header, static_cast<std::size_t>(width));
+    putBigEndian(header, static_cast<std::size_t>(image.width));
     putBigEndian(header, numLines);
     header.insert(header.end(), {8, 2, 0, 0, 0});
 

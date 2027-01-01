@@ -25,7 +25,6 @@
 #include <oneapi/tbb/parallel_invoke.h>
 #include <span>
 #include <string>
-#include <utility>
 #include <vector>
 
 namespace ktplace::kraftwerk2 {
@@ -61,7 +60,7 @@ struct Spreading {
 
 class Kraftwerk2Placer {
 public:
-    Kraftwerk2Placer(const ktDM &database, FrameHook frameHook);
+    Kraftwerk2Placer(const ktDM &database, const ProgressHooks &callbacks);
 
     void place(const Kraftwerk2Options &options);
 
@@ -91,10 +90,9 @@ private:
     [[nodiscard]] double getOverlap() const;
     [[nodiscard]] std::vector<double> getSupply(const std::vector<double> &demand) const;
     [[nodiscard]] Density getDensity() const;
-    void writeFrame(const std::string &note, std::size_t step, double overlap) const;
 
     const ktDM &db;
-    FrameHook onFrame;
+    const ProgressHooks &hooks;
     const Graph &graph = db.getGraph();
     const PinsByCell pinsByCell = PinsByCell(graph);
     const std::vector<std::size_t> cells = db.getMovableCells();
@@ -122,8 +120,8 @@ private:
     double hpwlInitial = 0.0;
 };
 
-Kraftwerk2Placer::Kraftwerk2Placer(const ktDM &database, FrameHook frameHook)
-    : db(database), onFrame(std::move(frameHook)), indexOfCell(database.getNumCells(), notMovable) {
+Kraftwerk2Placer::Kraftwerk2Placer(const ktDM &database, const ProgressHooks &callbacks)
+    : db(database), hooks(callbacks), indexOfCell(database.getNumCells(), notMovable) {
     for (std::size_t i = 0; i < cells.size(); ++i) {
         indexOfCell[cells[i]] = i;
     }
@@ -366,21 +364,6 @@ double Kraftwerk2Placer::getOverlap() const {
     return excess / (averageArea * static_cast<double>(cells.size()));
 }
 
-void Kraftwerk2Placer::writeFrame(const std::string &note, std::size_t step, double overlap) const {
-    if (!onFrame) {
-        return;
-    }
-    FrameInfo info;
-    info.note = note;
-    info.step = step;
-    info.numSteps = opts.maxIters;
-    info.hpwl = db.getHpwl(solution);
-    info.hpwlInitial = hpwlInitial;
-    info.overflow = overlap;
-    info.mandatory = step == 0;
-    onFrame(solution, info);
-}
-
 void Kraftwerk2Placer::measureCells() {
     double areaSum = 0.0;
     double widthSum = 0.0;
@@ -549,8 +532,8 @@ Spreading Kraftwerk2Placer::spread() {
                                                .weightScale = weightScale});
         }
         if (opts.traceEvery > 0 && iteration % opts.traceEvery == 0) {
-            writeFrame(std::format("Kraftwerk2 iteration {}", iteration), iteration,
-                       density.overlap);
+            hooks.showFrame(solution, {.note = std::format("Kraftwerk2 iteration {}", iteration),
+                                       .overflow = density.overlap});
         }
     }
     return result;
@@ -588,12 +571,12 @@ void Kraftwerk2Placer::place(const Kraftwerk2Options &options) {
     measureCells();
     placeInitially();
     hpwlInitial = db.getHpwl(solution);
-    writeFrame("Initial placement", 0, 1.0);
+    hooks.showFrame(solution, {.note = "Initial placement", .overflow = 1.0});
 
     buildGrids();
     setModuleDensities();
     const Spreading spreading = spread();
-    writeFrame("Global placement - Kraftwerk2", spreading.iterations, spreading.overlap);
+    hooks.showFrame(solution, {.note = "Spread placement", .overflow = spreading.overlap});
     report(spreading, timer.getElapsedSeconds());
 }
 
@@ -602,7 +585,7 @@ Solution runKraftwerk2(const ktDM &db, const Kraftwerk2Options &options,
     if (db.hasFences()) {
         ktlog.warning("Kraftwerk2 does not model fence regions; legalization enforces them");
     }
-    Kraftwerk2Placer placer(db, hooks.onFrame);
+    Kraftwerk2Placer placer(db, hooks);
     placer.place(options);
     return placer.getSolution();
 }

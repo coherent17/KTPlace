@@ -86,8 +86,8 @@ void report(const Stats &s) {
 
 class TetrisLegalizer {
 public:
-    TetrisLegalizer(const ktDM &database, FrameHook frameHook)
-        : db(database), onFrame(std::move(frameHook)) {}
+    TetrisLegalizer(const ktDM &database, const ProgressHooks &callbacks)
+        : db(database), hooks(callbacks) {}
 
     Stats run(const TetrisOptions &options);
 
@@ -105,10 +105,9 @@ private:
                 Candidate &best) const;
     void tryNearest(std::size_t row, std::size_t cell, double rowCost, Candidate &best) const;
     void occupy(const Candidate &site, double width);
-    void writeFrame(const std::string &note, std::size_t step) const;
 
     const ktDM &db;
-    FrameHook onFrame;
+    const ProgressHooks &hooks;
     const Graph &graph = db.getGraph();
     const std::vector<std::size_t> cells = db.getMovableCells();
     const Solution target = db.getSolution();
@@ -259,27 +258,13 @@ void TetrisLegalizer::occupy(const Candidate &site, double width) {
     gaps.insert(at, rest.begin(), rest.end());
 }
 
-void TetrisLegalizer::writeFrame(const std::string &note, std::size_t step) const {
-    if (!onFrame) {
-        return;
-    }
-    FrameInfo info;
-    info.note = note;
-    info.step = step;
-    info.numSteps = cells.size();
-    info.hpwl = db.getHpwl(placed);
-    info.hpwlInitial = db.getHpwl(target);
-    info.mandatory = true;
-    onFrame(placed, info);
-}
-
 Stats TetrisLegalizer::run(const TetrisOptions &options) {
     ScopedTimer timer("tetris");
     Stats stats;
     stats.cells = cells.size();
     stats.hpwlBefore = db.getHpwl(target);
     rows = buildRows();
-    writeFrame("Input - global placement", 0);
+    hooks.showFrame(placed, {.note = "Input - global placement"});
 
     double widest = 0.0;
     for (const std::size_t c : cells) {
@@ -306,7 +291,7 @@ Stats TetrisLegalizer::run(const TetrisOptions &options) {
             placed.y[c] = rows[site.row].y;
         }
         if (frameInterval > 0 && visited % frameInterval == 0) {
-            writeFrame("Placing cells into rows", visited);
+            hooks.showFrame(placed, {.note = "Placing cells into rows"});
         }
     }
 
@@ -318,13 +303,13 @@ Stats TetrisLegalizer::run(const TetrisOptions &options) {
         stats.maxDisplacement = std::max(stats.maxDisplacement, moved);
     }
     stats.hpwlAfter = db.getHpwl(placed);
-    writeFrame("Legal placement", cells.size() - stats.unplaced);
+    hooks.showFrame(placed, {.note = "Legal placement"});
     stats.seconds = timer.getElapsedSeconds();
     return stats;
 }
 
 Solution runTetris(const ktDM &db, const TetrisOptions &options, const ProgressHooks &hooks) {
-    TetrisLegalizer legalizer(db, hooks.onFrame);
+    TetrisLegalizer legalizer(db, hooks);
     report(legalizer.run(options));
     return legalizer.getSolution();
 }

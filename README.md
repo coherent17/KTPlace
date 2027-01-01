@@ -33,7 +33,7 @@
 <p align="center"><sub>
 adaptec1 (ISPD 2005) with the default flow. Right: the same run's routing
 demand, frame for frame; each net spreads one unit over its pins' bounding box (1/(w·h) per unit area).
-Drawn with <code>anim_zoom 1</code>, <code>anim_blend 1</code>, <code>simpl trace_every 3</code> and <code>abacus frames 16</code>.
+Drawn with <code>anim_zoom 1</code> and <code>anim_max_frames 160</code>.
 </sub></p>
 
 <p align="center">
@@ -235,12 +235,11 @@ keys and defaults are in its `*_options.h`.
 | `flow` | `macro_rows` | movable cells spanning more rows than this are macros: SimPL places the other cells again around the legalized macros (`3`) |
 | `visualizer` | `plot` | draw anything at all: frames, GIF, final still; `0` draws nothing (`1`) |
 | `visualizer` | `anim` | record frames and assemble the GIF (`1`) |
-| `visualizer` | `anim_max_frames` | frame budget for the run (`1200`) |
+| `visualizer` | `anim_max_frames` | most frames a GIF may have; a longer run is thinned out evenly (`360`) |
 | `visualizer` | `anim_zoom` | frame scale, vs 768x768 (`2`) |
 | `visualizer` | `anim_blend` | GIF frames per placement step: the snapshot plus N-1 frames interpolated from the previous one; `1` turns blending off (`3`) |
 | `visualizer` | `final_zoom` | final still scale, vs 768x768 (`8`) |
-| `visualizer` | `keep_snapshots` | keep `plots/snapshots.ktsnap` after the pictures are drawn (`0`) |
-| `visualizer` | `svg_frames` | also write every frame as an SVG under `plots/` (`0`) |
+| `visualizer` | `svg_frames` | also write every snapshot as an SVG under `plots/frames/` (`0`) |
 | `visualizer` | `congestion` | also write `routing_demand.gif`, in step with `placement.gif` (`1`) |
 | `visualizer` | `congestion_bins` | routing-demand grid, bins across the die (`128`) |
 | `simpl` | `trace_every` | frame every N global iterations; `0` turns them off (`2`) |
