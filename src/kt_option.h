@@ -6,7 +6,7 @@
 
 namespace ktplace {
 
-inline constexpr std::string_view version = "1.1.0";
+inline constexpr std::string_view version = "1.2.0";
 
 enum class Mode { Batch, Shell, Gui };
 
