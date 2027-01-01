@@ -4,6 +4,7 @@
 
 #include "gui/kt_gui.h"
 #include "util/kt_log.h"
+#include "util/kt_platform.h"
 
 #include <exception>
 #include <iostream>
@@ -12,6 +13,7 @@
 using namespace ktplace;
 
 int main(int argc, char *argv[]) try {
+    prepareConsole();
     kt_option options;
     if (!options.parse(argc, argv)) {
         return 0;

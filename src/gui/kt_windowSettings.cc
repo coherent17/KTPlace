@@ -1,10 +1,11 @@
 #include "gui/kt_windowSettings.h"
 
+#include "util/kt_platform.h"
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdio>
-#include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <imgui_internal.h>
@@ -98,10 +99,8 @@ void WindowSettings::addRecentDesign(const std::string &design) {
 }
 
 std::string WindowSettings::getDefaultFile() {
-    const char *home = std::getenv("HOME");
-    return home == nullptr || *home == '\0'
-               ? std::string()
-               : (std::filesystem::path(home) / ".ktplace_window.ini").string();
+    const std::string home = getHomeDirectory();
+    return home.empty() ? "" : (std::filesystem::path(home) / ".ktplace_window.ini").string();
 }
 
 }  // namespace ktplace::gui

@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <format>
 #include <map>
-#include <sys/resource.h>
 #include <utility>
 
 namespace ktplace {
@@ -107,25 +106,13 @@ ScopedTimer::~ScopedTimer() {
     }
 }
 
-std::size_t getPeakResidentBytes() {
-    rusage usage{};
-    if (getrusage(RUSAGE_SELF, &usage) != 0) {
-        return 0;
-    }
-    return static_cast<std::size_t>(usage.ru_maxrss) * 1024;
-}
-
 double Stopwatch::getElapsedSeconds() const {
     using clock = std::chrono::steady_clock;
     return std::chrono::duration<double>(clock::now() - start).count();
 }
 
 double Stopwatch::getCpuElapsedSeconds() const {
-    const std::clock_t now = std::clock();
-    if (cpuStart == 0 || now == static_cast<std::clock_t>(-1)) {
-        return 0.0;
-    }
-    return static_cast<double>(now - cpuStart) / static_cast<double>(CLOCKS_PER_SEC);
+    return getCpuSeconds() - cpuStart;
 }
 
 double ScopedTimer::getElapsedSeconds() const {

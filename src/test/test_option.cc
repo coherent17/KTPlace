@@ -5,15 +5,14 @@
 
 #include "kt_option.h"
 
+#include "util/kt_log.h"
+
 #include <boost/test/unit_test.hpp>
-#include <cstdio>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
 #include <string>
-#include <sys/wait.h>
-#include <unistd.h>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -65,49 +64,16 @@ kt_option parse(const std::vector<std::string> &args) {
     return opt;
 }
 
-struct ChildRun {
-    int status = 0;
-    std::string output;
-};
-
-template <typename Fn>
-ChildRun runInChild(Fn body) {
-    int channel[2];
-    BOOST_REQUIRE_EQUAL(::pipe(channel), 0);
-    const pid_t pid = ::fork();
-    BOOST_REQUIRE(pid >= 0);
-    if (pid == 0) {
-        ::close(channel[0]);
-        ::dup2(channel[1], STDOUT_FILENO);
-        ::dup2(channel[1], STDERR_FILENO);
-        ::close(channel[1]);
-        body();
-        std::fflush(nullptr);
-        ::_exit(EXIT_SUCCESS);
+std::string getFatalError(const std::vector<std::string> &args) {
+    ktlog.throwOnFatal(true);
+    std::string message;
+    try {
+        parse(args);
+    } catch (const FatalError &error) {
+        message = error.what();
     }
-    ::close(channel[1]);
-    ChildRun run;
-    char buffer[1024];
-    ssize_t got = 0;
-    while ((got = ::read(channel[0], buffer, sizeof(buffer))) > 0) {
-        run.output.append(buffer, static_cast<std::size_t>(got));
-    }
-    ::close(channel[0]);
-    ::waitpid(pid, &run.status, 0);
-    return run;
-}
-
-ChildRun parseInChild(const std::vector<std::string> &args) {
-    std::vector<std::string> copy = args;
-    std::vector<char *> argv = getArgvOf(copy);
-    return runInChild([&argv] {
-        kt_option opt;
-        opt.parse(static_cast<int>(argv.size()), argv.data());
-    });
-}
-
-std::string getCwd() {
-    return std::filesystem::current_path().string();
+    ktlog.throwOnFatal(false);
+    return message;
 }
 
 }  // namespace
@@ -142,28 +108,25 @@ BOOST_AUTO_TEST_CASE(the_shell_is_its_own_mode) {
 }
 
 BOOST_AUTO_TEST_CASE(gui_and_shell_cannot_be_combined) {
-    const ChildRun run = parseInChild({"ktplace", "--gui", "--shell"});
-    BOOST_TEST(WIFEXITED(run.status));
-    BOOST_TEST(WEXITSTATUS(run.status) == EXIT_FAILURE);
-    BOOST_TEST(run.output.find("--gui and --shell cannot be combined") != std::string::npos);
+    BOOST_TEST(getFatalError({"ktplace", "--gui", "--shell"}) ==
+               "--gui and --shell cannot be combined");
 }
 
 BOOST_AUTO_TEST_CASE(every_artifact_is_derived_from_the_work_dir) {
     const ScratchDir dir("derive");
-    const std::string work = dir.getFile("run").string();
-    const kt_option opt = parse({"ktplace", design, "-w", work});
+    const std::filesystem::path work = dir.getFile("run");
+    const kt_option opt = parse({"ktplace", design, "-w", work.string()});
 
-    BOOST_TEST(opt.workDir == work);
-    BOOST_TEST(opt.getOutputPath() == work + "/placed.pl");
-    BOOST_TEST(opt.getPlotDir() == work + "/plots");
-    BOOST_TEST(opt.getLogFile() == work + "/ktplace.log");
+    BOOST_TEST(opt.workDir == work.string());
+    BOOST_TEST(opt.getOutputPath() == (work / "placed.pl").string());
+    BOOST_TEST(opt.getPlotDir() == (work / "plots").string());
+    BOOST_TEST(opt.getLogFile() == (work / "ktplace.log").string());
 }
 
 BOOST_AUTO_TEST_CASE(the_work_dir_defaults_to_the_current_directory) {
     const kt_option opt = parse({"ktplace", design});
-    BOOST_TEST(opt.workDir == getCwd());
-    BOOST_TEST(opt.getOutputPath() == getCwd() + "/placed.pl");
-    BOOST_TEST(opt.getLogFile() == getCwd() + "/ktplace.log");
+    BOOST_TEST(opt.workDir == std::filesystem::current_path().string());
+    BOOST_TEST(opt.getOutputPath() == (std::filesystem::current_path() / "placed.pl").string());
 }
 
 BOOST_AUTO_TEST_CASE(a_work_dir_is_created_when_asked_for) {
@@ -218,45 +181,30 @@ BOOST_AUTO_TEST_CASE(a_tcl_script_is_kept_as_given) {
 }
 
 BOOST_AUTO_TEST_CASE(an_unknown_flag_is_reported_and_stops_the_run) {
-    const ChildRun run = parseInChild({"ktplace", design, "--nonesuch"});
-    BOOST_TEST(WIFEXITED(run.status));
-    BOOST_TEST(WEXITSTATUS(run.status) == EXIT_FAILURE);
-    BOOST_TEST(run.output.find("Unknown command-line option") != std::string::npos);
-    BOOST_TEST(run.output.find("--nonesuch") != std::string::npos);
+    BOOST_TEST(getFatalError({"ktplace", design, "--nonesuch"}) ==
+               "Unknown command-line option: --nonesuch");
 }
 
 BOOST_AUTO_TEST_CASE(no_input_directory_is_a_fatal_error) {
-    const ChildRun run = parseInChild({"ktplace"});
-    BOOST_TEST(WIFEXITED(run.status));
-    BOOST_TEST(WEXITSTATUS(run.status) == EXIT_FAILURE);
-    BOOST_TEST(run.output.find("Insufficient command-line arguments") != std::string::npos);
+    BOOST_TEST(getFatalError({"ktplace"}) == "Insufficient command-line arguments");
 }
 
 BOOST_AUTO_TEST_CASE(help_and_version_stop_before_anything_else) {
-    for (const char *flag : {"-h", "--help", "-V", "--version"}) {
-        std::vector<std::string> copy{"ktplace", flag};
-        std::vector<char *> argv = getArgvOf(copy);
-        const ChildRun run = runInChild([&argv] {
-            kt_option opt;
-            const bool ready = opt.parse(static_cast<int>(argv.size()), argv.data());
-            std::fflush(nullptr);
-            ::_exit(ready ? EXIT_FAILURE : EXIT_SUCCESS);
-        });
-        BOOST_TEST_CONTEXT(flag) {
-            BOOST_TEST(WIFEXITED(run.status));
-            BOOST_TEST(WEXITSTATUS(run.status) == EXIT_SUCCESS);
-            BOOST_TEST(!run.output.empty());
-        }
-    }
-    BOOST_TEST(runInChild([] {
-                   std::vector<std::string> a{"ktplace", "--help"};
-                   std::vector<char *> v;
-                   for (std::string &s : a) {
-                       v.push_back(s.data());
-                   }
-                   kt_option opt;
-                   opt.parse(static_cast<int>(v.size()), v.data());
-               }).output.find("Usage:") != std::string::npos);
+    std::string printed;
+    ktlog.setSink([&printed](Logger::Level, std::string_view line) {
+        printed = line;
+    });
+    const auto expect = [&](std::string flag, const std::string &text) {
+        std::string program = "ktplace";
+        std::vector<char *> argv{program.data(), flag.data()};
+        BOOST_TEST(!kt_option().parse(static_cast<int>(argv.size()), argv.data()));
+        BOOST_TEST(printed.contains(text));
+    };
+    expect("-h", "Usage:");
+    expect("--help", "Usage:");
+    expect("-V", std::string(version));
+    expect("--version", std::string(version));
+    ktlog.setSink(nullptr);
 }
 
 BOOST_AUTO_TEST_CASE(parsing_twice_uses_the_second_command_line) {

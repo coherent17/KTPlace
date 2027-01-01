@@ -4,6 +4,7 @@
 #include "kt_option.h"
 
 #include "util/kt_log.h"
+#include "util/kt_platform.h"
 #include "util/kt_scopedTimer.h"
 
 namespace ktplace {

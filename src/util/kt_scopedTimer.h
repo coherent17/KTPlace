@@ -1,8 +1,9 @@
 #pragma once
 
+#include "util/kt_platform.h"
+
 #include <chrono>
 #include <cstddef>
-#include <ctime>
 #include <map>
 #include <mutex>
 #include <string>
@@ -62,7 +63,7 @@ public:
 
 private:
     std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
-    std::clock_t cpuStart = std::clock();
+    double cpuStart = getCpuSeconds();
 };
 
 class ScopedTimer {
@@ -83,7 +84,5 @@ private:
     Stopwatch stopwatch;
     bool announce = false;
 };
-
-[[nodiscard]] std::size_t getPeakResidentBytes();
 
 }  // namespace ktplace

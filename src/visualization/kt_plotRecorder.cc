@@ -114,6 +114,7 @@ PlotRecorder::Impl::Impl(const std::string &plotDir) : directory(plotDir) {
 }
 
 PlotRecorder::Impl::~Impl() {
+    positions.close();
     std::error_code ignored;
     std::filesystem::remove(snapshotFile, ignored);
 }
@@ -173,7 +174,7 @@ void PlotRecorder::Impl::draw(const ktDM &db) {
 
 void PlotRecorder::Impl::save(const Image &image, const std::string &name) const {
     const std::filesystem::path path = directory / name;
-    if (writePng(path, image)) {
+    if (writePng(path.string(), image)) {
         ktlog.echo("picture: {} ({}x{})", path.string(), image.width, image.height);
     } else {
         ktlog.warning("cannot write '{}'", path.string());
@@ -186,15 +187,15 @@ void PlotRecorder::Impl::drawSvgFrames(const FrameScene &scene, std::size_t numC
     std::filesystem::create_directories(frames, error);
     tbb::parallel_for(std::size_t{0}, snapshots.size(), [&](std::size_t i) {
         const std::string name = std::format("{:05}_{}.svg", i, snapshots[i].stage);
-        writeFrameSvg(frames / name, scene, readPositions(i, numCells), snapshots[i], i + 1,
-                      snapshots.size());
+        writeFrameSvg((frames / name).string(), scene, readPositions(i, numCells), snapshots[i],
+                      i + 1, snapshots.size());
     });
 }
 
 void PlotRecorder::Impl::animate(const std::string &name, std::size_t numFrames,
                                  const DrawFrame &drawFrame) const {
     const std::filesystem::path path = directory / name;
-    if (writeAnimation(path, numFrames, drawFrame)) {
+    if (writeAnimation(path.string(), numFrames, drawFrame)) {
         ktlog.echo("animation: {} ({} frames)", path.string(), numFrames);
     } else {
         ktlog.warning("cannot write '{}'", path.string());
