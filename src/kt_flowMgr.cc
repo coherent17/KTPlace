@@ -494,24 +494,24 @@ void FlowMgr::Impl::runStage(std::string_view name, const std::function<void()> 
 
 void FlowMgr::Impl::runGlobalPlacement() {
     plots.prepare(options.getPlotDir());
-    const auto flow = loadOptions<FlowOptions>();
-    const std::vector<std::size_t> macros = globalPlacer->aroundMacros != nullptr
-                                                ? db->getCellsTallerThan(flow.macroRows)
-                                                : std::vector<std::size_t>{};
-    runStage("global placement", [&] {
+    runStage("global placement", [this] {
         run(*globalPlacer);
     });
+    const std::vector<std::size_t> macros =
+        db->getCellsTallerThan(loadOptions<FlowOptions>().macroRows);
     if (macros.empty()) {
         return;
     }
     runStage("macro legalization", [&] {
         ktlog.beginStep("macros");
-        db->setSolution(multirow::placeTallCells(*db, macros));
+        db->setSolution(multirow::placeMacros(*db, macros));
     });
-    runStage("placement around macros", [&] {
-        const CellsHeldFixed held(*db, macros);
-        run(*globalPlacer->aroundMacros);
-    });
+    if (globalPlacer->aroundMacros != nullptr) {
+        runStage("placement around macros", [&] {
+            const CellsHeldFixed held(*db, macros);
+            run(*globalPlacer->aroundMacros);
+        });
+    }
 }
 
 void FlowMgr::Impl::runLegalization() {

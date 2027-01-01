@@ -11,6 +11,7 @@ class ktDM;
 
 namespace ktplace::multirow {
 
-[[nodiscard]] Solution placeTallCells(const ktDM &db, std::vector<std::size_t> cells);
+[[nodiscard]] Solution placeMacros(const ktDM &db, const std::vector<std::size_t> &macros);
+[[nodiscard]] Solution placeTallCells(const ktDM &db, const std::vector<std::size_t> &cells);
 
 }  // namespace ktplace::multirow

@@ -73,8 +73,9 @@ everything it does, and why.
 
 - **A complete flow.** ePlace, SimPL, Kraftwerk2 or NTUplace for global placement; Abacus, Tetris or RippleLG for
   legalization; FastDP for detailed placement; and an independent legality check (overlaps, die, rows, sites, fences).
-- **Macros, multi-row cells and fences.** Movable macros are placed and legalized first and the small cells are
-  then placed around them; cells taller than a row and the fence regions of ISPD 2015 are supported.
+- **Macros, multi-row cells and fences.** Movable macros are placed together with the small cells, moved apart as
+  little as possible, and the small cells are placed again around them; cells taller than a row and the fence
+  regions of ISPD 2015 are supported.
 - **Bookshelf and LEF/DEF.** The format is detected from the directory; gzipped files are read directly.
 - **Scriptable.** Every step is a Tcl command: run a script, type into `ktplace --shell`, or use the GUI's console.
 - **Deterministic.** The same input gives a byte-identical placement with any number of threads, and CI
@@ -233,7 +234,7 @@ keys and defaults are in its `*_options.h`.
 | --- | --- | --- |
 | `flow` | `algorithm` | global placer: `eplace`, `simpl`, `ntuplace1` or `kraftwerk2` (`eplace`) |
 | `flow` | `legalizer` | `abacus`, `tetris` or `ripplelg` (`abacus`); before `abacus` or `tetris`, the cells taller than a row are placed, largest first, each at the nearest free place |
-| `flow` | `macro_rows` | movable cells spanning more rows than this are macros: ePlace and SimPL place the other cells again around the legalized macros (`3`) |
+| `flow` | `macro_rows` | movable cells spanning more rows than this are macros: they are legalized right after global placement, and ePlace and SimPL place the other cells again around them (`3`) |
 | `visualizer` | `plot` | draw anything at all: frames, GIF, final still; `0` draws nothing (`1`) |
 | `visualizer` | `anim` | record frames and assemble the GIF (`1`) |
 | `visualizer` | `anim_max_frames` | most frames a GIF may have; a longer run is thinned out evenly (`360`) |
@@ -280,10 +281,12 @@ Each stage follows a published paper, or a patent; the guides explain them from 
 | Legalization | Abacus (default) | Spindler, Schlichtmann, Johannes, ISPD 2008 | [Abacus](docs/legalization/abacus/README.md) |
 | | Tetris | D. Hill, US patent 6,370,673, 2002 | |
 | | RippleLG, for mixed cell heights | Li, Chow, Chen, Young, Yu, DAC 2018 | |
+| | least movement in order, for macros | Cong, Xie, ASP-DAC 2006 (XDP) | |
 | Detailed placement | FastDP | Pan, Viswanathan, Chu, ICCAD 2005 | [FastDP](docs/detailed-placement/fastdp/README.md) |
 
-ePlace and SimPL place a design with movable macros in two steps. First everything is placed together.
-Then the macros are legalized and held in place, and the other cells are placed again around them,
+A design with movable macros is placed in steps. First everything is placed together. Then the macros
+alone are legalized: macros that overlap keep their order, left to right or bottom to top, and move apart
+by the least total distance. ePlace and SimPL hold them there and place the other cells again around them,
 starting from where they are.
 
 ## Benchmarks

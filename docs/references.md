@@ -38,6 +38,9 @@ papers themselves are not part of this repository; follow the links.
   Legalization of Standard Cell Circuits with Minimal Movement." *ISPD* 2008, 47–53.
   [doi:10.1145/1353629.1353640](https://doi.org/10.1145/1353629.1353640). Guide:
   [Abacus](legalization/abacus/README.md).
+- **XDP** (macros moved apart with constraint graphs and a linear program). J. Cong,
+  M. Xie. "A Robust Detailed Placement for Mixed-Size IC Designs." *ASP-DAC* 2006,
+  188–194.
 - **Tetris.** D. Hill. "Method and System for High Speed Detailed Placement of Cells
   Within Integrated Circuit Designs." US Patent 6,370,673, 2002.
   [Google Patents](https://patents.google.com/patent/US6370673B1/en).

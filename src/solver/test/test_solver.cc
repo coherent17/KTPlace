@@ -6,6 +6,7 @@
 #include "geometry/kt_geometry.h"
 #include "solver/kt_assignment.h"
 #include "solver/kt_conjugateGradient.h"
+#include "solver/kt_leastMovement.h"
 #include "solver/kt_networkSimplex.h"
 #include "solver/kt_poissonSolver.h"
 #include "solver/kt_sparseSystem.h"
@@ -140,22 +141,18 @@ BOOST_AUTO_TEST_CASE(network_simplex_finds_the_cheapest_circulation) {
     BOOST_TEST(flow.getCost() == -2.5, boost::test_tools::tolerance(1e-9));
 }
 
-BOOST_AUTO_TEST_CASE(network_simplex_potentials_solve_a_fixed_order_row) {
-    NetworkSimplex flow(3);
-    const double wanted[2] = {5.0, 5.0};
-    for (int c = 0; c < 2; ++c) {
-        flow.addArc(static_cast<std::size_t>(c + 1), 0, 1.0, wanted[c]);
-        flow.addArc(0, static_cast<std::size_t>(c + 1), 1.0, -wanted[c]);
-    }
-    flow.addArc(0, 1, unlimited, -0.0);
-    flow.addArc(1, 2, unlimited, -4.0);
-    flow.addArc(2, 0, unlimited, 16.0);
-    BOOST_TEST(flow.solve(1000));
-    const std::vector<double> &p = flow.getPotentials();
-    const double x1 = p[0] - p[1];
-    const double x2 = p[0] - p[2];
-    BOOST_TEST(x2 - x1 >= 4.0 - 1e-9);
-    BOOST_TEST(std::abs(x1 - 5.0) + std::abs(x2 - 5.0) == 4.0, boost::test_tools::tolerance(1e-9));
+BOOST_AUTO_TEST_CASE(least_movement_moves_the_light_value_until_it_meets_its_limit) {
+    const auto getValues = [](double lowerLimit) {
+        LeastMovement movement(2);
+        movement.addWanted(0, 5.0, 1.0);
+        movement.addWanted(1, 5.0, 3.0);
+        movement.addDistance(0, 1, 4.0);
+        movement.addLowerLimit(0, lowerLimit);
+        movement.addUpperLimit(1, 16.0);
+        return movement.solve().value();
+    };
+    BOOST_TEST(getValues(0.0) == (std::vector{1.0, 5.0}), boost::test_tools::per_element());
+    BOOST_TEST(getValues(2.0) == (std::vector{2.0, 6.0}), boost::test_tools::per_element());
 }
 
 BOOST_AUTO_TEST_SUITE_END()
