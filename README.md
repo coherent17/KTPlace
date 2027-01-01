@@ -259,8 +259,8 @@ keys and defaults are in its `*_options.h`.
 | `abacus`, `tetris` | `frames` | frames while legalizing, showing the cells placed so far at their legal positions; `0` keeps only the first and last (`24`) |
 | `tetris` | `width_factor`, `left_factor`, `y_weight` | the patent's settings: cells are taken in order of x minus `width_factor` times their width (`0.5`); a cell's candidates start at x minus `left_factor` times the widest cell (`1`); the cost is dx² plus `y_weight` times dy² (`1`) |
 | `ripplelg` | `max_rows`, `window_width`, `window_rows`, `window_growth`, `pg_alignment`, `matching`, `delta0`, `matching_group`, `fixed_order`, `frames` | cells up to `max_rows` rows tall are legalized by RippleLG, taller ones placed first nearest-fit (`4`); initial MGL window half-width in row heights (`8`) and half-height in rows (`2`), doubled up to `window_growth` times (`8`); even-height cells on even rows (`1`); the max-displacement matching (`1`) with its tolerated displacement in rows (`4`) and group size (`128`); the fixed-row, fixed-order min-cost flow (`1`) |
-| `fastdp` | `window`, `wt1`, `wt2`, `max_iterations`, `min_improvement` | detailed placer: local re-ordering window (`3`), overlap penalty weights (`0.1`, `1`), iteration limit (`20`) and stop threshold (`0.0002`) |
-| `fastdp` | `parallel_batch`, `refresh_candidates` | cells whose moves are searched in parallel before they are applied (`4096`); candidates looked at again when an earlier move changed a cell's surroundings (`8`) |
+| `fastdp` | `window`, `max_iterations`, `min_improvement` | detailed placer: cells in a row whose best order is searched at once (`8`, at most `10`), limit on passes (`20`) and the gain below which it stops (`0.0002`) |
+| `fastdp` | `parallel_batch` | cells whose moves are searched in parallel before they are applied (`4096`) |
 
 </details>
 
@@ -291,19 +291,19 @@ passes the contest's own evaluator.
 
 | design | KTPlace | SimPL | mPL6 | NTUplace3 | FastPlace3 | Capo10.5 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| adaptec1 | **76.72** | 77.42 | 77.93 | 81.82 | 78.67 | 88.14 |
-| adaptec2 | **87.19** | 91.01 | 92.04 | 88.79 | 94.06 | 100.25 |
-| adaptec3 | **203.30** | 203.84 | 214.16 | 214.83 | 214.13 | 276.80 |
-| adaptec4 | **180.19** | 184.70 | 193.89 | 195.93 | 197.50 | 231.30 |
-| bigblue1 | 95.46 | **94.66** | 96.80 | 98.41 | 96.65 | 110.92 |
-| bigblue2 | **142.14** | 145.87 | 152.34 | 151.55 | 155.75 | 162.81 |
-| bigblue3 | **318.93** | 351.55 | 344.10 | 360.66 | 365.16 | 405.40 |
-| bigblue4 | **783.61** | 790.28 | 829.44 | 866.43 | 836.20 | 1016.19 |
-| geometric mean | 1.00× | 1.03× | 1.05× | 1.07× | 1.07× | 1.22× |
+| adaptec1 | **76.23** | 77.42 | 77.93 | 81.82 | 78.67 | 88.14 |
+| adaptec2 | **86.95** | 91.01 | 92.04 | 88.79 | 94.06 | 100.25 |
+| adaptec3 | **202.47** | 203.84 | 214.16 | 214.83 | 214.13 | 276.80 |
+| adaptec4 | **179.65** | 184.70 | 193.89 | 195.93 | 197.50 | 231.30 |
+| bigblue1 | 95.23 | **94.66** | 96.80 | 98.41 | 96.65 | 110.92 |
+| bigblue2 | **141.26** | 145.87 | 152.34 | 151.55 | 155.75 | 162.81 |
+| bigblue3 | **317.62** | 351.55 | 344.10 | 360.66 | 365.16 | 405.40 |
+| bigblue4 | **781.18** | 790.28 | 829.44 | 866.43 | 836.20 | 1016.19 |
+| geometric mean | 1.00× | 1.03× | 1.06× | 1.07× | 1.08× | 1.23× |
 
 [`benchmark/bm_status.md`](benchmark/bm_status.md) lists every design: the fenced ISPD 2015 designs
 against DREAMPlace 3.0, and the ICCAD04 designs with movable macros, where the average wirelength is
-within 0.3% of Kraftwerk2's published results and 2.2% above NTUplace3's.
+0.3% below Kraftwerk2's published results and 1.6% above NTUplace3's.
 
 ISPD 2005, ICCAD04 and ISPD 2015 are committed, gzipped, under `benchmark/bookshelf/` and
 `benchmark/lefdef/`; the rest can be downloaded (see [benchmark/README.md](benchmark/README.md)).

@@ -4,26 +4,24 @@
 #include "datamodel/kt_graph.h"
 #include "datamodel/kt_rows.h"
 #include "datamodel/kt_solution.h"
+#include "detailPlacer/fastdp/fastdp_netBoxes.h"
 #include "detailPlacer/fastdp/fastdp_options.h"
 #include "geometry/kt_geometry.h"
 #include "util/kt_log.h"
+#include "util/kt_parallel.h"
 #include "util/kt_reportTable.h"
 #include "util/kt_scopedTimer.h"
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <format>
-#include <iterator>
 #include <limits>
 #include <numeric>
-#include <oneapi/tbb/blocked_range.h>
 #include <oneapi/tbb/enumerable_thread_specific.h>
-#include <oneapi/tbb/parallel_for.h>
-#include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -32,117 +30,74 @@
 
 namespace ktplace::fastdp {
 
-inline constexpr double eps = 1e-6;
-
 namespace {
 
-constexpr std::size_t noSlot = std::numeric_limits<std::size_t>::max();
+constexpr double eps = 1e-6;
+constexpr std::size_t none = std::numeric_limits<std::size_t>::max();
+constexpr std::size_t maxReorderWindow = 10;
+constexpr std::size_t minBatches = 16;
 
-constexpr double inf = std::numeric_limits<double>::infinity();
-
-struct Span {
-    BBox box;
+struct Segment {
+    Interval x;
+    double y = 0.0;
     SiteGrid sites;
     std::size_t row = 0;
     int region = noRegion;
-    std::vector<std::size_t> cells;
-
-    [[nodiscard]] double getWidth() const {
-        return sites.getRoom(box.getX());
-    }
-    [[nodiscard]] bool contains(double px, double pw) const noexcept {
-        return px >= box.lowerLeft.x - eps && px + pw <= box.upperRight.x + eps;
-    }
+    double room = 0.0;
+    std::vector<std::size_t> cells = {};
+    std::vector<Interval> changed = {};
 };
 
-struct OptimalRegion {
-    Interval x;
-    Interval y;
+struct Place {
+    std::size_t segment = none;
+    std::size_t index = 0;
 };
 
-struct Move {
-    std::size_t cell = noSlot;
-    Point position;
+struct Candidate {
+    double benefit = 0.0;
+    Place place = {};
+    std::size_t partner = none;
 };
 
-struct NetBox {
-    BBox box = BBox::getEmpty();
-    std::uint32_t atXlo = 0;
-    std::uint32_t atXhi = 0;
-    std::uint32_t atYlo = 0;
-    std::uint32_t atYhi = 0;
-    bool stale = true;
-};
-
-struct NetChange {
-    std::size_t net = 0;
-    BBox moved = BBox::getEmpty();
-    std::uint32_t fromXlo = 0;
-    std::uint32_t fromXhi = 0;
-    std::uint32_t fromYlo = 0;
-    std::uint32_t fromYhi = 0;
-    bool stale = false;
-
-    void countEdges(const BBox &box, const Point &pin) {
-        fromXlo += pin.x == box.lowerLeft.x ? 1 : 0;
-        fromXhi += pin.x == box.upperRight.x ? 1 : 0;
-        fromYlo += pin.y == box.lowerLeft.y ? 1 : 0;
-        fromYhi += pin.y == box.upperRight.y ? 1 : 0;
-    }
-};
-
-class NetsOfCell {
+class BestCandidates {
 public:
-    NetsOfCell(const Graph &pinOwner, std::size_t cell)
-        : graph(pinOwner), pinIds(pinOwner.getCellPins(cell)) {}
+    explicit BestCandidates(std::size_t count) : limit(count) {}
 
-    struct Iterator {
-        const Graph &graph;
-        std::span<const std::size_t> rest;
-
-        [[nodiscard]] std::span<const std::size_t> operator*() const {
-            const std::size_t net = graph.getPin(rest.front()).netId;
-            const auto end = std::ranges::find_if(rest, [&](std::size_t id) {
-                return graph.getPin(id).netId != net;
-            });
-            return {rest.begin(), end};
-        }
-        Iterator &operator++() {
-            rest = rest.subspan((**this).size());
-            return *this;
-        }
-        [[nodiscard]] bool operator==(std::default_sentinel_t) const {
-            return rest.empty();
-        }
-    };
-
-    [[nodiscard]] Iterator begin() const {
-        return {.graph = graph, .rest = pinIds};
+    [[nodiscard]] double getLeastBenefit() const {
+        return list.size() < limit ? eps : list.back().benefit;
     }
-    [[nodiscard]] static std::default_sentinel_t end() {
-        return {};
+    [[nodiscard]] const std::vector<Candidate> &getList() const {
+        return list;
+    }
+    void add(const Candidate &candidate) {
+        if (candidate.benefit > getLeastBenefit()) {
+            list.insert(std::ranges::upper_bound(list, candidate.benefit, std::ranges::greater{},
+                                                 &Candidate::benefit),
+                        candidate);
+            list.resize(std::min(list.size(), limit));
+        }
     }
 
 private:
-    const Graph &graph;
-    std::span<const std::size_t> pinIds;
+    std::size_t limit;
+    std::vector<Candidate> list;
 };
 
-struct WindowPin {
-    std::size_t net = 0;
-    std::size_t order = 0;
-    double x = 0.0;
+struct Window {
+    std::size_t segment = none;
+    std::size_t first = 0;
+    std::size_t last = 0;
+    double growth = 0.0;
+    Interval x = {};
+    std::size_t numCells = 0;
 };
 
-Interval getMedianInterval(std::vector<double> &values) {
-    const std::size_t k = values.size() / 2;
-    std::ranges::nth_element(values, values.begin() + static_cast<std::ptrdiff_t>(k));
-    const double hi = values[k];
-    const double lo =
-        k == 0 ? hi
-               : *std::max_element(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(k));
-    return Interval(lo, hi);
-}
+struct Proposal {
+    double gain = 0.0;
+    std::vector<Window> windows = {};
+    std::vector<Move> moves = {};
+    std::vector<NetChange> netChanges = {};
+};
 
 class CentralBounds {
 public:
@@ -161,13 +116,13 @@ public:
     }
     void merge(const CentralBounds &other, double shift) {
         std::array<double, 2 * capacity> merged;
-        std::array<double, capacity> shifted;
-        std::transform(other.kept.begin(), other.kept.begin() + other.count, shifted.begin(),
-                       [shift](double bound) {
-                           return bound - shift;
-                       });
-        std::merge(kept.begin(), kept.begin() + count, shifted.begin(),
-                   shifted.begin() + other.count, merged.begin());
+        const auto getShifted = [shift](double bound) {
+            return bound - shift;
+        };
+        std::ranges::merge(
+            std::span(kept).first(count),
+            std::span(other.kept).first(other.count) | std::views::transform(getShifted),
+            merged.begin());
         keepCentral(std::span(merged).first(count + other.count));
     }
 
@@ -183,1473 +138,739 @@ private:
     std::size_t count = 0;
 };
 
-double getSecondsSince(std::chrono::steady_clock::time_point start) {
-    return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-}
+class AxisCost {
+public:
+    void add(double start, double end) {
+        bounds.push_back(start);
+        bounds.push_back(end);
+    }
+    [[nodiscard]] double getAt(double position) const {
+        double cost = 0.0;
+        for (std::size_t k = 0; k < bounds.size(); k += 2) {
+            cost += std::max(0.0, bounds[k] - position) + std::max(0.0, position - bounds[k + 1]);
+        }
+        return cost;
+    }
+    [[nodiscard]] double getBestPosition() const {
+        if (bounds.empty()) {
+            return 0.0;
+        }
+        std::vector<double> sorted = bounds;
+        const auto middle = sorted.begin() + static_cast<std::ptrdiff_t>(sorted.size() / 2);
+        std::ranges::nth_element(sorted, middle);
+        return Interval(*std::max_element(sorted.begin(), middle), *middle).getCenter();
+    }
 
-struct Stats {
-    std::size_t globalSwaps = 0;
-    std::size_t verticalSwaps = 0;
-    std::size_t reorderMoves = 0;
-    std::size_t clusterMoves = 0;
-    std::size_t rolledBack = 0;
-    double hpwlBefore = 0.0;
-    double hpwlAfter = 0.0;
-    std::size_t leftInPlace = 0;
-    double seconds = 0.0;
-    double globalSeconds = 0.0;
-    double verticalSeconds = 0.0;
-    double reorderSeconds = 0.0;
-    double clusterSeconds = 0.0;
+private:
+    std::vector<double> bounds;
 };
 
-void report(const Stats &r) {
-    ReportTable t("Detailed placement (FastDP)");
-    t.setHeaders({"metric", "value"});
-    t.addRow({"global swaps", std::format("{} ({:.3f}s)", r.globalSwaps, r.globalSeconds)});
-    t.addRow({"vertical swaps", std::format("{} ({:.3f}s)", r.verticalSwaps, r.verticalSeconds)});
-    t.addRow({"reorder moves", std::format("{} ({:.3f}s)", r.reorderMoves, r.reorderSeconds)});
-    t.addRow({"cluster moves", std::format("{} ({:.3f}s)", r.clusterMoves, r.clusterSeconds)});
-    t.addRow({"passes rolled back", std::format("{}", r.rolledBack)});
-    t.addRow({"HPWL before", std::format("{:.6e}", r.hpwlBefore)});
-    t.addRow({"HPWL after", std::format("{:.6e}", r.hpwlAfter)});
-    t.addRow(
-        {"HPWL change", std::format("{:+.2f}%", 100.0 * (r.hpwlAfter - r.hpwlBefore) /
-                                                    (r.hpwlBefore > 0.0 ? r.hpwlBefore : 1.0))});
-    t.addRow({"cells left in place", std::format("{}", r.leftInPlace)});
-    t.addRow({"seconds", std::format("{:.3f}", r.seconds)});
-    t.emit();
-}
+struct Search {
+    std::size_t cell = none;
+    BestCandidates found;
+    AxisCost costOfX = {};
+    AxisCost costOfY = {};
+    double costNow = 0.0;
+    Point wanted = {};
 
-std::size_t getTimed(double &seconds, auto &&technique) {
-    const auto start = std::chrono::steady_clock::now();
-    const std::size_t moves = technique();
-    seconds += getSecondsSince(start);
-    return moves;
+    [[nodiscard]] double getCost(const Point &position) const {
+        return costOfX.getAt(position.x) + costOfY.getAt(position.y);
+    }
+    [[nodiscard]] double getGain(const Point &position) const {
+        return costNow - getCost(position);
+    }
+    [[nodiscard]] bool isWorthwhile(double gain) const {
+        return gain > found.getLeastBenefit();
+    }
+};
+
+template <typename IsWorthwhile>
+void walkOutwards(std::size_t start, std::size_t size, std::size_t reach,
+                  IsWorthwhile isWorthwhile) {
+    std::size_t up = start;
+    while (up < std::min(size, start + reach) && isWorthwhile(up)) {
+        ++up;
+    }
+    std::size_t down = start;
+    while (down > start - std::min(start, reach) && isWorthwhile(down - 1)) {
+        --down;
+    }
 }
 
 }  // namespace
 
 class FastDetailedPlacer {
 public:
-    FastDetailedPlacer(const ktDM &database, FrameHook frameHook);
+    FastDetailedPlacer(const ktDM &database, const FastdpOptions &options, FrameHook frameHook);
 
-    Stats place(const FastdpOptions &params);
+    void place();
 
     [[nodiscard]] const Solution &getSolution() const {
         return solution;
     }
 
 private:
-    struct Window {
-        std::size_t span = noSlot;
-        std::size_t first = 0;
-        std::size_t last = 0;
-        Interval x;
+    struct Technique {
+        std::string_view name;
+        bool FastdpOptions::*isEnabled;
+        void (FastDetailedPlacer::*run)();
+        std::size_t numChanges = 0;
+        double hpwlChange = 0.0;
     };
 
-    struct Candidate {
-        double benefit = 0.0;
-        std::size_t partner = noSlot;
-        std::size_t span = noSlot;
-        double x = 0.0;
-        double partnerX = 0.0;
-    };
+    void buildSegments();
+    void assignCells(std::span<const BBox> obstacles);
 
-    struct ChangeSlot {
-        std::uint32_t stamp = 0;
-        std::uint32_t change = 0;
-    };
-
-    struct DeltaScratch {
-        std::vector<std::size_t> moveOf;
-        std::vector<ChangeSlot> slotOfNet;
-        std::vector<NetChange> changes;
-        std::uint32_t stamp = 0;
-    };
-
-    struct Plan {
-        bool active = false;
-        double targetX = 0.0;
-        std::vector<Candidate> found;
-    };
-
-    void buildSpans();
-    void assignCells();
-    void buildNetlist();
-
-    [[nodiscard]] double getHpwl() const {
-        return db.getHpwl(solution);
+    [[nodiscard]] double getWidth(std::size_t cell) const {
+        return graph.getCell(cell).width;
     }
-    [[nodiscard]] double getWidth(std::size_t c) const {
-        return graph.getCell(c).width;
+    [[nodiscard]] double getRight(std::size_t cell) const {
+        return solution.x[cell] + getWidth(cell);
     }
-    [[nodiscard]] double getRight(std::size_t c) const {
-        return cellX[c] + getWidth(c);
-    }
-    [[nodiscard]] Point getPosition(const Pin &pin) const {
-        return Point(cellX[pin.cellId] + pin.offset.x, cellY[pin.cellId] + pin.offset.y);
-    }
-    [[nodiscard]] double getWirelengthDelta(std::span<const Move> moves) const;
-    [[nodiscard]] double getWirelengthDelta(std::span<const Move> moves, DeltaScratch &sc) const;
-    [[nodiscard]] DeltaScratch getFreshScratch() const;
-    [[nodiscard]] double getNetDelta(std::size_t n, std::span<const Move> moves,
-                                     const std::vector<std::size_t> &moveOf) const;
-    [[nodiscard]] NetBox measure(std::size_t n) const;
-    void refreshBoxes() const;
-    void moveCell(std::size_t c, const Point &to);
-    [[nodiscard]] BBox getBoxWithout(std::size_t c, std::span<const std::size_t> pins) const;
-    [[nodiscard]] OptimalRegion getOptimalRegion(std::size_t c) const;
+    [[nodiscard]] std::size_t getIndexAt(const Segment &segment, double x) const;
+    [[nodiscard]] Place getPlace(std::size_t cell) const;
+    [[nodiscard]] Interval getGap(const Segment &segment, std::size_t index) const;
+    [[nodiscard]] bool isOverlapping(const Segment &segment) const;
 
-    [[nodiscard]] std::size_t getIndexIn(std::size_t s, std::size_t c) const;
-    [[nodiscard]] double getGap(std::size_t s, std::ptrdiff_t g) const;
-    [[nodiscard]] double snap(double x, std::size_t s, double w) const;
-    [[nodiscard]] double getPenalty(double excess, double nearRoom, double wideRoom) const;
-    [[nodiscard]] double getCellPenalty(std::size_t s, std::size_t k, double excess) const;
-    [[nodiscard]] std::size_t getNearestRow(double y) const;
+    [[nodiscard]] Search getSearch(std::size_t cell) const;
+    double tryGap(Search &search, const Place &place) const;
+    double trySwap(Search &search, const Place &place) const;
+    bool searchSegment(Search &search, std::size_t segment) const;
+    bool searchRow(Search &search, std::size_t row) const;
+    [[nodiscard]] std::vector<Candidate> getCandidates(std::size_t cell) const;
 
-    [[nodiscard]] Candidate swapWith(std::size_t i, std::size_t j, DeltaScratch &sc) const;
-    [[nodiscard]] Candidate moveInto(std::size_t i, std::size_t s, std::size_t g, double target,
-                                     DeltaScratch &sc) const;
-    [[nodiscard]] std::size_t getGapAt(std::size_t s, double x) const;
-    [[nodiscard]] Plan getGlobalPlan(std::size_t i, DeltaScratch &sc) const;
-    [[nodiscard]] Plan getVerticalPlan(std::size_t i, DeltaScratch &sc) const;
-    [[nodiscard]] bool commit(std::size_t i, const Plan &plan);
-    std::size_t sweepCells(Plan (FastDetailedPlacer::*plan)(std::size_t, DeltaScratch &) const);
-    void apply(std::size_t i, const Candidate &c);
-    [[nodiscard]] bool overlapsOthers(std::size_t s, double x, double w, const Candidate &c,
-                                      std::size_t i) const;
-    [[nodiscard]] bool overlapsAfter(std::size_t i, const Candidate &c) const;
-    [[nodiscard]] bool applyIfShorter(std::size_t i, const Candidate &c);
-    [[nodiscard]] bool applyFirstShorter(std::size_t i, std::vector<Candidate> &found);
-    void relocate(std::size_t c, double nx, std::size_t s);
-    void detach(std::size_t c);
-    void attach(std::size_t c, std::size_t s);
-    [[nodiscard]] Window getWindowAt(std::size_t s, std::size_t k) const;
-    [[nodiscard]] Window getWholeSpan(std::size_t s) const;
-    void legalizeWindow(const Window &w);
+    [[nodiscard]] Window getWindow(const Place &place, double growth) const;
+    [[nodiscard]] Proposal getExchange(std::size_t cell, const Candidate &candidate) const;
+    [[nodiscard]] std::vector<Move> getBestOrder(std::span<const std::size_t> cells,
+                                                 Trial &trial) const;
+    void cluster(const Window &window, std::size_t firstMove, Trial &trial) const;
+    void evaluate(Proposal &proposal, Trial &trial) const;
 
-    std::size_t globalSwap();
-    std::size_t verticalSwap();
-    std::size_t keepShorter(std::size_t (FastDetailedPlacer::*sweep)(), bool &batchPays);
-    void legalizeBatch();
-    std::size_t localReorder();
-    std::size_t clusterSegments();
-    std::size_t clusterWindow(const Window &w);
-    [[nodiscard]] std::vector<WindowPin> getWidePins(const Window &w) const;
-    [[nodiscard]] std::optional<Interval> getWideReach(std::size_t net, std::size_t own,
-                                                       const Window &w,
-                                                       std::span<const WindowPin> widePins) const;
-    [[nodiscard]] std::vector<Move> clusterProposal(const Window &w,
-                                                    std::vector<std::size_t> &order) const;
-    std::size_t commitCluster(const Window &w, const std::vector<Move> &placed);
-    [[nodiscard]] std::vector<Move> getBestOrder(std::size_t s, std::size_t k,
-                                                 DeltaScratch &sc) const;
+    [[nodiscard]] Proposal getSwapProposal(std::size_t cell, Trial &trial) const;
+    [[nodiscard]] Proposal getReorderProposal(const Place &first, Trial &trial) const;
+    [[nodiscard]] Proposal getClusterProposal(std::size_t segment, Trial &trial) const;
 
-    struct Snapshot {
-        Solution solution;
-        std::vector<std::size_t> spanOf;
-        std::vector<Span> spans;
-        std::vector<double> used;
-    };
-    [[nodiscard]] Snapshot getSnapshot() const;
-    void restore(Snapshot saved);
-    void writeFrame(const std::string &note, std::size_t step = 0) const;
-    [[nodiscard]] bool rollBackIfLonger(Snapshot saved, double before, std::string_view what);
-    [[nodiscard]] bool isWeakGain(double before) const;
-    void runClustering();
-    void runPass(std::size_t pass);
-    void repeatPasses();
-    void repeatClustering();
+    template <typename Item, typename GetProposal>
+    std::vector<Item> commitProposals(const std::vector<Item> &items, GetProposal getProposal);
+    [[nodiscard]] bool isStale(const Proposal &proposal) const;
+    void commit(const Proposal &proposal);
 
-    Stats result;
-    std::size_t frameStep = 0;
-    bool batchGlobal = true;
-    bool batchVertical = true;
+    void swapGlobally();
+    void reorderLocally();
+    void clusterSegments();
 
-    FastdpOptions opts;
+    void run(Technique &technique, std::size_t pass);
+    void report() const;
+    void writeFrame(const std::string &note);
+
     const ktDM &db;
+    const FastdpOptions &opts;
     FrameHook onFrame;
     const Graph &graph = db.getGraph();
     const std::vector<Row> rows = db.getFencedRows();
     std::vector<std::size_t> movable;
-    std::size_t tallCells = 0;
-    std::vector<BBox> blockages;
     Solution solution = db.getSolution();
-    std::vector<double> &cellX = solution.x;
-    std::vector<double> &cellY = solution.y;
-    std::vector<char> stranded;
-    std::vector<std::size_t> spanOf;
-    std::vector<Span> spans;
-    std::vector<double> used;
-    std::vector<std::vector<std::size_t>> spansInRow;
-    std::vector<double> rowY;
-    mutable std::vector<NetBox> netBox;
-    mutable std::vector<std::size_t> staleNets;
-    std::vector<std::size_t> orderOf;
-    bool batched = false;
-    std::vector<std::size_t> batchSpans;
-    mutable DeltaScratch deltaScratch;
+    std::vector<Segment> segments;
+    std::vector<std::size_t> firstSegmentOfRow;
+    std::vector<std::size_t> segmentOf;
+    NetBoxes boxes{graph, solution};
+    tbb::enumerable_thread_specific<Trial> trials{graph.getNumCells(), graph.getNumNets()};
+    std::vector<std::size_t> changedSegments;
+    double hpwl = db.getHpwl();
+    std::size_t numChanges = 0;
+    std::size_t frameStep = 0;
+    std::array<Technique, 3> techniques{{
+        {"global swap", &FastdpOptions::globalSwap, &FastDetailedPlacer::swapGlobally},
+        {"local reordering", &FastdpOptions::localReorder, &FastDetailedPlacer::reorderLocally},
+        {"clustering", &FastdpOptions::clustering, &FastDetailedPlacer::clusterSegments},
+    }};
 };
 
-FastDetailedPlacer::FastDetailedPlacer(const ktDM &database, FrameHook frameHook)
-    : db(database), onFrame(std::move(frameHook)) {
+FastDetailedPlacer::FastDetailedPlacer(const ktDM &database, const FastdpOptions &options,
+                                       FrameHook frameHook)
+    : db(database), opts(options), onFrame(std::move(frameHook)) {
+    buildSegments();
+}
+
+void FastDetailedPlacer::buildSegments() {
     const double rowHeight = db.getRowHeight();
-    for (std::size_t v = 0; v < graph.getNumCells(); ++v) {
-        const Vertex &cell = graph.getCell(v);
+    std::vector<BBox> obstacles;
+    for (std::size_t c = 0; c < graph.getNumCells(); ++c) {
+        const Vertex &cell = graph.getCell(c);
+        if (cell.getArea() == 0.0) {
+            continue;
+        }
         if (cell.isMovable() && getRowSpan(cell.height, rowHeight) == 1) {
-            movable.push_back(v);
-            continue;
-        }
-        tallCells += cell.isMovable() ? 1 : 0;
-        if (cell.width > 0.0 && cell.height > 0.0) {
-            blockages.push_back(cell.getBox());
+            movable.push_back(c);
+        } else {
+            obstacles.push_back(cell.getBox());
         }
     }
-}
-
-void FastDetailedPlacer::buildSpans() {
-    rowY.clear();
-    for (const Row &ri : rows) {
-        rowY.push_back(ri.coordinate);
-    }
-    stranded.assign(graph.getNumCells(), 0);
-    for (int attempt = 0; attempt < 2; ++attempt) {
-        std::vector<std::vector<Interval>> blocked(rows.size());
-        const auto block = [&](const BBox &b) {
-            auto r = std::ranges::upper_bound(rows, b.lowerLeft.y + eps, {}, [](const Row &ri) {
-                return ri.coordinate + ri.height;
-            });
-            for (; r != rows.end() && r->coordinate < b.upperRight.y - eps; ++r) {
-                blocked[static_cast<std::size_t>(r - rows.begin())].push_back(b.getX());
-            }
-        };
-        for (const BBox &b : blockages) {
-            block(b);
+    assignCells(obstacles);
+    const auto offRow = std::ranges::stable_partition(movable, [this](std::size_t c) {
+        return segmentOf[c] != none;
+    });
+    if (!offRow.empty()) {
+        ktlog.warning("{} cell(s) are on no row and stay where they are", offRow.size());
+        for (const std::size_t c : offRow) {
+            obstacles.push_back(graph.getCell(c).getBox());
         }
-        for (const std::size_t i : movable) {
-            if (stranded[i]) {
-                block(BBox::of(cellX[i], cellY[i], getWidth(i), graph.getCell(i).height));
-            }
-        }
-
-        spans.clear();
-        spansInRow.assign(rows.size(), {});
-        for (std::size_t r = 0; r < rows.size(); ++r) {
-            const Row &ri = rows[r];
-            std::vector<Interval> &obs = blocked[r];
-            std::ranges::stable_sort(obs);
-            for (const Subrow &sub : ri.subrows) {
-                const auto emit = [&](double lo, double hi) {
-                    if (hi > lo + eps) {
-                        spansInRow[r].push_back(spans.size());
-                        spans.push_back(Span{.box = BBox(Point(lo, ri.coordinate),
-                                                         Point(hi, ri.coordinate + ri.height)),
-                                             .sites = ri.sites,
-                                             .row = r,
-                                             .region = sub.region,
-                                             .cells = {}});
-                    }
-                };
-                double cursor = sub.x.start;
-                for (const Interval &o : obs) {
-                    if (o.end <= cursor + eps || o.start >= sub.x.end - eps) {
-                        continue;
-                    }
-                    emit(cursor, std::min(o.start, sub.x.end));
-                    cursor = std::max(cursor, o.end);
-                }
-                emit(cursor, sub.x.end);
-            }
-        }
-        assignCells();
-        if (attempt == 1 || std::ranges::none_of(spanOf, [](std::size_t s) {
-                return s == noSlot;
-            })) {
-            break;
-        }
-        for (const std::size_t i : movable) {
-            stranded[i] = spanOf[i] == noSlot ? 1 : 0;
-        }
-    }
-    used.assign(spans.size(), 0.0);
-    for (std::size_t s = 0; s < spans.size(); ++s) {
-        for (const std::size_t c : spans[s].cells) {
-            used[s] += getWidth(c);
-        }
-    }
-}
-
-void FastDetailedPlacer::assignCells() {
-    spanOf.assign(graph.getNumCells(), noSlot);
-    for (const std::size_t i : movable) {
-        if (stranded[i]) {
-            continue;
-        }
-        const std::size_t r = getNearestRow(cellY[i]);
-        if (r == noSlot || std::abs(rowY[r] - cellY[i]) > eps) {
-            continue;
-        }
-        for (const std::size_t s : spansInRow[r]) {
-            if (spans[s].region == db.getRegionOf(i) && spans[s].contains(cellX[i], getWidth(i))) {
-                spanOf[i] = s;
-                spans[s].cells.push_back(i);
-                break;
-            }
-        }
-    }
-    for (Span &sp : spans) {
-        std::ranges::stable_sort(sp.cells, {}, [this](std::size_t c) {
-            return cellX[c];
+        movable.erase(offRow.begin(), offRow.end());
+        assignCells(obstacles);
+        std::erase_if(movable, [this](std::size_t c) {
+            return segmentOf[c] == none;
         });
     }
 }
 
-void FastDetailedPlacer::buildNetlist() {
-    netBox.assign(graph.getNumNets(), {});
-    staleNets.resize(graph.getNumNets());
-    std::iota(staleNets.begin(), staleNets.end(), std::size_t{0});
-    refreshBoxes();
-    deltaScratch = getFreshScratch();
-    orderOf.assign(graph.getNumCells(), noSlot);
-}
-
-NetBox FastDetailedPlacer::measure(std::size_t n) const {
-    NetBox out{.stale = false};
-    for (const Pin &pin : graph.getNetPins(n)) {
-        const auto [x, y] = getPosition(pin);
-        out.box.extend(x, y);
+void FastDetailedPlacer::assignCells(std::span<const BBox> obstacles) {
+    segments.clear();
+    firstSegmentOfRow.assign(1, 0);
+    for (std::size_t r = 0; r < rows.size(); ++r) {
+        for (const Subrow &open : getFreeSubrows(rows[r], obstacles, eps)) {
+            segments.push_back({.x = open.x,
+                                .y = rows[r].coordinate,
+                                .sites = rows[r].sites,
+                                .row = r,
+                                .region = open.region,
+                                .room = rows[r].sites.getRoom(open.x)});
+        }
+        firstSegmentOfRow.push_back(segments.size());
     }
-    for (const Pin &pin : graph.getNetPins(n)) {
-        const auto [x, y] = getPosition(pin);
-        out.atXlo += x == out.box.lowerLeft.x ? 1 : 0;
-        out.atXhi += x == out.box.upperRight.x ? 1 : 0;
-        out.atYlo += y == out.box.lowerLeft.y ? 1 : 0;
-        out.atYhi += y == out.box.upperRight.y ? 1 : 0;
-    }
-    return out;
-}
-
-void FastDetailedPlacer::refreshBoxes() const {
-    tbb::parallel_for(tbb::blocked_range<std::size_t>(0, staleNets.size()),
-                      [this](const tbb::blocked_range<std::size_t> &range) {
-                          for (std::size_t k = range.begin(); k < range.end(); ++k) {
-                              const std::size_t n = staleNets[k];
-                              if (netBox[n].stale) {
-                                  netBox[n] = measure(n);
-                              }
-                          }
-                      });
-    staleNets.clear();
-}
-
-void FastDetailedPlacer::moveCell(std::size_t c, const Point &to) {
-    const auto leave = [](double at, double edge, std::uint32_t &count) {
-        if (at != edge) {
-            return true;
-        }
-        if (count > 1) {
-            --count;
-            return true;
-        }
-        return false;
-    };
-    const auto reachLow = [](double at, double &edge, std::uint32_t &count) {
-        if (at < edge) {
-            edge = at;
-            count = 1;
-        } else if (at == edge) {
-            ++count;
-        }
-    };
-    const auto reachHigh = [](double at, double &edge, std::uint32_t &count) {
-        if (at > edge) {
-            edge = at;
-            count = 1;
-        } else if (at == edge) {
-            ++count;
-        }
-    };
-    for (const std::size_t id : graph.getCellPins(c)) {
-        const Pin &pin = graph.getPin(id);
-        const std::size_t n = pin.netId;
-        NetBox &b = netBox[n];
-        if (b.stale) {
+    segmentOf.assign(graph.getNumCells(), none);
+    for (const std::size_t c : movable) {
+        const Point position = solution.getPosition(c);
+        const auto row = std::ranges::lower_bound(rows, position.y - eps, {}, &Row::coordinate);
+        if (row == rows.end() || row->coordinate > position.y + eps) {
             continue;
         }
-        const auto [ox, oy] = getPosition(pin);
-        if (!leave(ox, b.box.lowerLeft.x, b.atXlo) || !leave(ox, b.box.upperRight.x, b.atXhi) ||
-            !leave(oy, b.box.lowerLeft.y, b.atYlo) || !leave(oy, b.box.upperRight.y, b.atYhi)) {
-            b.stale = true;
-            staleNets.push_back(n);
-            continue;
-        }
-        const double nx = to.x + pin.offset.x;
-        const double ny = to.y + pin.offset.y;
-        reachLow(nx, b.box.lowerLeft.x, b.atXlo);
-        reachHigh(nx, b.box.upperRight.x, b.atXhi);
-        reachLow(ny, b.box.lowerLeft.y, b.atYlo);
-        reachHigh(ny, b.box.upperRight.y, b.atYhi);
-    }
-    cellX[c] = to.x;
-    cellY[c] = to.y;
-}
-
-FastDetailedPlacer::DeltaScratch FastDetailedPlacer::getFreshScratch() const {
-    return {.moveOf = std::vector<std::size_t>(graph.getNumCells(), noSlot),
-            .slotOfNet = std::vector<ChangeSlot>(graph.getNumNets()),
-            .changes = {},
-            .stamp = 0};
-}
-
-double FastDetailedPlacer::getWirelengthDelta(std::span<const Move> moves) const {
-    return getWirelengthDelta(moves, deltaScratch);
-}
-
-double FastDetailedPlacer::getNetDelta(std::size_t n, std::span<const Move> moves,
-                                       const std::vector<std::size_t> &moveOf) const {
-    BBox before = BBox::getEmpty();
-    BBox after = BBox::getEmpty();
-    for (const Pin &pin : graph.getNetPins(n)) {
-        const Point at = getPosition(pin);
-        before.extend(at);
-        if (const std::size_t k = moveOf[pin.cellId]; k != noSlot) {
-            after.extend(moves[k].position.x + pin.offset.x, moves[k].position.y + pin.offset.y);
-        } else {
-            after.extend(at);
-        }
-    }
-    return after.getHalfPerimeter() - before.getHalfPerimeter();
-}
-
-double FastDetailedPlacer::getWirelengthDelta(std::span<const Move> moves, DeltaScratch &sc) const {
-    const bool serial = &sc == &deltaScratch;
-    if (++sc.stamp == 0) {
-        std::ranges::fill(sc.slotOfNet, ChangeSlot{});
-        sc.stamp = 1;
-    }
-    const std::uint32_t stamp = sc.stamp;
-    sc.changes.clear();
-    for (std::size_t k = 0; k < moves.size(); ++k) {
-        sc.moveOf[moves[k].cell] = k;
-    }
-    for (const Move &m : moves) {
-        for (const std::size_t id : graph.getCellPins(m.cell)) {
-            const Pin &pin = graph.getPin(id);
-            const std::size_t n = pin.netId;
-            ChangeSlot &slot = sc.slotOfNet[n];
-            if (slot.stamp != stamp) {
-                slot = {.stamp = stamp, .change = static_cast<std::uint32_t>(sc.changes.size())};
-                sc.changes.push_back({.net = n});
-                if (serial && netBox[n].stale) {
-                    netBox[n] = measure(n);
-                }
-                sc.changes.back().stale = netBox[n].stale;
-            }
-            NetChange &change = sc.changes[slot.change];
-            if (change.stale) {
-                continue;
-            }
-            const NetBox &b = netBox[n];
-            change.countEdges(b.box, getPosition(pin));
-            change.moved.extend(m.position.x + pin.offset.x, m.position.y + pin.offset.y);
-        }
-    }
-    double delta = 0.0;
-    for (const NetChange &change : sc.changes) {
-        const NetBox &b = netBox[change.net];
-        if (change.stale ||
-            (change.fromXlo == b.atXlo && change.moved.lowerLeft.x > b.box.lowerLeft.x) ||
-            (change.fromXhi == b.atXhi && change.moved.upperRight.x < b.box.upperRight.x) ||
-            (change.fromYlo == b.atYlo && change.moved.lowerLeft.y > b.box.lowerLeft.y) ||
-            (change.fromYhi == b.atYhi && change.moved.upperRight.y < b.box.upperRight.y)) {
-            delta += getNetDelta(change.net, moves, sc.moveOf);
-            continue;
-        }
-        BBox after = b.box;
-        after.extend(change.moved.lowerLeft);
-        after.extend(change.moved.upperRight);
-        delta += after.getHalfPerimeter() - b.box.getHalfPerimeter();
-    }
-    for (const Move &m : moves) {
-        sc.moveOf[m.cell] = noSlot;
-    }
-    return delta;
-}
-
-BBox FastDetailedPlacer::getBoxWithout(std::size_t c, std::span<const std::size_t> pins) const {
-    const std::size_t n = graph.getPin(pins.front()).netId;
-    if (const NetBox &b = netBox[n]; !b.stale) {
-        NetChange own;
-        for (const std::size_t id : pins) {
-            own.countEdges(b.box, getPosition(graph.getPin(id)));
-        }
-        if (own.fromXlo < b.atXlo && own.fromXhi < b.atXhi && own.fromYlo < b.atYlo &&
-            own.fromYhi < b.atYhi) {
-            return b.box;
-        }
-    }
-    BBox others = BBox::getEmpty();
-    for (const Pin &pin : graph.getNetPins(n)) {
-        if (pin.cellId != c) {
-            others.extend(getPosition(pin));
-        }
-    }
-    return others;
-}
-
-OptimalRegion FastDetailedPlacer::getOptimalRegion(std::size_t c) const {
-    std::vector<double> xs;
-    std::vector<double> ys;
-    for (const std::span<const std::size_t> pins : NetsOfCell(graph, c)) {
-        const BBox others = getBoxWithout(c, pins);
-        if (others.isEmpty()) {
-            continue;
-        }
-        const Point own = graph.getPin(pins.front()).offset;
-        xs.insert(xs.end(), {others.lowerLeft.x - own.x, others.upperRight.x - own.x});
-        ys.insert(ys.end(), {others.lowerLeft.y - own.y, others.upperRight.y - own.y});
-    }
-    if (xs.empty()) {
-        return {.x = Interval(cellX[c], cellX[c]), .y = Interval(cellY[c], cellY[c])};
-    }
-    return {.x = getMedianInterval(xs), .y = getMedianInterval(ys)};
-}
-
-std::size_t FastDetailedPlacer::getIndexIn(std::size_t s, std::size_t c) const {
-    const std::vector<std::size_t> &cells = spans[s].cells;
-    auto it = std::ranges::lower_bound(cells, cellX[c] - eps, {}, [this](std::size_t a) {
-        return cellX[a];
-    });
-    while (it != cells.end() && *it != c) {
-        ++it;
-    }
-    if (it == cells.end()) {
-        it = std::ranges::find(cells, c);
-    }
-    return static_cast<std::size_t>(it - cells.begin());
-}
-
-double FastDetailedPlacer::getGap(std::size_t s, std::ptrdiff_t g) const {
-    const Span &sp = spans[s];
-    const auto n = static_cast<std::ptrdiff_t>(sp.cells.size());
-    if (g < 0 || g > n) {
-        return 0.0;
-    }
-    double left = sp.box.lowerLeft.x;
-    if (g > 0) {
-        const std::size_t prev = sp.cells[static_cast<std::size_t>(g - 1)];
-        left = getRight(prev);
-    }
-    const double right =
-        g == n ? sp.box.upperRight.x : cellX[sp.cells[static_cast<std::size_t>(g)]];
-    return std::max(0.0, right - left);
-}
-
-double FastDetailedPlacer::snap(double x, std::size_t s, double w) const {
-    return spans[s].sites.getClampedSite(x, w, spans[s].box.getX());
-}
-
-double FastDetailedPlacer::getPenalty(double excess, double nearRoom, double wideRoom) const {
-    return std::max(0.0, excess - nearRoom) * opts.penaltyWeight1 +
-           std::max(0.0, excess - wideRoom) * opts.penaltyWeight2;
-}
-
-double FastDetailedPlacer::getCellPenalty(std::size_t s, std::size_t k, double excess) const {
-    if (excess <= 0.0) {
-        return 0.0;
-    }
-    const auto g = static_cast<std::ptrdiff_t>(k);
-    const double nearRoom = getGap(s, g) + getGap(s, g + 1);
-    return getPenalty(excess, nearRoom, nearRoom + getGap(s, g - 1) + getGap(s, g + 2));
-}
-
-std::size_t FastDetailedPlacer::getNearestRow(double y) const {
-    if (rowY.empty()) {
-        return noSlot;
-    }
-    const auto it = std::ranges::lower_bound(rowY, y);
-    if (it == rowY.end()) {
-        return rowY.size() - 1;
-    }
-    if (it != rowY.begin() && y - *std::prev(it) < *it - y) {
-        return static_cast<std::size_t>(it - rowY.begin()) - 1;
-    }
-    return static_cast<std::size_t>(it - rowY.begin());
-}
-
-FastDetailedPlacer::Candidate FastDetailedPlacer::swapWith(std::size_t i, std::size_t j,
-                                                           DeltaScratch &sc) const {
-    const std::size_t si = spanOf[i];
-    const std::size_t sj = spanOf[j];
-    if (j == i || sj == noSlot || spans[si].region != db.getRegionOf(j)) {
-        return {};
-    }
-    if (si != sj && (used[sj] - getWidth(j) + getWidth(i) > spans[sj].getWidth() + eps ||
-                     used[si] - getWidth(i) + getWidth(j) > spans[si].getWidth() + eps)) {
-        return {};
-    }
-    const double xi = snap(cellX[j] + 0.5 * (getWidth(j) - getWidth(i)), sj, getWidth(i));
-    const double xj = snap(cellX[i] + 0.5 * (getWidth(i) - getWidth(j)), si, getWidth(j));
-    const std::array<Move, 2> moves{
-        Move{.cell = i, .position = Point(xi, spans[sj].box.lowerLeft.y)},
-        Move{.cell = j, .position = Point(xj, spans[si].box.lowerLeft.y)}};
-    const double overlap = getWidth(i) > getWidth(j)
-                               ? getCellPenalty(sj, getIndexIn(sj, j), getWidth(i) - getWidth(j))
-                               : getCellPenalty(si, getIndexIn(si, i), getWidth(j) - getWidth(i));
-    return {.benefit = -getWirelengthDelta(moves, sc) - overlap,
-            .partner = j,
-            .span = sj,
-            .x = xi,
-            .partnerX = xj};
-}
-
-FastDetailedPlacer::Candidate FastDetailedPlacer::moveInto(std::size_t i, std::size_t s,
-                                                           std::size_t g, double target,
-                                                           DeltaScratch &sc) const {
-    if (s != spanOf[i] && used[s] + getWidth(i) > spans[s].getWidth() + eps) {
-        return {};
-    }
-    const Span &sp = spans[s];
-    const auto gi = static_cast<std::ptrdiff_t>(g);
-    const double room = getGap(s, gi);
-    const double left = g == 0 ? sp.box.lowerLeft.x : getRight(sp.cells[g - 1]);
-    const double x = room >= getWidth(i)
-                         ? snap(std::clamp(target, left, left + room - getWidth(i)), s, getWidth(i))
-                         : snap(left + 0.5 * (room - getWidth(i)), s, getWidth(i));
-    const std::array<Move, 1> moves{Move{.cell = i, .position = Point(x, sp.box.lowerLeft.y)}};
-    const double overlap =
-        room >= getWidth(i)
-            ? 0.0
-            : getPenalty(getWidth(i), room, room + getGap(s, gi - 1) + getGap(s, gi + 1));
-    return {.benefit = -getWirelengthDelta(moves, sc) - overlap,
-            .partner = noSlot,
-            .span = s,
-            .x = x,
-            .partnerX = 0.0};
-}
-
-FastDetailedPlacer::Plan FastDetailedPlacer::getGlobalPlan(std::size_t i, DeltaScratch &sc) const {
-    if (spanOf[i] == noSlot) {
-        return {};
-    }
-    const OptimalRegion region = getOptimalRegion(i);
-    if (region.x.contains(cellX[i], eps) && region.y.contains(cellY[i], eps)) {
-        return {};
-    }
-    const double cx = region.x.getCenter();
-    const double cy = region.y.getCenter();
-    std::vector<std::size_t> nearbyRows;
-    const auto lo = std::ranges::lower_bound(rowY, region.y.start - eps);
-    const auto hi = std::ranges::upper_bound(rowY, region.y.end + eps);
-    for (auto r = lo; r != hi; ++r) {
-        nearbyRows.push_back(static_cast<std::size_t>(r - rowY.begin()));
-    }
-    if (nearbyRows.empty()) {
-        nearbyRows.push_back(getNearestRow(cy));
-    }
-    std::ranges::stable_sort(nearbyRows, {}, [&](std::size_t r) {
-        return std::abs(rowY[r] - cy);
-    });
-
-    struct Item {
-        double distance;
-        std::size_t index;
-        bool isGap;
-    };
-    std::vector<Item> items;
-    std::size_t budget = opts.swapCandidates;
-    std::vector<Candidate> found;
-    for (const std::size_t r : nearbyRows) {
-        for (const std::size_t s : spansInRow[r]) {
-            const Span &sp = spans[s];
-            if (sp.region != db.getRegionOf(i) || sp.box.upperRight.x < region.x.start ||
-                sp.box.lowerLeft.x > region.x.end + getWidth(i)) {
-                continue;
-            }
-            const std::vector<std::size_t> &cells = sp.cells;
-            const auto at =
-                static_cast<std::size_t>(std::ranges::lower_bound(cells, cx, {},
-                                                                  [this](std::size_t c) {
-                                                                      return cellX[c];
-                                                                  }) -
-                                         cells.begin());
-            const std::size_t first = at > budget ? at - budget : 0;
-            const std::size_t last = std::min(cells.size(), at + budget);
-            items.clear();
-            for (std::size_t k = first; k < last; ++k) {
-                if (region.x.contains(cellX[cells[k]], eps)) {
-                    items.push_back(
-                        {.distance = std::abs(cellX[cells[k]] - cx), .index = k, .isGap = false});
-                }
-            }
-            for (std::size_t g = first; g <= last; ++g) {
-                const double left = g == 0 ? sp.box.lowerLeft.x : getRight(cells[g - 1]);
-                const double right = g == cells.size() ? sp.box.upperRight.x : cellX[cells[g]];
-                if (right > left + eps && right >= region.x.start - eps &&
-                    left <= region.x.end + eps) {
-                    items.push_back({.distance = std::abs(std::clamp(cx, left, right) - cx),
-                                     .index = g,
-                                     .isGap = true});
-                }
-            }
-            std::ranges::stable_sort(items, {}, &Item::distance);
-            for (const Item &item : items) {
-                const Candidate c = item.isGap ? moveInto(i, s, item.index, cx, sc)
-                                               : swapWith(i, cells[item.index], sc);
-                if (c.span != noSlot && c.benefit > eps) {
-                    found.push_back(c);
-                }
-                if (--budget == 0) {
-                    break;
-                }
-            }
-            if (budget == 0) {
+        const auto r = static_cast<std::size_t>(row - rows.begin());
+        for (std::size_t s = firstSegmentOfRow[r]; s < firstSegmentOfRow[r + 1]; ++s) {
+            Segment &segment = segments[s];
+            if (segment.region == db.getRegionOf(c) && segment.x.contains(position.x, eps) &&
+                segment.x.contains(getRight(c), eps)) {
+                segmentOf[c] = s;
+                segment.cells.push_back(c);
+                segment.room -= getWidth(c);
                 break;
             }
         }
-        if (budget == 0) {
-            break;
-        }
     }
-    std::ranges::stable_sort(found, std::ranges::greater{}, &Candidate::benefit);
-    return {.active = true, .targetX = cx, .found = std::move(found)};
+    for (Segment &segment : segments) {
+        std::ranges::stable_sort(segment.cells, {}, [this](std::size_t c) {
+            return solution.x[c];
+        });
+    }
 }
 
-std::size_t FastDetailedPlacer::getGapAt(std::size_t s, double x) const {
-    const std::vector<std::size_t> &cells = spans[s].cells;
-    return static_cast<std::size_t>(std::ranges::lower_bound(cells, x - eps, {},
-                                                             [this](std::size_t c) {
-                                                                 return cellX[c];
-                                                             }) -
-                                    cells.begin());
-}
-
-bool FastDetailedPlacer::commit(std::size_t i, const Plan &plan) {
-    if (!plan.active || spanOf[i] == noSlot) {
-        return false;
-    }
-    std::vector<Candidate> fresh;
-    const std::size_t limit = std::min(plan.found.size(), opts.refreshCandidates);
-    for (std::size_t k = 0; k < limit; ++k) {
-        const Candidate &c = plan.found[k];
-        const Candidate now = c.partner != noSlot ? swapWith(i, c.partner, deltaScratch)
-                                                  : moveInto(i, c.span, getGapAt(c.span, c.x),
-                                                             plan.targetX, deltaScratch);
-        if (now.span != noSlot && now.benefit > eps) {
-            fresh.push_back(now);
-        }
-    }
-    return applyFirstShorter(i, fresh);
-}
-
-std::size_t FastDetailedPlacer::sweepCells(Plan (FastDetailedPlacer::*plan)(std::size_t,
-                                                                            DeltaScratch &) const) {
-    tbb::enumerable_thread_specific<DeltaScratch> local([this] {
-        return getFreshScratch();
+std::size_t FastDetailedPlacer::getIndexAt(const Segment &segment, double x) const {
+    const auto at = std::ranges::lower_bound(segment.cells, x - eps, {}, [this](std::size_t c) {
+        return solution.x[c];
     });
-    const std::size_t batch = std::max<std::size_t>(opts.parallelBatch, 1);
-    std::vector<Plan> plans;
-    std::size_t moves = 0;
-    for (std::size_t begin = 0; begin < movable.size(); begin += batch) {
-        const std::size_t end = std::min(movable.size(), begin + batch);
-        plans.assign(end - begin, Plan{});
-        refreshBoxes();
-        tbb::parallel_for(tbb::blocked_range<std::size_t>(begin, end),
-                          [&](const tbb::blocked_range<std::size_t> &range) {
-                              DeltaScratch &sc = local.local();
-                              for (std::size_t i = range.begin(); i < range.end(); ++i) {
-                                  plans[i - begin] = (this->*plan)(movable[i], sc);
-                              }
-                          });
-        for (std::size_t i = begin; i < end; ++i) {
-            moves += commit(movable[i], plans[i - begin]) ? 1 : 0;
-        }
-    }
-    return moves;
+    return static_cast<std::size_t>(at - segment.cells.begin());
 }
 
-void FastDetailedPlacer::apply(std::size_t i, const Candidate &c) {
-    const std::size_t si = spanOf[i];
-    if (c.partner != noSlot) {
-        relocate(c.partner, c.partnerX, si);
-    }
-    relocate(i, c.x, c.span);
+Place FastDetailedPlacer::getPlace(std::size_t cell) const {
+    const std::vector<std::size_t> &cells = segments[segmentOf[cell]].cells;
+    const auto at = std::ranges::find(cells, cell);
+    return {.segment = segmentOf[cell], .index = static_cast<std::size_t>(at - cells.begin())};
 }
 
-bool FastDetailedPlacer::applyFirstShorter(std::size_t i, std::vector<Candidate> &found) {
-    std::ranges::stable_sort(found, std::ranges::greater{}, &Candidate::benefit);
-    if (batched) {
-        if (found.empty()) {
-            return false;
-        }
-        batchSpans.insert(batchSpans.end(), {spanOf[i], found.front().span});
-        apply(i, found.front());
-        return true;
-    }
-    const std::size_t tries = std::min(found.size(), opts.verifiedCandidates);
-    for (std::size_t k = 0; k < tries; ++k) {
-        if (applyIfShorter(i, found[k])) {
-            return true;
-        }
-    }
-    return false;
+Interval FastDetailedPlacer::getGap(const Segment &segment, std::size_t index) const {
+    const double left = index == 0 ? segment.x.start : getRight(segment.cells[index - 1]);
+    const double right =
+        index == segment.cells.size() ? segment.x.end : solution.x[segment.cells[index]];
+    return Interval(left, std::max(left, right));
 }
 
-bool FastDetailedPlacer::overlapsOthers(std::size_t s, double x, double w, const Candidate &c,
-                                        std::size_t i) const {
-    const std::vector<std::size_t> &cells = spans[s].cells;
-    const auto at = std::ranges::lower_bound(cells, x, {}, [this](std::size_t a) {
-        return cellX[a];
-    });
-    const auto moving = [&](std::size_t a) {
-        return a == i || a == c.partner;
+bool FastDetailedPlacer::isOverlapping(const Segment &segment) const {
+    const auto isTooClose = [this](std::size_t left, std::size_t right) {
+        return getRight(left) > solution.x[right] + eps;
     };
-    for (auto r = at; r != cells.end(); ++r) {
-        if (!moving(*r)) {
-            if (x + w > cellX[*r] + eps) {
-                return true;
-            }
-            break;
-        }
-    }
-    for (auto l = at; l != cells.begin();) {
-        --l;
-        if (!moving(*l)) {
-            return getRight(*l) > x + eps;
-        }
-    }
-    return false;
+    return std::ranges::adjacent_find(segment.cells, isTooClose) != segment.cells.end();
 }
 
-bool FastDetailedPlacer::overlapsAfter(std::size_t i, const Candidate &c) const {
-    if (overlapsOthers(c.span, c.x, getWidth(i), c, i)) {
-        return true;
+Search FastDetailedPlacer::getSearch(std::size_t cell) const {
+    Search search{.cell = cell, .found = BestCandidates(opts.verifiedCandidates)};
+    for (const auto &[net, offsets] : boxes.getNetsOf(cell)) {
+        if (const BBox others = boxes.getBoxWithout(net, cell); !others.isEmpty()) {
+            search.costOfX.add(others.lowerLeft.x - offsets.lowerLeft.x,
+                               others.upperRight.x - offsets.upperRight.x);
+            search.costOfY.add(others.lowerLeft.y - offsets.lowerLeft.y,
+                               others.upperRight.y - offsets.upperRight.y);
+        }
     }
-    if (c.partner == noSlot) {
+    search.costNow = search.getCost(solution.getPosition(cell));
+    search.wanted = Point(search.costOfX.getBestPosition(), search.costOfY.getBestPosition());
+    return search;
+}
+
+double FastDetailedPlacer::tryGap(Search &search, const Place &place) const {
+    const std::size_t cell = search.cell;
+    const Segment &to = segments[place.segment];
+    const double width = getWidth(cell);
+    const Interval gap = getGap(to, place.index);
+    const double x = width <= gap.getLength()
+                         ? std::clamp(search.wanted.x, gap.start, gap.end - width)
+                         : gap.getCenter() - 0.5 * width;
+    const double gain = search.getGain(Point(x, to.y));
+    const bool isPossible = place.segment == segmentOf[cell]
+                                ? gap.start != getRight(cell) && gap.end != solution.x[cell]
+                                : width <= to.room + eps;
+    if (gap.getLength() > eps && isPossible) {
+        const double squeeze = std::max(0.0, width - gap.getLength());
+        search.found.add({.benefit = gain - squeeze, .place = place});
+    }
+    return gain;
+}
+
+double FastDetailedPlacer::trySwap(Search &search, const Place &place) const {
+    const std::size_t cell = search.cell;
+    const Segment &from = segments[segmentOf[cell]];
+    const Segment &to = segments[place.segment];
+    const std::size_t partner = to.cells[place.index];
+    const double growth = getWidth(cell) - getWidth(partner);
+    const Move arriving{.cell = cell, .position = Point(solution.x[partner] - 0.5 * growth, to.y)};
+    const Move leaving{.cell = partner, .position = Point(solution.x[cell] + 0.5 * growth, from.y)};
+    const double gain = search.getGain(arriving.position);
+    const bool isPossible =
+        &from == &to ? partner != cell : growth <= to.room + eps && -growth <= from.room + eps;
+    const Interval room(getGap(to, place.index).start, getGap(to, place.index + 1).end);
+    const double squeeze = std::max(0.0, getWidth(cell) - room.getLength());
+    if (isPossible && search.isWorthwhile(gain - squeeze)) {
+        search.found.add({.benefit = -squeeze - boxes.getDelta(arriving, boxes.getNetsOf(partner)) -
+                                     boxes.getDelta(leaving, boxes.getNetsOf(cell)),
+                          .place = place,
+                          .partner = partner});
+    }
+    return gain;
+}
+
+bool FastDetailedPlacer::searchSegment(Search &search, std::size_t segment) const {
+    const Segment &to = segments[segment];
+    const double x =
+        std::max(to.x.start, std::min(search.wanted.x, to.x.end - getWidth(search.cell)));
+    if (!search.isWorthwhile(search.getGain(Point(x, to.y)))) {
         return false;
     }
-    const std::size_t home = spanOf[i];
-    const double pw = getWidth(c.partner);
-    return overlapsOthers(home, c.partnerX, pw, c, i) ||
-           (home == c.span && c.x < c.partnerX + pw - eps && c.partnerX < c.x + getWidth(i) - eps);
+    if (to.region == segments[segmentOf[search.cell]].region) {
+        const std::size_t numCells = to.cells.size();
+        walkOutwards(getIndexAt(to, x), numCells + 1, opts.cellReach, [&](std::size_t k) {
+            const Place place{.segment = segment, .index = k};
+            const double gapGain = tryGap(search, place);
+            const double swapGain = k < numCells ? trySwap(search, place) : -infinity;
+            return search.isWorthwhile(std::max(gapGain, swapGain));
+        });
+    }
+    return true;
 }
 
-bool FastDetailedPlacer::applyIfShorter(std::size_t i, const Candidate &c) {
-    if (!overlapsAfter(i, c)) {
-        apply(i, c);
-        return true;
+bool FastDetailedPlacer::searchRow(Search &search, std::size_t row) const {
+    if (!search.isWorthwhile(search.getGain(Point(search.wanted.x, rows[row].coordinate)))) {
+        return false;
     }
-    const std::size_t home = spanOf[i];
-    const std::size_t vacated = getIndexIn(home, i);
-    const std::array<double, 2> usedBefore{used[home], used[c.span]};
-    std::vector<Move> before{Move{.cell = i, .position = Point(cellX[i], cellY[i])}};
-    if (c.partner != noSlot) {
-        before.push_back(
-            Move{.cell = c.partner, .position = Point(cellX[c.partner], cellY[c.partner])});
-    }
+    const std::size_t first = firstSegmentOfRow[row];
+    const std::span pieces = std::span(segments).subspan(first, firstSegmentOfRow[row + 1] - first);
+    const auto nearest = std::ranges::partition_point(pieces, [&search](const Segment &piece) {
+        return piece.x.end <= search.wanted.x;
+    });
+    walkOutwards(static_cast<std::size_t>(nearest - pieces.begin()), pieces.size(), pieces.size(),
+                 [&](std::size_t k) {
+                     return searchSegment(search, first + k);
+                 });
+    return true;
+}
 
-    apply(i, c);
-    std::vector<std::pair<std::size_t, std::size_t>> anchors{{c.span, getIndexIn(c.span, i)}};
-    if (c.partner != noSlot) {
-        anchors.emplace_back(home, getIndexIn(home, c.partner));
-    } else if (!spans[home].cells.empty()) {
-        anchors.emplace_back(home, std::min(vacated, spans[home].cells.size() - 1));
+std::vector<Candidate> FastDetailedPlacer::getCandidates(std::size_t cell) const {
+    Search search = getSearch(cell);
+    const auto above = std::ranges::lower_bound(rows, search.wanted.y, {}, &Row::coordinate);
+    walkOutwards(static_cast<std::size_t>(above - rows.begin()), rows.size(), opts.rowReach,
+                 [&](std::size_t r) {
+                     return searchRow(search, r);
+                 });
+    return search.found.getList();
+}
+
+Window FastDetailedPlacer::getWindow(const Place &place, double growth) const {
+    const Segment &segment = segments[place.segment];
+    const std::size_t numCells = segment.cells.size();
+    std::size_t first = place.index - std::min(place.index, opts.windowReach);
+    std::size_t last = std::min(numCells, place.index + 1 + opts.windowReach);
+    double free = 0.0;
+    for (std::size_t gap = first; gap <= last; ++gap) {
+        free += getGap(segment, gap).getLength();
     }
-    for (const auto &[span, index] : anchors) {
-        const Window w = getWindowAt(span, index);
-        const std::vector<std::size_t> &cells = spans[w.span].cells;
-        for (std::size_t k = w.first; k < w.last; ++k) {
-            if (std::ranges::find(before, cells[k], &Move::cell) == before.end()) {
-                before.push_back(
-                    Move{.cell = cells[k], .position = Point(cellX[cells[k]], cellY[cells[k]])});
+    while (free < growth - eps && (first > 0 || last < numCells)) {
+        if (first > 0) {
+            free += getGap(segment, --first).getLength();
+        }
+        if (last < numCells) {
+            free += getGap(segment, ++last).getLength();
+        }
+    }
+    return {.segment = place.segment, .first = first, .last = last, .growth = growth};
+}
+
+Proposal FastDetailedPlacer::getExchange(std::size_t cell, const Candidate &candidate) const {
+    const auto &[benefit, target, partner] = candidate;
+    const Place home = getPlace(cell);
+    const double growth = getWidth(cell) - (partner == none ? 0.0 : getWidth(partner));
+    const Window filled = getWindow(target, growth);
+    const Window vacated = getWindow(home, -growth);
+    Proposal proposal{.windows = {filled, vacated}};
+    if (target.segment == home.segment) {
+        proposal.windows = {{.segment = home.segment,
+                             .first = std::min(filled.first, vacated.first),
+                             .last = std::max(filled.last, vacated.last)}};
+    }
+    for (Window &window : proposal.windows) {
+        const Segment &row = segments[window.segment];
+        double width = 0.0;
+        const auto add = [&](std::size_t c, double x) {
+            if (c != none) {
+                proposal.moves.push_back({.cell = c, .position = Point(x, row.y)});
+                width += getWidth(c);
+                ++window.numCells;
+            }
+        };
+        for (std::size_t k = window.first; k <= window.last; ++k) {
+            if (window.segment == target.segment && k == target.index) {
+                add(cell, getGap(row, k).end);
+            }
+            if (k < window.last && row.cells[k] != partner) {
+                add(row.cells[k] == cell ? partner : row.cells[k], solution.x[row.cells[k]]);
             }
         }
-        legalizeWindow(w);
-        clusterWindow(w);
-    }
-    std::erase_if(before, [this](const Move &m) {
-        return std::abs(cellX[m.cell] - m.position.x) <= eps &&
-               std::abs(cellY[m.cell] - m.position.y) <= eps;
-    });
-    if (getWirelengthDelta(before) > eps) {
-        return true;
-    }
-
-    detach(i);
-    if (c.partner != noSlot) {
-        detach(c.partner);
-    }
-    for (const Move &m : before) {
-        moveCell(m.cell, m.position);
-    }
-    attach(i, home);
-    if (c.partner != noSlot) {
-        attach(c.partner, c.span);
-    }
-    used[home] = usedBefore[0];
-    used[c.span] = usedBefore[1];
-    return false;
-}
-
-void FastDetailedPlacer::relocate(std::size_t c, double nx, std::size_t s) {
-    if (spanOf[c] != noSlot) {
-        detach(c);
-    }
-    moveCell(c, Point(nx, cellY[c]));
-    attach(c, s);
-}
-
-void FastDetailedPlacer::detach(std::size_t c) {
-    const std::size_t s = spanOf[c];
-    std::vector<std::size_t> &cells = spans[s].cells;
-    cells.erase(cells.begin() + static_cast<std::ptrdiff_t>(getIndexIn(s, c)));
-    used[s] -= getWidth(c);
-    spanOf[c] = noSlot;
-}
-
-void FastDetailedPlacer::attach(std::size_t c, std::size_t s) {
-    moveCell(c, Point(cellX[c], spans[s].box.lowerLeft.y));
-    std::vector<std::size_t> &cells = spans[s].cells;
-    cells.insert(std::ranges::upper_bound(cells, cellX[c], {},
-                                          [this](std::size_t a) {
-                                              return cellX[a];
-                                          }),
-                 c);
-    used[s] += getWidth(c);
-    spanOf[c] = s;
-}
-
-FastDetailedPlacer::Window FastDetailedPlacer::getWholeSpan(std::size_t s) const {
-    return {.span = s, .first = 0, .last = spans[s].cells.size(), .x = spans[s].box.getX()};
-}
-
-FastDetailedPlacer::Window FastDetailedPlacer::getWindowAt(std::size_t s, std::size_t k) const {
-    const Span &sp = spans[s];
-    const std::vector<std::size_t> &cells = sp.cells;
-    for (std::size_t reach = std::max<std::size_t>(opts.verifyReach, 1);; reach *= 2) {
-        const std::size_t first = k > reach ? k - reach : 0;
-        const std::size_t last = std::min(cells.size(), k + reach + 1);
-        if (first == 0 && last == cells.size()) {
-            return getWholeSpan(s);
-        }
-        const Interval x(first == 0 ? sp.box.lowerLeft.x : getRight(cells[first - 1]),
-                         last == cells.size() ? sp.box.upperRight.x : cellX[cells[last]]);
-        double widths = 0.0;
-        for (std::size_t m = first; m < last; ++m) {
-            widths += getWidth(cells[m]);
-        }
-        if (widths <= sp.sites.getRoom(x) + eps) {
-            return {.span = s, .first = first, .last = last, .x = x};
+        window.x = Interval(getGap(row, window.first).start, getGap(row, window.last).end);
+        if (width > row.sites.getRoom(window.x) + eps) {
+            return {};
         }
     }
+    return proposal;
 }
 
-void FastDetailedPlacer::legalizeWindow(const Window &w) {
-    if (w.first == w.last) {
-        return;
-    }
-    std::vector<std::size_t> &cells = spans[w.span].cells;
-    const SiteGrid &sites = spans[w.span].sites;
-    std::stable_sort(cells.begin() + static_cast<std::ptrdiff_t>(w.first),
-                     cells.begin() + static_cast<std::ptrdiff_t>(w.last),
-                     [this](std::size_t a, std::size_t b) {
-                         return cellX[a] < cellX[b];
-                     });
+void FastDetailedPlacer::cluster(const Window &window, std::size_t firstMove, Trial &trial) const {
     struct Cluster {
-        double weight;
-        double q;
-        double width;
-        double x;
-        std::size_t first;
+        CentralBounds bounds;
+        double width = 0.0;
+        double x = 0.0;
+        std::size_t first = 0;
     };
+    const WindowNets nets = boxes.getWindowNets(trial, firstMove, window.numCells);
+    const std::span<const Move> cells =
+        std::span(trial.getMoves()).subspan(firstMove, window.numCells);
+    const SiteGrid &sites = segments[window.segment].sites;
     std::vector<Cluster> clusters;
-    const auto place = [&](Cluster &cl) {
-        cl.x = sites.getClampedSite(cl.q / cl.weight, cl.width, w.x);
+    const auto add = [&](Cluster cluster) {
+        const double wanted =
+            cluster.bounds.empty() ? cells[cluster.first].position.x : cluster.bounds.getMedian();
+        cluster.x = sites.getClampedSite(wanted, cluster.width, window.x);
+        clusters.push_back(cluster);
     };
-    for (std::size_t k = w.first; k < w.last; ++k) {
-        const std::size_t c = cells[k];
-        Cluster cur{.weight = 1.0, .q = cellX[c], .width = getWidth(c), .x = 0.0, .first = k};
-        place(cur);
-        while (!clusters.empty() && clusters.back().x + clusters.back().width > cur.x + eps) {
-            Cluster prev = clusters.back();
+    const auto isTooClose = [&clusters] {
+        const std::size_t last = clusters.size() - 1;
+        return last > 0 && clusters[last - 1].x + clusters[last - 1].width > clusters[last].x + eps;
+    };
+    for (std::size_t k = 0; k < cells.size(); ++k) {
+        std::vector<double> bounds = nets.getBounds(k, window.x);
+        add({.bounds = CentralBounds(bounds), .width = getWidth(cells[k].cell), .first = k});
+        while (isTooClose()) {
+            const Cluster right = clusters.back();
             clusters.pop_back();
-            prev.q += cur.q - cur.weight * prev.width;
-            prev.weight += cur.weight;
-            prev.width += cur.width;
-            place(prev);
-            cur = prev;
+            Cluster merged = clusters.back();
+            clusters.pop_back();
+            merged.bounds.merge(right.bounds, merged.width);
+            merged.width += right.width;
+            add(merged);
         }
-        clusters.push_back(cur);
     }
     for (std::size_t m = 0; m < clusters.size(); ++m) {
-        const std::size_t end = m + 1 < clusters.size() ? clusters[m + 1].first : w.last;
+        const std::size_t end = m + 1 < clusters.size() ? clusters[m + 1].first : cells.size();
         double x = clusters[m].x;
         for (std::size_t k = clusters[m].first; k < end; ++k) {
-            moveCell(cells[k], Point(x, cellY[cells[k]]));
-            x += getWidth(cells[k]);
+            trial.setX(firstMove + k, x);
+            x += getWidth(cells[k].cell);
         }
     }
 }
 
-std::size_t FastDetailedPlacer::keepShorter(std::size_t (FastDetailedPlacer::*sweep)(),
-                                            bool &batchPays) {
-    if (!batchPays) {
-        return (this->*sweep)();
+std::vector<Move> FastDetailedPlacer::getBestOrder(std::span<const std::size_t> cells,
+                                                   Trial &trial) const {
+    struct Prefix {
+        double cost = infinity;
+        double end = 0.0;
+        std::uint32_t lastCell = 0;
+    };
+    trial.clear();
+    for (const std::size_t c : cells) {
+        trial.add({.cell = c, .position = solution.getPosition(c)});
     }
-    const double before = getHpwl();
-    Snapshot saved = getSnapshot();
-    batched = true;
-    const std::size_t moves = (this->*sweep)();
-    batched = false;
-    legalizeBatch();
-    if (getHpwl() < before) {
-        return moves;
-    }
-    batchPays = false;
-    restore(std::move(saved));
-    return (this->*sweep)();
-}
-
-void FastDetailedPlacer::legalizeBatch() {
-    std::ranges::stable_sort(batchSpans);
-    const auto [from, to] = std::ranges::unique(batchSpans);
-    batchSpans.erase(from, to);
-    for (const std::size_t s : batchSpans) {
-        if (used[s] <= spans[s].getWidth() + eps) {
-            legalizeWindow(getWholeSpan(s));
+    const WindowNets nets = boxes.getWindowNets(trial, 0, cells.size());
+    std::vector<std::uint32_t> cellsOfNet(nets.nets.size(), 0);
+    std::vector<double> widths;
+    for (std::uint32_t k = 0; k < cells.size(); ++k) {
+        for (const PinInWindow &pin : nets.getPinsOf(k)) {
+            cellsOfNet[pin.net] |= 1U << k;
         }
+        widths.push_back(k + 1 < cells.size() ? solution.x[cells[k + 1]] - solution.x[cells[k]]
+                                              : getWidth(cells[k]));
     }
-    batchSpans.clear();
-}
-
-std::size_t FastDetailedPlacer::globalSwap() {
-    return sweepCells(&FastDetailedPlacer::getGlobalPlan);
-}
-
-std::size_t FastDetailedPlacer::verticalSwap() {
-    return sweepCells(&FastDetailedPlacer::getVerticalPlan);
-}
-
-FastDetailedPlacer::Plan FastDetailedPlacer::getVerticalPlan(std::size_t i,
-                                                             DeltaScratch &sc) const {
-    const std::size_t si = spanOf[i];
-    if (si == noSlot) {
-        return {};
-    }
-    const OptimalRegion region = getOptimalRegion(i);
-    const std::size_t row = spans[si].row;
-    std::size_t target = noSlot;
-    if (region.y.start > cellY[i] + eps && row + 1 < rowY.size()) {
-        target = row + 1;
-    } else if (region.y.end < cellY[i] - eps && row > 0) {
-        target = row - 1;
-    }
-    if (target == noSlot) {
-        return {};
-    }
-    std::vector<Candidate> found;
-    for (const std::size_t s : spansInRow[target]) {
-        const Span &sp = spans[s];
-        if (sp.region != db.getRegionOf(i) || sp.cells.empty() || sp.box.upperRight.x < cellX[i] ||
-            sp.box.lowerLeft.x > getRight(i)) {
-            continue;
-        }
-        const auto at = static_cast<std::size_t>(std::ranges::lower_bound(sp.cells, cellX[i], {},
-                                                                          [this](std::size_t c) {
-                                                                              return cellX[c];
-                                                                          }) -
-                                                 sp.cells.begin());
-        const std::size_t reach = opts.verticalCandidates;
-        const std::size_t first = at > reach ? at - reach : 0;
-        const std::size_t last = std::min(sp.cells.size(), at + reach);
-        for (std::size_t k = first; k < last; ++k) {
-            const Candidate c = swapWith(i, sp.cells[k], sc);
-            if (c.span != noSlot && c.benefit > eps) {
-                found.push_back(c);
+    std::vector<Prefix> prefixes(std::size_t{1} << cells.size());
+    prefixes.front() = {.cost = 0.0, .end = solution.x[cells.front()]};
+    for (std::uint32_t placed = 0; placed + 1 < prefixes.size(); ++placed) {
+        for (std::uint32_t k = 0; k < cells.size(); ++k) {
+            const std::uint32_t longer = placed | (1U << k);
+            if (longer == placed) {
+                continue;
+            }
+            auto [cost, x, lastCell] = prefixes[placed];
+            for (const auto &[net, offset] : nets.getPinsOf(k)) {
+                const Interval &outside = nets.nets[net].outside;
+                if ((cellsOfNet[net] & placed) == 0) {
+                    cost -= std::min(outside.start, x + offset.start);
+                }
+                if ((cellsOfNet[net] & ~longer) == 0) {
+                    cost += std::max(outside.end, x + offset.end);
+                }
+            }
+            if (cost < prefixes[longer].cost) {
+                prefixes[longer] = {.cost = cost, .end = x + widths[k], .lastCell = k};
             }
         }
     }
-    std::ranges::stable_sort(found, std::ranges::greater{}, &Candidate::benefit);
-    return {.active = true, .targetX = 0.0, .found = std::move(found)};
+    std::vector<Move> ordered;
+    for (std::uint32_t placed = static_cast<std::uint32_t>(prefixes.size()) - 1; placed != 0;) {
+        const std::size_t cell = cells[prefixes[placed].lastCell];
+        placed &= ~(1U << prefixes[placed].lastCell);
+        ordered.push_back(
+            {.cell = cell, .position = Point(prefixes[placed].end, solution.y[cell])});
+    }
+    std::ranges::reverse(ordered);
+    return ordered;
 }
 
-std::vector<Move> FastDetailedPlacer::getBestOrder(std::size_t s, std::size_t k,
-                                                   DeltaScratch &sc) const {
-    const std::size_t n = std::min<std::size_t>(opts.reorderWindow, 6);
-    const Span &sp = spans[s];
-    const std::span<const std::size_t> group(sp.cells.data() + k, n);
-    const double left = cellX[group.front()];
-    const double right = getRight(group.back());
-    double widths = 0.0;
-    for (const std::size_t c : group) {
-        widths += getWidth(c);
+void FastDetailedPlacer::evaluate(Proposal &proposal, Trial &trial) const {
+    trial.clear();
+    for (const Move &move : proposal.moves) {
+        trial.add(move);
     }
-    const double spacing = (right - left - widths) / static_cast<double>(n - 1);
-    if (spacing < -eps) {
-        return {};
+    std::size_t firstMove = 0;
+    for (const Window &window : proposal.windows) {
+        cluster(window, firstMove, trial);
+        firstMove += window.numCells;
     }
-    std::vector<std::size_t> order(n);
-    std::iota(order.begin(), order.end(), 0u);
-    std::vector<Move> trial(n);
-    std::vector<Move> best;
-    double bestDelta = -eps;
-    do {
-        double x = left;
-        for (std::size_t t = 0; t < n; ++t) {
-            const std::size_t c = group[order[t]];
-            trial[t] = Move{.cell = c, .position = Point(sp.sites.getSiteAtOrBefore(x), cellY[c])};
-            x += getWidth(c) + spacing;
+    proposal.gain = -boxes.getDelta(trial);
+    proposal.moves = trial.getMoves();
+    proposal.netChanges = trial.getNetChanges();
+}
+
+Proposal FastDetailedPlacer::getSwapProposal(std::size_t cell, Trial &trial) const {
+    Proposal best;
+    for (const Candidate &candidate : getCandidates(cell)) {
+        Proposal proposal = getExchange(cell, candidate);
+        evaluate(proposal, trial);
+        if (proposal.gain > best.gain) {
+            best = std::move(proposal);
         }
-        if (const double delta = getWirelengthDelta(trial, sc); delta < bestDelta) {
-            bestDelta = delta;
-            best = trial;
-        }
-    } while (std::ranges::next_permutation(order).found);
+    }
     return best;
 }
 
-std::size_t FastDetailedPlacer::localReorder() {
-    const std::size_t n = std::min<std::size_t>(opts.reorderWindow, 6);
-    if (n < 2) {
-        return 0;
+Proposal FastDetailedPlacer::getReorderProposal(const Place &first, Trial &trial) const {
+    const std::span cells = std::span(segments[first.segment].cells).subspan(first.index);
+    const std::span group =
+        cells.first(std::min({opts.reorderWindow, maxReorderWindow, cells.size()}));
+    Proposal proposal{.windows = {{.segment = first.segment,
+                                   .x = Interval(solution.x[group.front()], getRight(group.back())),
+                                   .numCells = group.size()}},
+                      .moves = getBestOrder(group, trial)};
+    if (std::ranges::equal(proposal.moves, group, {}, &Move::cell)) {
+        return {};
     }
-    struct Window3 {
-        std::size_t span;
-        std::size_t first;
-    };
-    tbb::enumerable_thread_specific<DeltaScratch> local([this] {
-        return getFreshScratch();
+    evaluate(proposal, trial);
+    return proposal;
+}
+
+Proposal FastDetailedPlacer::getClusterProposal(std::size_t segment, Trial &trial) const {
+    const Segment &row = segments[segment];
+    if (row.cells.empty() || row.room < -eps) {
+        return {};
+    }
+    Proposal proposal{.windows = {{.segment = segment, .x = row.x, .numCells = row.cells.size()}}};
+    for (const std::size_t c : row.cells) {
+        proposal.moves.push_back({.cell = c, .position = solution.getPosition(c)});
+    }
+    evaluate(proposal, trial);
+    if (isOverlapping(row)) {
+        proposal.gain = infinity;
+    }
+    return proposal;
+}
+
+bool FastDetailedPlacer::isStale(const Proposal &proposal) const {
+    return std::ranges::any_of(proposal.windows, [this](const Window &window) {
+        return std::ranges::any_of(segments[window.segment].changed, [&window](const Interval &x) {
+            return x.start < window.x.end && x.end > window.x.start;
+        });
     });
-    std::size_t moves = 0;
-    std::vector<Window3> windows;
-    std::vector<std::vector<Move>> best;
-    for (std::size_t offset = 0; offset < n; ++offset) {
-        windows.clear();
-        for (std::size_t s = 0; s < spans.size(); ++s) {
-            for (std::size_t k = offset; k + n <= spans[s].cells.size(); k += n) {
-                windows.push_back({.span = s, .first = k});
-            }
-        }
-        best.assign(windows.size(), {});
-        refreshBoxes();
-        tbb::parallel_for(tbb::blocked_range<std::size_t>(0, windows.size()),
-                          [&](const tbb::blocked_range<std::size_t> &range) {
-                              DeltaScratch &sc = local.local();
-                              for (std::size_t w = range.begin(); w < range.end(); ++w) {
-                                  best[w] = getBestOrder(windows[w].span, windows[w].first, sc);
-                              }
-                          });
-        for (std::size_t w = 0; w < windows.size(); ++w) {
-            if (best[w].empty() || getWirelengthDelta(best[w]) >= -eps) {
-                continue;
-            }
-            std::vector<std::size_t> &cells = spans[windows[w].span].cells;
-            for (std::size_t t = 0; t < n; ++t) {
-                const Move &m = best[w][t];
-                moves += std::abs(cellX[m.cell] - m.position.x) > eps ? 1 : 0;
-                moveCell(m.cell, Point(m.position.x, cellY[m.cell]));
-                cells[windows[w].first + t] = m.cell;
-            }
-        }
-    }
-    return moves;
 }
 
-std::size_t FastDetailedPlacer::clusterSegments() {
-    tbb::enumerable_thread_specific<std::vector<std::size_t>> local([this] {
-        return std::vector<std::size_t>(graph.getNumCells(), noSlot);
+void FastDetailedPlacer::commit(const Proposal &proposal) {
+    auto move = proposal.moves.begin();
+    for (const Window &window : proposal.windows) {
+        Segment &segment = segments[window.segment];
+        const auto first = segment.cells.begin() +
+                           static_cast<std::ptrdiff_t>(getIndexAt(segment, window.x.start));
+        const auto last =
+            segment.cells.begin() + static_cast<std::ptrdiff_t>(getIndexAt(segment, window.x.end));
+        std::vector<std::size_t> arranged;
+        for (std::size_t k = 0; k < window.numCells; ++k, ++move) {
+            arranged.push_back(move->cell);
+            segmentOf[move->cell] = window.segment;
+        }
+        segment.cells.insert(segment.cells.erase(first, last), arranged.begin(), arranged.end());
+        segment.room -= window.growth;
+        segment.changed.push_back(window.x);
+        changedSegments.push_back(window.segment);
+    }
+    boxes.commit(proposal.netChanges, proposal.moves);
+    ++numChanges;
+}
+
+template <typename Item, typename GetProposal>
+std::vector<Item> FastDetailedPlacer::commitProposals(const std::vector<Item> &items,
+                                                      GetProposal getProposal) {
+    std::vector<Proposal> proposals(items.size());
+    boxes.refresh();
+    parallelFor(
+        items.size(),
+        [&](std::size_t k) {
+            proposals[k] = getProposal(items[k], trials.local());
+        },
+        1);
+    std::vector<Item> stale;
+    Trial &trial = trials.local();
+    for (std::size_t k = 0; k < items.size(); ++k) {
+        const Proposal &proposal = proposals[k];
+        if (proposal.gain <= eps) {
+            continue;
+        }
+        if (isStale(proposal)) {
+            stale.push_back(items[k]);
+            continue;
+        }
+        trial.clear();
+        for (const Move &move : proposal.moves) {
+            trial.add(move);
+        }
+        if (proposal.gain == infinity || boxes.getDeltaNow(proposal.netChanges, trial) < -eps) {
+            commit(proposal);
+        }
+    }
+    for (const std::size_t s : changedSegments) {
+        segments[s].changed.clear();
+    }
+    changedSegments.clear();
+    return stale;
+}
+
+void FastDetailedPlacer::swapGlobally() {
+    const std::size_t numBatches =
+        std::max(movable.size() / std::max<std::size_t>(1, opts.parallelBatch), minBatches);
+    std::vector<std::size_t> batch;
+    for (std::size_t b = 0; b < numBatches || !batch.empty(); ++b) {
+        for (std::size_t k = b; b < numBatches && k < movable.size(); k += numBatches) {
+            batch.push_back(movable[k]);
+        }
+        batch = commitProposals(batch, [this](std::size_t cell, Trial &trial) {
+            return getSwapProposal(cell, trial);
+        });
+    }
+}
+
+void FastDetailedPlacer::reorderLocally() {
+    const std::size_t size = std::min(opts.reorderWindow, maxReorderWindow);
+    for (std::size_t offset = 0; offset < size; offset += std::max<std::size_t>(1, size / 2)) {
+        std::vector<Place> groups;
+        for (std::size_t s = 0; s < segments.size(); ++s) {
+            for (std::size_t k = offset; k + 1 < segments[s].cells.size(); k += size) {
+                groups.push_back({.segment = s, .index = k});
+            }
+        }
+        commitProposals(groups, [this](const Place &first, Trial &trial) {
+            return getReorderProposal(first, trial);
+        });
+    }
+}
+
+void FastDetailedPlacer::clusterSegments() {
+    std::vector<std::size_t> all(segments.size());
+    std::iota(all.begin(), all.end(), std::size_t{0});
+    commitProposals(all, [this](std::size_t segment, Trial &trial) {
+        return getClusterProposal(segment, trial);
     });
-    std::vector<std::vector<Move>> proposals(spans.size());
-    refreshBoxes();
-    tbb::parallel_for(tbb::blocked_range<std::size_t>(0, spans.size()),
-                      [&](const tbb::blocked_range<std::size_t> &range) {
-                          std::vector<std::size_t> &order = local.local();
-                          for (std::size_t s = range.begin(); s < range.end(); ++s) {
-                              proposals[s] = clusterProposal(getWholeSpan(s), order);
-                          }
-                      });
-    std::size_t moves = 0;
-    for (std::size_t s = 0; s < spans.size(); ++s) {
-        moves += commitCluster(getWholeSpan(s), proposals[s]);
+}
+
+void FastDetailedPlacer::run(Technique &technique, std::size_t pass) {
+    if (!(opts.*technique.isEnabled)) {
+        return;
     }
-    return moves;
+    const ScopedTimer timer(std::format("fastdp {}", technique.name));
+    const std::size_t changesBefore = numChanges;
+    const double hpwlBefore = hpwl;
+    (this->*technique.run)();
+    hpwl = db.getHpwl(solution);
+    technique.numChanges += numChanges - changesBefore;
+    technique.hpwlChange += hpwl - hpwlBefore;
+    writeFrame(std::format("{} - pass {}", technique.name, pass));
 }
 
-std::size_t FastDetailedPlacer::clusterWindow(const Window &w) {
-    return commitCluster(w, clusterProposal(w, orderOf));
-}
-
-std::vector<WindowPin> FastDetailedPlacer::getWidePins(const Window &w) const {
-    constexpr std::size_t wide = 6;
-    std::vector<WindowPin> pins;
-    for (std::size_t k = w.first; k < w.last; ++k) {
-        const std::size_t c = spans[w.span].cells[k];
-        for (const std::size_t id : graph.getCellPins(c)) {
-            const Pin &pin = graph.getPin(id);
-            if (graph.getNetPins(pin.netId).size() > wide && !netBox[pin.netId].stale) {
-                pins.push_back({.net = pin.netId, .order = k, .x = cellX[c] + pin.offset.x});
-            }
+void FastDetailedPlacer::place() {
+    writeFrame("Input - legal placement");
+    run(techniques.back(), 0);
+    bool isImproving = true;
+    for (std::size_t pass = 1; pass <= opts.maxIterations && isImproving; ++pass) {
+        const double before = hpwl;
+        for (Technique &technique : techniques) {
+            run(technique, pass);
         }
+        isImproving = before - hpwl >= opts.minImprovement * before;
     }
-    std::ranges::stable_sort(pins, {}, &WindowPin::net);
-    return pins;
+    report();
 }
 
-std::optional<Interval> FastDetailedPlacer::getWideReach(
-    std::size_t net, std::size_t own, const Window &w, std::span<const WindowPin> widePins) const {
-    const NetBox &b = netBox[net];
-    Interval reach = b.box.getX();
-    std::uint32_t atLow = 0;
-    std::uint32_t atHigh = 0;
-    const auto pins = std::ranges::equal_range(widePins, net, {}, &WindowPin::net);
-    for (const WindowPin &pin : pins) {
-        atLow += pin.x == b.box.lowerLeft.x ? 1 : 0;
-        atHigh += pin.x == b.box.upperRight.x ? 1 : 0;
-        if (pin.order != own) {
-            const double x = pin.order < own ? w.x.start : w.x.end;
-            reach = Interval(std::min(reach.start, x), std::max(reach.end, x));
-        }
-    }
-    if (pins.empty() || atLow == b.atXlo || atHigh == b.atXhi) {
-        return std::nullopt;
-    }
-    return reach;
-}
-
-std::vector<Move> FastDetailedPlacer::clusterProposal(const Window &w,
-                                                      std::vector<std::size_t> &order) const {
-    struct Cluster {
-        CentralBounds bounds;
-        double width;
-        double x;
-        std::size_t first;
+void FastDetailedPlacer::report() const {
+    const double hpwlBefore = db.getHpwl();
+    const auto getShare = [hpwlBefore](double change) {
+        return std::format("{:+.2f}%", hpwlBefore > 0.0 ? 100.0 * change / hpwlBefore : 0.0);
     };
-    std::vector<Move> placed;
-    std::vector<Cluster> clusters;
-    const std::vector<std::size_t> &cells = spans[w.span].cells;
-    const SiteGrid &sites = spans[w.span].sites;
-    if (w.first == w.last) {
-        return placed;
+    ReportTable table("Detailed placement (FastDP)");
+    table.setHeaders({"technique", "changes", "HPWL change"});
+    for (const Technique &technique : techniques) {
+        table.addRow({std::string(technique.name), std::to_string(technique.numChanges),
+                      getShare(technique.hpwlChange)});
     }
-    for (std::size_t k = w.first; k < w.last; ++k) {
-        order[cells[k]] = k;
-    }
-    const std::vector<WindowPin> widePins = getWidePins(w);
-    std::vector<double> bounds;
-    const auto boundsOf = [&](std::size_t c) {
-        bounds.clear();
-        for (const std::span<const std::size_t> pins : NetsOfCell(graph, c)) {
-            const std::size_t n = graph.getPin(pins.front()).netId;
-            const double own = graph.getPin(pins.front()).offset.x;
-            if (const auto reach = getWideReach(n, order[c], w, widePins)) {
-                bounds.insert(bounds.end(), {reach->start - own, reach->end - own});
-                continue;
-            }
-            double lo = inf;
-            double hi = -inf;
-            for (const Pin &pin : graph.getNetPins(n)) {
-                if (pin.cellId == c) {
-                    continue;
-                }
-                const std::size_t place = order[pin.cellId];
-                const double px = place == noSlot    ? cellX[pin.cellId] + pin.offset.x
-                                  : place < order[c] ? w.x.start
-                                                     : w.x.end;
-                lo = std::min(lo, px);
-                hi = std::max(hi, px);
-            }
-            if (lo <= hi) {
-                bounds.insert(bounds.end(), {lo - own, hi - own});
-            }
-        }
-        return CentralBounds(bounds);
-    };
-    const auto place = [&](Cluster &cl) {
-        const double target = cl.bounds.empty() ? cellX[cells[cl.first]] : cl.bounds.getMedian();
-        cl.x = sites.getClampedSite(target, cl.width, w.x);
-    };
-
-    for (std::size_t k = w.first; k < w.last; ++k) {
-        Cluster cur{
-            .bounds = boundsOf(cells[k]), .width = getWidth(cells[k]), .x = 0.0, .first = k};
-        place(cur);
-        while (!clusters.empty() && clusters.back().x + clusters.back().width > cur.x + eps) {
-            Cluster prev = clusters.back();
-            clusters.pop_back();
-            prev.bounds.merge(cur.bounds, prev.width);
-            prev.width += cur.width;
-            place(prev);
-            cur = prev;
-        }
-        clusters.push_back(cur);
-    }
-
-    placed.reserve(w.last - w.first);
-    for (std::size_t m = 0; m < clusters.size(); ++m) {
-        const std::size_t end = m + 1 < clusters.size() ? clusters[m + 1].first : w.last;
-        double x = clusters[m].x;
-        for (std::size_t k = clusters[m].first; k < end; ++k) {
-            placed.push_back(Move{.cell = cells[k], .position = Point(x, cellY[cells[k]])});
-            x += getWidth(cells[k]);
-        }
-    }
-    for (std::size_t k = w.first; k < w.last; ++k) {
-        order[cells[k]] = noSlot;
-    }
-    return placed;
+    table.addRow({"total", std::to_string(numChanges), getShare(hpwl - hpwlBefore)});
+    table.emit();
 }
 
-std::size_t FastDetailedPlacer::commitCluster(const Window &w, const std::vector<Move> &placed) {
-    if (placed.empty()) {
-        return 0;
-    }
-    const std::vector<std::size_t> &cells = spans[w.span].cells;
-    std::size_t moves = 0;
-    bool overlapping = false;
-    for (std::size_t k = w.first + 1; k < w.last; ++k) {
-        overlapping = overlapping || getRight(cells[k - 1]) > cellX[cells[k]] + eps;
-    }
-    const bool fits = placed.back().position.x + getWidth(cells[w.last - 1]) <= w.x.end + eps;
-    if (fits && (overlapping || getWirelengthDelta(placed) < -eps)) {
-        for (const Move &m : placed) {
-            moves += std::abs(cellX[m.cell] - m.position.x) > eps ? 1 : 0;
-            moveCell(m.cell, Point(m.position.x, cellY[m.cell]));
-        }
-    }
-    return moves;
-}
-
-void FastDetailedPlacer::writeFrame(const std::string &note, std::size_t step) const {
+void FastDetailedPlacer::writeFrame(const std::string &note) {
     if (!onFrame) {
         return;
     }
     FrameInfo info;
     info.note = note;
-    info.step = step;
-    info.hpwl = getHpwl();
-    info.hpwlInitial = result.hpwlBefore;
+    info.step = frameStep++;
+    info.hpwl = hpwl;
+    info.hpwlInitial = db.getHpwl();
     info.mandatory = true;
     onFrame(solution, info);
 }
 
-FastDetailedPlacer::Snapshot FastDetailedPlacer::getSnapshot() const {
-    return {.solution = solution, .spanOf = spanOf, .spans = spans, .used = used};
-}
-
-void FastDetailedPlacer::restore(Snapshot saved) {
-    solution = std::move(saved.solution);
-    std::ranges::fill(netBox, NetBox{});
-    staleNets.resize(graph.getNumNets());
-    std::iota(staleNets.begin(), staleNets.end(), std::size_t{0});
-    spanOf = std::move(saved.spanOf);
-    spans = std::move(saved.spans);
-    used = std::move(saved.used);
-}
-
-bool FastDetailedPlacer::rollBackIfLonger(Snapshot saved, double before, std::string_view what) {
-    if (getHpwl() <= before) {
-        return false;
-    }
-    restore(std::move(saved));
-    ++result.rolledBack;
-    ktlog.echo("{} raised HPWL; rolled back to {:.6e}", what, before);
-    return true;
-}
-
-bool FastDetailedPlacer::isWeakGain(double before) const {
-    return before <= 0.0 || (before - getHpwl()) / before < opts.minImprovement;
-}
-
-void FastDetailedPlacer::runClustering() {
-    if (opts.clustering) {
-        result.clusterMoves += getTimed(result.clusterSeconds, [&] {
-            return clusterSegments();
-        });
-    }
-}
-
-void FastDetailedPlacer::runPass(std::size_t pass) {
-    if (opts.globalSwap) {
-        result.globalSwaps += getTimed(result.globalSeconds, [&] {
-            return keepShorter(&FastDetailedPlacer::globalSwap, batchGlobal);
-        });
-        writeFrame(std::format("Global swap - pass {}", pass), ++frameStep);
-    }
-    if (opts.verticalSwap) {
-        result.verticalSwaps += getTimed(result.verticalSeconds, [&] {
-            return keepShorter(&FastDetailedPlacer::verticalSwap, batchVertical);
-        });
-        writeFrame(std::format("Vertical swap - pass {}", pass), ++frameStep);
-    }
-    if (opts.localReorder) {
-        result.reorderMoves += getTimed(result.reorderSeconds, [&] {
-            return localReorder();
-        });
-        writeFrame(std::format("Local reordering - pass {}", pass), ++frameStep);
-    }
-    runClustering();
-}
-
-void FastDetailedPlacer::repeatPasses() {
-    std::size_t weakPasses = 0;
-    for (std::size_t pass = 1; pass <= opts.maxIterations; ++pass) {
-        const double before = getHpwl();
-        Snapshot saved = getSnapshot();
-        runPass(pass);
-        if (rollBackIfLonger(std::move(saved), before, std::format("pass {}", pass))) {
-            return;
-        }
-        weakPasses = isWeakGain(before) ? weakPasses + 1 : 0;
-        if (weakPasses == opts.weakPassLimit) {
-            return;
-        }
-    }
-}
-
-void FastDetailedPlacer::repeatClustering() {
-    for (std::size_t round = 1; opts.clustering && round <= opts.maxIterations; ++round) {
-        const double before = getHpwl();
-        Snapshot saved = getSnapshot();
-        runClustering();
-        writeFrame(std::format("Single-segment clustering - round {}", round), ++frameStep);
-        if (rollBackIfLonger(std::move(saved), before, std::format("clustering round {}", round)) ||
-            isWeakGain(before)) {
-            return;
-        }
-    }
-}
-
-Stats FastDetailedPlacer::place(const FastdpOptions &params) {
-    ScopedTimer timer("fastdp");
-    opts = params;
-    if (movable.empty()) {
-        return result;
-    }
-    buildSpans();
-    buildNetlist();
-    result.hpwlBefore = getHpwl();
-    writeFrame("Input - legal placement");
-
-    runClustering();
-    repeatPasses();
-    repeatClustering();
-
-    result.hpwlAfter = getHpwl();
-    result.leftInPlace =
-        static_cast<std::size_t>(std::ranges::count_if(movable, [this](std::size_t c) {
-            return spanOf[c] == noSlot;
-        }));
-    result.seconds = timer.getElapsedSeconds();
-    if (tallCells > 0) {
-        ktlog.echo("left {} multi-row cell(s) where legalization put them", tallCells);
-    }
-    return result;
-}
-
 Solution runFastdp(const ktDM &db, const FastdpOptions &options, const ProgressHooks &hooks) {
-    FastDetailedPlacer placer(db, hooks.onFrame);
-    report(placer.place(options));
+    const ScopedTimer timer("fastdp");
+    FastDetailedPlacer placer(db, options, hooks.onFrame);
+    placer.place();
     return placer.getSolution();
 }
 

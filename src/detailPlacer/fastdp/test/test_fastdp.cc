@@ -91,8 +91,8 @@ void buildCrowdedDesign(ktDM &db) {
 
 FastdpOptions getOnly(bool FastdpOptions::*pass) {
     FastdpOptions options;
-    for (bool FastdpOptions::*each : {&FastdpOptions::globalSwap, &FastdpOptions::verticalSwap,
-                                      &FastdpOptions::localReorder, &FastdpOptions::clustering}) {
+    for (bool FastdpOptions::*each :
+         {&FastdpOptions::globalSwap, &FastdpOptions::localReorder, &FastdpOptions::clustering}) {
         options.*each = each == pass;
     }
     return options;
@@ -156,7 +156,7 @@ BOOST_AUTO_TEST_CASE(global_swap_keeps_off_fixed_cells) {
     BOOST_TEST((db.getCellPosition("macro") == Point(10.0, 0.0)));
 }
 
-BOOST_AUTO_TEST_CASE(vertical_swap_brings_a_cell_back_to_the_row_of_its_net) {
+BOOST_AUTO_TEST_CASE(global_swap_brings_a_cell_back_to_the_row_of_its_net) {
     ktDM db;
     addRows(db, 2, 40.0);
     addCell(db, "a", 2.0, 0);
@@ -164,30 +164,20 @@ BOOST_AUTO_TEST_CASE(vertical_swap_brings_a_cell_back_to_the_row_of_its_net) {
     addCell(db, "b", 30.0, 1);
     addNet(db, "a", "b");
     addNet(db, "b", "c");
-    const Outcome result = place(db, getOnly(&FastdpOptions::verticalSwap));
+    const Outcome result = place(db, getOnly(&FastdpOptions::globalSwap));
     BOOST_TEST(result.hpwlAfter < result.hpwlBefore);
     BOOST_TEST(db.getDefects().empty());
 }
 
-BOOST_AUTO_TEST_CASE(a_vertical_swap_that_fails_leaves_every_row_as_it_was) {
+BOOST_AUTO_TEST_CASE(global_swap_looks_beside_a_blocked_best_place) {
     ktDM db;
-    addRows(db, 4, 100.0);
-    addCell(db, "c", 50.0, 1, 3.0);
-    addCell(db, "d1", 96.0, 0);
-    addCell(db, "d2", 95.0, 2);
-    addCell(db, "e", 98.0, 1);
-    db.setCellPosition(db.addCell("tall", 3.0, 2.0 * rowHeight), Point(97.0, 2.0 * rowHeight));
-    addFixed(db, "p1", 97.0, 0, 0.0);
-    addFixed(db, "p2", 51.0, 1, 0.0);
-    addFixed(db, "p3", 96.0, 1, 0.0);
-    addNet(db, "c", "p1");
-    addNet(db, "d1", "p2");
-    for (int k = 0; k < 4; ++k) {
-        addNet(db, "d2", "p3");
-    }
-    (void)place(db, getOnly(&FastdpOptions::verticalSwap));
-    BOOST_TEST(db.getCellPosition("c").y == 0.0);
-    BOOST_TEST(db.getDefects().empty());
+    addRows(db, 1, 60.0);
+    addCell(db, "a", 2.0, 0);
+    addFixed(db, "macro", 20.0, 0, 20.0);
+    addFixed(db, "pad", 25.0, 0, 0.0);
+    addNet(db, "a", "pad");
+    (void)place(db, getOnly(&FastdpOptions::globalSwap));
+    BOOST_TEST((db.getCellPosition("a") == Point(19.0, 0.0)));
 }
 
 BOOST_AUTO_TEST_CASE(local_reordering_undoes_a_backwards_order) {
@@ -292,7 +282,7 @@ BOOST_AUTO_TEST_CASE(cells_stay_on_their_side_of_a_fence) {
     addNet(swapped, "m0", "up");
     addNet(swapped, "o0", "dn");
     fenceMembers(swapped, BBox(Point(0.0, 10.0), Point(30.0, 20.0)));
-    (void)place(swapped, getOnly(&FastdpOptions::verticalSwap));
+    (void)place(swapped, getOnly(&FastdpOptions::globalSwap));
     BOOST_TEST(swapped.getDefects().empty());
 }
 
