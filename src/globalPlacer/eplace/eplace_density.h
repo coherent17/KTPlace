@@ -1,10 +1,10 @@
 #pragma once
 
-#include "datamodel/kt_solution.h"
 #include "geometry/kt_geometry.h"
+#include "globalPlacer/eplace/eplace_wirelength.h"
 #include "solver/poisson/kt_poissonSolver.h"
 
-#include <array>
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -12,31 +12,18 @@
 
 namespace ktplace::eplace {
 
-using Force = std::array<float, 2>;
-
-struct Charge {
-    std::uint32_t object = 0;
-    float offsetX = 0.0F;
-    float offsetY = 0.0F;
-    float width = 0.0F;
-    float height = 0.0F;
-    float density = 0.0F;
-    float left = 0.0F;
-    float bottom = 0.0F;
-};
-
 class DensityField {
 public:
-    DensityField(const BBox &region, std::size_t binsPerAxis, double density);
+    DensityField(const BBox &region, std::size_t binsPerAxis, double density,
+                 double smallestChargeBins);
 
     void addFreeBox(const BBox &box);
-    void addCells(std::span<const std::uint32_t> cells, const Solution &sizes);
-    void addFillers(std::span<const std::uint32_t> fillers, const Solution &sizes);
+    void setObjects(std::span<const Point> cellSizes, std::size_t numFillers,
+                    const Point &fillerSize);
 
-    void update(std::span<const double> x, std::span<const double> y);
+    void update(std::span<const float> positions);
 
-    void getPushes(std::vector<Force> &pushes) const;
-    [[nodiscard]] std::vector<BBox> getFreeBins(std::size_t count) const;
+    [[nodiscard]] Force getPush(std::size_t object, float x, float y) const;
     [[nodiscard]] double getExcessArea() const noexcept {
         return excessArea;
     }
@@ -45,35 +32,62 @@ public:
     }
 
 private:
-    struct Strip {
-        std::size_t firstRow = 0;
-        std::size_t endRow = 0;
-        std::vector<float> occupancy;
+    struct Charge {
+        float offsetX = 0.0F;
+        float offsetY = 0.0F;
+        float width = 0.0F;
+        float height = 0.0F;
+        float density = 0.0F;
+    };
+    struct Box {
+        float left = 0.0F;
+        float bottom = 0.0F;
+        float right = 0.0F;
+        float top = 0.0F;
+        float density = 0.0F;
+    };
+    struct Group {
+        std::uint32_t firstObject = 0;
+        std::uint32_t endObject = 0;
+        std::vector<std::vector<std::uint32_t>> objectsOfBand;
     };
 
-    void addCharges(std::span<const std::uint32_t> objects, const Solution &sizes);
-    void sortByRow(std::span<Charge> layer) const;
-    void rasterize(std::span<const double> x, std::span<const double> y, std::span<Charge> layer,
-                   std::vector<Strip> &strips) const;
-    void addRow(const std::vector<Strip> &strips, std::size_t row);
-    void occupyBins();
-    [[nodiscard]] std::size_t getIndex(float coordinate) const;
-    template <typename Visit>
-    void visitBins(const Charge &charge, Visit visit) const;
+    [[nodiscard]] Charge getCharge(const Point &size) const;
+    [[nodiscard]] Box getBox(std::size_t object, float x, float y) const {
+        const Charge &charge = charges[std::min(object, charges.size() - 1)];
+        const float left = charge.offsetX + x * binsPerX;
+        const float bottom = charge.offsetY + y * binsPerY;
+        return {.left = left,
+                .bottom = bottom,
+                .right = left + charge.width,
+                .top = bottom + charge.height,
+                .density = charge.density};
+    }
+    [[nodiscard]] std::size_t getBin(float coordinate) const {
+        return static_cast<std::size_t>(
+            static_cast<int>(std::clamp(coordinate, 0.0F, static_cast<float>(n - 1))));
+    }
 
-    BBox area;
+    void addGroups(std::size_t firstObject, std::size_t endObject);
+    void listObjectsOfBands(Group &group, std::span<const float> positions) const;
+    [[nodiscard]] double fillBand(std::size_t band, std::span<const float> positions);
+    void addObjects(std::span<const Group> added, std::size_t band,
+                    std::span<const float> positions, std::span<float> bins) const;
+    template <typename Visit>
+    void visitBins(const Box &box, std::size_t firstRow, std::size_t endRow, Visit visit) const;
+
     solver::PoissonSolver potential;
     std::size_t n;
+    float binsPerX;
+    float binsPerY;
     double binArea;
     float targetDensity;
+    double smallestCharge;
     std::vector<float> blocked;
-    std::vector<float> occupancy;
     std::vector<Charge> charges;
-    std::size_t numCells = 0;
-    std::vector<Strip> cellStrips;
-    std::vector<Strip> fillerStrips;
+    std::vector<Group> groups;
+    std::size_t numCellGroups = 0;
     double excessArea = 0.0;
-    std::size_t numUpdates = 0;
 };
 
 }  // namespace ktplace::eplace

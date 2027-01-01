@@ -1,38 +1,61 @@
 #pragma once
 
 #include "datamodel/kt_graph.h"
-#include "geometry/kt_geometry.h"
+#include "datamodel/kt_solution.h"
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <span>
 #include <vector>
 
 namespace ktplace::eplace {
 
+using Force = std::array<float, 2>;
+
+inline constexpr std::uint32_t noCell = std::numeric_limits<std::uint32_t>::max();
+
+[[nodiscard]] double getExponential(double exponent);
 [[nodiscard]] double getSmoothing(double binSize, double overflow);
 
 class SmoothWirelength {
 public:
-    explicit SmoothWirelength(const Graph &netlist);
+    SmoothWirelength() = default;
+    SmoothWirelength(const Graph &graph, const Solution &placement,
+                     std::span<const std::uint32_t> cellOfObject);
 
-    void update(std::span<const double> x, std::span<const double> y, double smoothing);
+    void update(std::span<const float> positions, double smoothing);
 
-    [[nodiscard]] Point getPull(std::size_t cell) const;
-    [[nodiscard]] double getNumPins(std::size_t cell) const {
-        return static_cast<double>(pinsByCell.getPinIds(cell).size());
+    [[nodiscard]] Force getPull(std::size_t object) const;
+    [[nodiscard]] float getNumPins(std::size_t object) const {
+        return static_cast<float>(firstPullOfObject[object + 1] - firstPullOfObject[object]);
     }
     [[nodiscard]] double getHpwl() const noexcept {
         return hpwl;
     }
 
 private:
-    double updateNet(std::size_t net, std::span<const double> x, std::span<const double> y,
-                     double smoothing);
+    struct PinOfNet {
+        std::uint32_t object = 0;
+        std::uint32_t pull = 0;
+        float offsetX = 0.0F;
+        float offsetY = 0.0F;
+    };
+    struct Net {
+        std::uint32_t firstPin = 0;
+        float weight = 1.0F;
+    };
 
-    const Graph &graph;
-    PinsByCell pinsByCell;
-    std::vector<std::array<float, 2>> pinPull;
+    void addNets(const Graph &graph, const Solution &placement,
+                 std::span<const std::uint32_t> cellOfObject);
+    void groupPullsByObject(std::size_t numObjects);
+    double updateNet(std::size_t net, std::span<const float> positions, float scale);
+
+    std::vector<Net> nets;
+    std::vector<PinOfNet> pins;
+    std::vector<Force> pulls;
+    std::vector<std::uint32_t> firstPullOfObject;
     double hpwl = 0.0;
 };
 

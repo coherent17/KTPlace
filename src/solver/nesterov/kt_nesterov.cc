@@ -4,9 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstddef>
+#include <numeric>
 #include <utility>
-#include <vector>
 
 namespace ktplace::solver {
 
@@ -24,57 +23,68 @@ struct SquaredChanges {
     }
 };
 
+double getSquare(double value) {
+    return value * value;
+}
+
 }  // namespace
 
-Nesterov::Nesterov(SmoothProblem smoothProblem, std::vector<double> start, double firstStep)
+Nesterov::Nesterov(SmoothProblem smoothProblem, std::vector<float> start, double firstStep)
     : problem(std::move(smoothProblem)), stepLength(firstStep) {
-    now.slope.resize(start.size());
+    now.slopes.resize(start.size());
     now.settled = start;
     now.ahead = std::move(start);
-    problem.getSlope(now.ahead, now.slope);
     next = now;
+    evaluateNext();
+    std::swap(now, next);
 }
 
 void Nesterov::step() {
-    const double nextMomentum = (1.0 + std::sqrt(4.0 * momentum * momentum + 1.0)) / 2.0;
-    const double carry = (momentum - 1.0) / nextMomentum;
+    const double nextInertia = (1.0 + std::sqrt(4.0 * inertia * inertia + 1.0)) / 2.0;
     double triedStep = 0.0;
     std::size_t attempt = 0;
     do {
         triedStep = stepLength;
-        settle();
-        lookAhead(carry);
-        problem.getSlope(next.ahead, next.slope);
-        stepLength = getMeasuredStepLength();
+        move((inertia - 1.0) / nextInertia);
+        stepLength = evaluateNext();
     } while (stepLength < enoughOfTriedStep * triedStep && ++attempt < maxAttempts);
     std::swap(now, next);
-    momentum = nextMomentum;
+    inertia = nextInertia;
 }
 
-void Nesterov::settle() {
-    parallelFor(next.settled.size(), [this](std::size_t i) {
-        next.settled[i] = now.ahead[i] - stepLength * now.slope[i];
+void Nesterov::move(double momentum) {
+    const auto length = static_cast<float>(stepLength);
+    const auto carry = static_cast<float>(momentum);
+    parallelFor(next.ahead.size(), [&, length, carry](std::size_t i) {
+        const float low = problem.lowest[i];
+        const float high = problem.highest[i];
+        const float settled = std::clamp(now.ahead[i] - length * now.slopes[i], low, high);
+        next.ahead[i] = std::clamp(settled + carry * (settled - now.settled[i]), low, high);
+        next.settled[i] = settled;
     });
-    problem.moveInside(next.settled);
 }
 
-void Nesterov::lookAhead(double carry) {
-    parallelFor(next.ahead.size(), [&](std::size_t i) {
-        next.ahead[i] = next.settled[i] + carry * (next.settled[i] - now.settled[i]);
-    });
-    problem.moveInside(next.ahead);
-}
-
-double Nesterov::getMeasuredStepLength() const {
-    const SquaredChanges changes = getDeterministicSum(
-        now.ahead.size(),
-        [&](std::size_t i) {
-            const double move = next.ahead[i] - now.ahead[i];
-            const double change = next.slope[i] - now.slope[i];
-            return SquaredChanges{.point = move * move, .slope = change * change};
+double Nesterov::evaluateNext() {
+    problem.evaluate(next.ahead);
+    const std::size_t size = next.ahead.size();
+    std::vector<SquaredChanges> changes((size + blockSize - 1) / blockSize);
+    parallelFor(
+        changes.size(),
+        [&](std::size_t block) {
+            const std::size_t first = block * blockSize;
+            const std::size_t last = std::min(size, first + blockSize);
+            problem.writeSlopes(next.ahead, first,
+                                std::span(next.slopes).subspan(first, last - first));
+            SquaredChanges sum;
+            for (std::size_t i = first; i < last; ++i) {
+                sum.point += getSquare(next.ahead[i] - now.ahead[i]);
+                sum.slope += getSquare(next.slopes[i] - now.slopes[i]);
+            }
+            changes[block] = sum;
         },
-        SquaredChanges{});
-    return std::sqrt(changes.point / std::max(changes.slope, 1e-300));
+        1);
+    const SquaredChanges total = std::accumulate(changes.begin(), changes.end(), SquaredChanges{});
+    return std::sqrt(total.point / std::max(total.slope, 1e-300));
 }
 
 }  // namespace ktplace::solver

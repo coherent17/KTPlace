@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <numbers>
+#include <span>
 #include <vector>
 
 using namespace ktplace;
@@ -46,22 +47,20 @@ SparseSystem makeChain(std::size_t n, double left, double right) {
     return sys;
 }
 
-std::vector<double> getBowlBottom(double upperLimit) {
-    Nesterov descent({.moveInside =
-                          [&](std::vector<double> &point) {
-                              for (double &value : point) {
-                                  value = std::min(value, upperLimit);
-                              }
-                          },
-                      .getSlope =
-                          [](const std::vector<double> &point, std::vector<double> &slope) {
-                              slope = {1.0 * (point[0] - 3.0), 20.0 * (point[1] + 4.0)};
+std::vector<float> getBowlBottom(float upperLimit) {
+    Nesterov descent({.lowest = {-10.0F, -10.0F},
+                      .highest = {upperLimit, upperLimit},
+                      .evaluate = [](std::span<const float>) {},
+                      .writeSlopes =
+                          [](std::span<const float> point, std::size_t, std::span<float> slopes) {
+                              slopes[0] = point[0] - 3.0F;
+                              slopes[1] = 20.0F * (point[1] + 4.0F);
                           }},
-                     {0.0, 0.0}, 1e-3);
+                     {0.0F, 0.0F}, 1e-3);
     for (int step = 0; step < 300; ++step) {
         descent.step();
     }
-    return descent.getPoint();
+    return {descent.getPoint().begin(), descent.getPoint().end()};
 }
 
 }  // namespace
@@ -103,10 +102,10 @@ BOOST_AUTO_TEST_CASE(conjugate_gradient_stops_at_the_limit_or_on_an_empty_right_
 }
 
 BOOST_AUTO_TEST_CASE(nesterov_finds_the_bottom_of_a_bowl_or_the_limit_before_it) {
-    const auto tolerance = boost::test_tools::tolerance(1e-3);
-    BOOST_TEST(getBowlBottom(10.0) == (std::vector{3.0, -4.0}),
+    const auto tolerance = boost::test_tools::tolerance(1e-3F);
+    BOOST_TEST(getBowlBottom(10.0F) == (std::vector{3.0F, -4.0F}),
                tolerance << boost::test_tools::per_element());
-    BOOST_TEST(getBowlBottom(2.0) == (std::vector{2.0, -4.0}),
+    BOOST_TEST(getBowlBottom(2.0F) == (std::vector{2.0F, -4.0F}),
                tolerance << boost::test_tools::per_element());
 }
 

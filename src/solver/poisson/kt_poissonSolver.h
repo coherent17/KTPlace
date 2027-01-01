@@ -4,12 +4,15 @@
 #include "solver/poisson/kt_cosineTransform.h"
 
 #include <cstddef>
+#include <span>
 #include <vector>
 
 namespace ktplace::solver {
 
 class PoissonSolver {
 public:
+    static constexpr std::size_t rowsPerStrip = Lanes::size();
+
     PoissonSolver(const BBox &region, std::size_t bins);
 
     [[nodiscard]] std::size_t getBins() const noexcept {
@@ -25,7 +28,11 @@ public:
         return binHeight;
     }
 
-    void solve(const std::vector<float> &charge);
+    void solve(std::span<const float> charge);
+
+    void setCharge(std::size_t strip, std::span<const float> rows);
+    void solve();
+
     [[nodiscard]] Point getGradient(const Point &p) const;
     [[nodiscard]] const std::vector<float> &getGradientsX() const noexcept {
         return gradX;
