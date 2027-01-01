@@ -116,7 +116,7 @@ BOOST_AUTO_TEST_CASE(the_wirelength_pulls_only_the_outermost_pins_when_hardly_sm
         db.addPin(name, "net", Point(0.5, 0.5));
     }
     SmoothWirelength wirelength(db.getGraph());
-    wirelength.update({.x = {0.0, 50.0, 100.0}, .y = {7.0, 7.0, 7.0}}, 1.0);
+    wirelength.update(std::vector{0.0, 50.0, 100.0}, std::vector{7.0, 7.0, 7.0}, 1.0);
     BOOST_TEST(wirelength.getHpwl() == 100.0, boost::test_tools::tolerance(1e-12));
     BOOST_TEST(wirelength.getPull(0).x == -2.0, boost::test_tools::tolerance(1e-5));
     BOOST_TEST(std::abs(wirelength.getPull(1).x) < 1e-5);
@@ -132,14 +132,14 @@ BOOST_AUTO_TEST_CASE(a_crowd_overflows_and_pushes_outward) {
     const std::vector<std::uint32_t> cells{0, 1, 2, 3, 4};
     field.addCells(cells, sizes);
 
-    field.update({.x = {28.0, 28.0, 28.0, 20.0, 36.0}, .y = {28.0, 28.0, 28.0, 28.0, 28.0}});
+    field.update(std::vector{28.0, 28.0, 28.0, 20.0, 36.0}, std::vector(5, 28.0));
     BOOST_TEST(field.getExcessArea() == 128.0, boost::test_tools::tolerance(1e-5));
     std::vector<Force> pushes(5);
     field.getPushes(pushes);
     BOOST_TEST(pushes[3][0] > 0.0F);
     BOOST_TEST(pushes[4][0] < 0.0F);
 
-    field.update({.x = {0.0, 20.0, 40.0, 0.0, 20.0}, .y = {0.0, 0.0, 0.0, 30.0, 30.0}});
+    field.update(std::vector{0.0, 20.0, 40.0, 0.0, 20.0}, std::vector{0.0, 0.0, 0.0, 30.0, 30.0});
     BOOST_TEST(field.getExcessArea() == 0.0);
 }
 
@@ -149,7 +149,7 @@ BOOST_AUTO_TEST_CASE(free_bins_are_neither_blocked_nor_occupied) {
     field.addFreeBox(BBox(Point(0.0, 0.0), Point(32.0, 64.0)));
     const std::vector<std::uint32_t> cells{0};
     field.addCells(cells, {.x = {16.0}, .y = {64.0}});
-    field.update({.x = {0.0}, .y = {0.0}});
+    field.update(std::vector{0.0}, std::vector{0.0});
     for (const BBox &bin : field.getFreeBins(100)) {
         BOOST_TEST(bin.lowerLeft.x >= 16.0);
         BOOST_TEST(bin.upperRight.x <= 32.0);

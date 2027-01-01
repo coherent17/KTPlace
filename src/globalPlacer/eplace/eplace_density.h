@@ -33,7 +33,7 @@ public:
     void addCells(std::span<const std::uint32_t> cells, const Solution &sizes);
     void addFillers(std::span<const std::uint32_t> fillers, const Solution &sizes);
 
-    void update(const Solution &placement);
+    void update(std::span<const double> x, std::span<const double> y);
 
     void getPushes(std::vector<Force> &pushes) const;
     [[nodiscard]] std::vector<BBox> getFreeBins(std::size_t count) const;
@@ -53,7 +53,7 @@ private:
 
     void addCharges(std::span<const std::uint32_t> objects, const Solution &sizes);
     void sortByRow(std::span<Charge> layer) const;
-    void rasterize(const Solution &placement, std::span<Charge> layer,
+    void rasterize(std::span<const double> x, std::span<const double> y, std::span<Charge> layer,
                    std::vector<Strip> &strips) const;
     void addRow(const std::vector<Strip> &strips, std::size_t row);
     void occupyBins();

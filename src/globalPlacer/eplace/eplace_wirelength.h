@@ -1,11 +1,11 @@
 #pragma once
 
 #include "datamodel/kt_graph.h"
-#include "datamodel/kt_solution.h"
 #include "geometry/kt_geometry.h"
 
 #include <array>
 #include <cstddef>
+#include <span>
 #include <vector>
 
 namespace ktplace::eplace {
@@ -16,7 +16,7 @@ class SmoothWirelength {
 public:
     explicit SmoothWirelength(const Graph &netlist);
 
-    void update(const Solution &placement, double smoothing);
+    void update(std::span<const double> x, std::span<const double> y, double smoothing);
 
     [[nodiscard]] Point getPull(std::size_t cell) const;
     [[nodiscard]] double getNumPins(std::size_t cell) const {
@@ -27,7 +27,8 @@ public:
     }
 
 private:
-    double updateNet(std::size_t net, const Solution &placement, double smoothing);
+    double updateNet(std::size_t net, std::span<const double> x, std::span<const double> y,
+                     double smoothing);
 
     const Graph &graph;
     PinsByCell pinsByCell;

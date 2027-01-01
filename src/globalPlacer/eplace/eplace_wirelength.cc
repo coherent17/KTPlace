@@ -45,13 +45,15 @@ double getSmoothing(double binSize, double overflow) {
 SmoothWirelength::SmoothWirelength(const Graph &netlist)
     : graph(netlist), pinsByCell(netlist), pinPull(netlist.getNumPins()) {}
 
-void SmoothWirelength::update(const Solution &placement, double smoothing) {
+void SmoothWirelength::update(std::span<const double> x, std::span<const double> y,
+                              double smoothing) {
     hpwl = getDeterministicSum(graph.getNumNets(), [&](std::size_t net) {
-        return updateNet(net, placement, smoothing);
+        return updateNet(net, x, y, smoothing);
     });
 }
 
-double SmoothWirelength::updateNet(std::size_t net, const Solution &placement, double smoothing) {
+double SmoothWirelength::updateNet(std::size_t net, std::span<const double> x,
+                                   std::span<const double> y, double smoothing) {
     constexpr float leastInset = -80.0F;
     const std::span<const Pin> pins = graph.getNetPins(net);
     if (pins.size() < 2) {
@@ -63,9 +65,9 @@ double SmoothWirelength::updateNet(std::size_t net, const Solution &placement, d
     std::array<double, numSides> outermost;
     outermost.fill(std::numeric_limits<double>::lowest());
     for (std::size_t p = 0; p < pins.size(); ++p) {
-        const double x = placement.x[pins[p].cellId] + pins[p].offset.x;
-        const double y = placement.y[pins[p].cellId] + pins[p].offset.y;
-        terms[p].outward = {x, -x, y, -y};
+        const double pinX = x[pins[p].cellId] + pins[p].offset.x;
+        const double pinY = y[pins[p].cellId] + pins[p].offset.y;
+        terms[p].outward = {pinX, -pinX, pinY, -pinY};
         for (std::size_t s = 0; s < numSides; ++s) {
             outermost[s] = std::max(outermost[s], terms[p].outward[s]);
         }

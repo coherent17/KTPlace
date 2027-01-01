@@ -7,6 +7,7 @@
 #include "solver/assignment/kt_assignment.h"
 #include "solver/conjugateGradient/kt_conjugateGradient.h"
 #include "solver/conjugateGradient/kt_sparseSystem.h"
+#include "solver/nesterov/kt_nesterov.h"
 #include "solver/networkSimplex/kt_leastMovement.h"
 #include "solver/networkSimplex/kt_networkSimplex.h"
 #include "solver/poisson/kt_poissonSolver.h"
@@ -45,6 +46,24 @@ SparseSystem makeChain(std::size_t n, double left, double right) {
     return sys;
 }
 
+std::vector<double> getBowlBottom(double upperLimit) {
+    Nesterov descent({.moveInside =
+                          [&](std::vector<double> &point) {
+                              for (double &value : point) {
+                                  value = std::min(value, upperLimit);
+                              }
+                          },
+                      .getSlope =
+                          [](const std::vector<double> &point, std::vector<double> &slope) {
+                              slope = {1.0 * (point[0] - 3.0), 20.0 * (point[1] + 4.0)};
+                          }},
+                     {0.0, 0.0}, 1e-3);
+    for (int step = 0; step < 300; ++step) {
+        descent.step();
+    }
+    return descent.getPoint();
+}
+
 }  // namespace
 
 BOOST_AUTO_TEST_SUITE(ktplace_solver)
@@ -81,6 +100,14 @@ BOOST_AUTO_TEST_CASE(conjugate_gradient_stops_at_the_limit_or_on_an_empty_right_
     BOOST_TEST(observed == 3U);
     BOOST_TEST(residuals.x > 1e-12);
     BOOST_TEST(std::ranges::count(y, 0.0) == 50);
+}
+
+BOOST_AUTO_TEST_CASE(nesterov_finds_the_bottom_of_a_bowl_or_the_limit_before_it) {
+    const auto tolerance = boost::test_tools::tolerance(1e-3);
+    BOOST_TEST(getBowlBottom(10.0) == (std::vector{3.0, -4.0}),
+               tolerance << boost::test_tools::per_element());
+    BOOST_TEST(getBowlBottom(2.0) == (std::vector{2.0, -4.0}),
+               tolerance << boost::test_tools::per_element());
 }
 
 BOOST_AUTO_TEST_CASE(assignment_picks_the_cheapest_matching) {

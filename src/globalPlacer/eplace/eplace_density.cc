@@ -131,18 +131,16 @@ void DensityField::sortByRow(std::span<Charge> layer) const {
     });
 }
 
-void DensityField::rasterize(const Solution &placement, std::span<Charge> layer,
-                             std::vector<Strip> &strips) const {
+void DensityField::rasterize(std::span<const double> x, std::span<const double> y,
+                             std::span<Charge> layer, std::vector<Strip> &strips) const {
     const double binsPerX = 1.0 / potential.getBinWidth();
     const double binsPerY = 1.0 / potential.getBinHeight();
     parallelFor(layer.size(), [&](std::size_t c) {
         Charge &charge = layer[c];
         charge.left =
-            charge.offsetX +
-            static_cast<float>((placement.x[charge.object] - area.lowerLeft.x) * binsPerX);
+            charge.offsetX + static_cast<float>((x[charge.object] - area.lowerLeft.x) * binsPerX);
         charge.bottom =
-            charge.offsetY +
-            static_cast<float>((placement.y[charge.object] - area.lowerLeft.y) * binsPerY);
+            charge.offsetY + static_cast<float>((y[charge.object] - area.lowerLeft.y) * binsPerY);
     });
     if (numUpdates % updatesPerSort == 0) {
         sortByRow(layer);
@@ -201,10 +199,10 @@ void DensityField::occupyBins() {
     excessArea = binArea * std::accumulate(excess.begin(), excess.end(), 0.0);
 }
 
-void DensityField::update(const Solution &placement) {
+void DensityField::update(std::span<const double> x, std::span<const double> y) {
     const std::span<Charge> all(charges);
-    rasterize(placement, all.first(numCells), cellStrips);
-    rasterize(placement, all.subspan(numCells), fillerStrips);
+    rasterize(x, y, all.first(numCells), cellStrips);
+    rasterize(x, y, all.subspan(numCells), fillerStrips);
     ++numUpdates;
     occupyBins();
     potential.solve(occupancy);
