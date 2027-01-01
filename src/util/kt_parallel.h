@@ -12,8 +12,8 @@ namespace ktplace {
 inline constexpr std::size_t parallelGrain = 4096;
 
 template <typename Body>
-void parallelFor(std::size_t n, Body body) {
-    tbb::parallel_for(tbb::blocked_range<std::size_t>(0, n, parallelGrain),
+void parallelFor(std::size_t n, Body body, std::size_t grain = parallelGrain) {
+    tbb::parallel_for(tbb::blocked_range<std::size_t>(0, n, grain),
                       [&](const tbb::blocked_range<std::size_t> &range) {
                           for (std::size_t i = range.begin(); i < range.end(); ++i) {
                               body(i);
