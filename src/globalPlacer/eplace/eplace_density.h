@@ -12,14 +12,20 @@
 
 namespace ktplace::eplace {
 
+struct ChargedBox {
+    Point size;
+    double charge = 0.0;
+};
+
 class DensityField {
 public:
     DensityField(const BBox &region, std::size_t binsPerAxis, double density,
                  double smallestChargeBins);
 
     void addFreeBox(const BBox &box);
-    void setObjects(std::span<const Point> cellSizes, std::size_t numFillers,
-                    const Point &fillerSize);
+    [[nodiscard]] double getCharge(const Point &size) const;
+    void setObjects(std::span<const ChargedBox> cells, std::size_t numFillers,
+                    const ChargedBox &filler);
 
     void update(std::span<const float> positions);
 
@@ -32,7 +38,7 @@ public:
     }
 
 private:
-    struct Charge {
+    struct Footprint {
         float offsetX = 0.0F;
         float offsetY = 0.0F;
         float width = 0.0F;
@@ -52,16 +58,16 @@ private:
         std::vector<std::vector<std::uint32_t>> objectsOfBand;
     };
 
-    [[nodiscard]] Charge getCharge(const Point &size) const;
+    [[nodiscard]] Footprint getFootprint(const ChargedBox &box) const;
     [[nodiscard]] Box getBox(std::size_t object, float x, float y) const {
-        const Charge &charge = charges[std::min(object, charges.size() - 1)];
-        const float left = charge.offsetX + x * binsPerX;
-        const float bottom = charge.offsetY + y * binsPerY;
+        const Footprint &footprint = footprints[std::min(object, footprints.size() - 1)];
+        const float left = footprint.offsetX + x * binsPerX;
+        const float bottom = footprint.offsetY + y * binsPerY;
         return {.left = left,
                 .bottom = bottom,
-                .right = left + charge.width,
-                .top = bottom + charge.height,
-                .density = charge.density};
+                .right = left + footprint.width,
+                .top = bottom + footprint.height,
+                .density = footprint.density};
     }
     [[nodiscard]] std::size_t getBin(float coordinate) const {
         return static_cast<std::size_t>(
@@ -84,7 +90,7 @@ private:
     float targetDensity;
     double smallestCharge;
     std::vector<float> blocked;
-    std::vector<Charge> charges;
+    std::vector<Footprint> footprints;
     std::vector<Group> groups;
     std::size_t numCellGroups = 0;
     double excessArea = 0.0;

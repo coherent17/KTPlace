@@ -46,23 +46,28 @@ void DensityField::addFreeBox(const BBox &box) {
     });
 }
 
-void DensityField::setObjects(std::span<const Point> cellSizes, std::size_t numFillers,
-                              const Point &fillerSize) {
-    charges.clear();
-    for (const Point &size : cellSizes) {
-        charges.push_back(getCharge(size));
-    }
-    charges.push_back(getCharge(fillerSize));
-    groups.clear();
-    addGroups(0, cellSizes.size());
-    numCellGroups = groups.size();
-    addGroups(cellSizes.size(), cellSizes.size() + numFillers);
+double DensityField::getCharge(const Point &size) const {
+    const Footprint full = getFootprint({.size = size, .charge = size.x * size.y});
+    return size.x * size.y * std::min(1.0F, targetDensity / full.density);
 }
 
-DensityField::Charge DensityField::getCharge(const Point &size) const {
+void DensityField::setObjects(std::span<const ChargedBox> cells, std::size_t numFillers,
+                              const ChargedBox &filler) {
+    footprints.clear();
+    for (const ChargedBox &cell : cells) {
+        footprints.push_back(getFootprint(cell));
+    }
+    footprints.push_back(getFootprint(filler));
+    groups.clear();
+    addGroups(0, cells.size());
+    numCellGroups = groups.size();
+    addGroups(cells.size(), cells.size() + numFillers);
+}
+
+DensityField::Footprint DensityField::getFootprint(const ChargedBox &box) const {
     const Point &corner = potential.getRegion().lowerLeft;
-    const double width = size.x / potential.getBinWidth();
-    const double height = size.y / potential.getBinHeight();
+    const double width = box.size.x / potential.getBinWidth();
+    const double height = box.size.y / potential.getBinHeight();
     const double wide = std::max(width, smallestCharge);
     const double high = std::max(height, smallestCharge);
     return {
@@ -70,7 +75,7 @@ DensityField::Charge DensityField::getCharge(const Point &size) const {
         .offsetY = static_cast<float>((height - high) / 2.0 - corner.y / potential.getBinHeight()),
         .width = static_cast<float>(wide),
         .height = static_cast<float>(high),
-        .density = std::min(targetDensity, static_cast<float>(width * height / (wide * high)))};
+        .density = static_cast<float>(box.charge / (wide * high * binArea))};
 }
 
 void DensityField::addGroups(std::size_t firstObject, std::size_t endObject) {

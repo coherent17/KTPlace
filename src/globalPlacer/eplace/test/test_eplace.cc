@@ -14,6 +14,7 @@
 #include <boost/test/unit_test.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 #include <oneapi/tbb/global_control.h>
 #include <string>
 #include <utility>
@@ -146,7 +147,7 @@ BOOST_AUTO_TEST_CASE(a_crowd_overflows_and_pushes_outward) {
     const BBox area(Point(0.0, 0.0), Point(64.0, 64.0));
     DensityField field(area, 32, 1.0, 1.0);
     field.addFreeBox(area);
-    field.setObjects(std::vector(5, Point(8.0, 8.0)), 0, Point(8.0, 8.0));
+    field.setObjects(std::vector(5, ChargedBox{.size = Point(8.0, 8.0), .charge = 64.0}), 0, {});
 
     field.update(std::vector{28.0F, 28.0F, 28.0F, 28.0F, 28.0F, 28.0F, 20.0F, 28.0F, 36.0F, 28.0F});
     BOOST_TEST(field.getExcessArea() == 128.0, boost::test_tools::tolerance(1e-5));
@@ -155,6 +156,27 @@ BOOST_AUTO_TEST_CASE(a_crowd_overflows_and_pushes_outward) {
 
     field.update(std::vector{0.0F, 0.0F, 20.0F, 0.0F, 40.0F, 0.0F, 0.0F, 30.0F, 20.0F, 30.0F});
     BOOST_TEST(field.getExcessArea() == 0.0);
+}
+
+BOOST_AUTO_TEST_CASE(coarse_and_fine_bins_push_a_cell_alike) {
+    const BBox area(Point(0.0, 0.0), Point(256.0, 256.0));
+    const auto getField = [&area](std::size_t bins) {
+        DensityField field(area, bins, 0.8, std::numbers::sqrt2);
+        field.addFreeBox(area);
+        return field;
+    };
+    const Point size(10.0, 10.0);
+    DensityField coarse = getField(32);
+    DensityField fine = getField(64);
+    BOOST_TEST(coarse.getCharge(size) == 100.0);
+    BOOST_TEST(fine.getCharge(size) == 80.0, boost::test_tools::tolerance(1e-5));
+    for (DensityField *field : {&coarse, &fine}) {
+        const ChargedBox cell{.size = size, .charge = fine.getCharge(size)};
+        field->setObjects(std::vector(2, cell), 0, {});
+        field->update(std::vector{43.0F, 123.0F, 203.0F, 123.0F});
+    }
+    BOOST_TEST(fine.getPush(0, 43.0F, 123.0F)[0] == coarse.getPush(0, 43.0F, 123.0F)[0],
+               boost::test_tools::tolerance(0.02F));
 }
 
 BOOST_AUTO_TEST_CASE(a_mesh_spreads_inside_the_die) {

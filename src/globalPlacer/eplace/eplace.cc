@@ -36,11 +36,11 @@ namespace {
 struct Object {
     std::uint32_t cell = noCell;
     Point position = Point(0.0, 0.0);
-    Point size = Point(0.0, 0.0);
+    ChargedBox box;
     std::uint32_t placeOnCurve = 0;
 
     [[nodiscard]] double getArea() const {
-        return size.x * size.y;
+        return box.size.x * box.size.y;
     }
 };
 
@@ -48,7 +48,7 @@ struct Region {
     std::size_t firstObject = 0;
     std::size_t endObject = 0;
     double cellArea = 0.0;
-    double typicalArea = 0.0;
+    double typicalCharge = 0.0;
     std::vector<DensityField> fieldsFromCoarseToFine;
     double densityWeight = 1.0;
 
@@ -157,28 +157,30 @@ std::vector<BBox> getRowBoxes(const ktDM &db, int region, std::span<const BBox> 
     return boxes;
 }
 
-std::vector<Object> getFillers(std::span<const BBox> rows, double area, const Point &size) {
+std::vector<Object> getFillers(std::span<const BBox> rows, double areaToFill,
+                               const ChargedBox &box) {
     const double length =
         std::accumulate(rows.begin(), rows.end(), 0.0, [](double sum, const BBox &row) {
             return sum + row.getWidth();
         });
-    const double distance = length * size.x * size.y / area;
+    const double distance = length * box.charge / areaToFill;
     std::vector<Object> fillers;
     double next = distance / 2.0;
     for (const BBox &row : rows) {
         for (; next < row.getWidth(); next += distance) {
             const Point position(row.lowerLeft.x + next, row.lowerLeft.y);
-            fillers.push_back({.position = position, .size = size});
+            fillers.push_back({.position = position, .box = box});
         }
         next -= row.getWidth();
     }
     return fillers;
 }
 
-std::size_t getBinsPerAxis(double numObjects) {
-    constexpr double mostBins = 1024.0;
-    const double oneBinPerObject = std::min(mostBins, std::ceil(std::sqrt(numObjects)));
-    return std::bit_ceil(static_cast<std::size_t>(oneBinPerObject));
+std::size_t getBinsPerAxis(double numCells, double numFillers) {
+    constexpr double enoughBins = 1024.0;
+    const double binsForCells = std::max(enoughBins, std::ceil(std::sqrt(numCells)));
+    const double binsForAll = std::ceil(std::sqrt(numCells + numFillers));
+    return std::bit_ceil(static_cast<std::size_t>(std::min(binsForCells, binsForAll)));
 }
 
 }  // namespace
@@ -203,13 +205,13 @@ private:
     [[nodiscard]] solver::Nesterov getDescent();
     void prepareNextStep(double addedHpwl);
     [[nodiscard]] double getWeightGrowth(double addedHpwl) const;
-    [[nodiscard]] double getCharge(const Region &region, double area) const {
-        return region.densityWeight * smoothing * area;
+    [[nodiscard]] double getStiffness(const Region &region, double charge) const {
+        return region.densityWeight * smoothing * charge;
     }
     [[nodiscard]] bool isSpread(const Region &region) const {
-        constexpr double uselessCharge = 1000.0;
+        constexpr double uselessStiffness = 1000.0;
         return region.getOverflow() < opts.targetOverflow ||
-               getCharge(region, region.typicalArea) > uselessCharge;
+               getStiffness(region, region.typicalCharge) > uselessStiffness;
     }
     void useFinerBins();
 
@@ -220,7 +222,7 @@ private:
     const EplaceOptions &opts;
     const ProgressHooks &hooks;
     std::vector<std::uint32_t> cellOfObject;
-    std::vector<float> areaOfObject;
+    std::vector<float> chargeOfObject;
     std::vector<float> start;
     std::vector<float> lowest;
     std::vector<float> highest;
@@ -256,49 +258,52 @@ void EplacePlacer::addRegion(int id, const BBox &area, const Solution &placement
     const double cellArea = getTotalArea(std::span<const Object>(cells));
     const double density = std::max(opts.targetDensity, cellArea / freeArea);
     const double areaToFill = std::max(0.0, density * freeArea - cellArea);
-
-    const auto numCells = static_cast<double>(cells.size());
     const Point typicalSize = getTypicalSize(cells);
-    const double typicalArea = typicalSize.x * typicalSize.y;
-    const double numTypicalFillers = areaToFill / typicalArea;
-    const double fillerScale =
-        opts.fillersPerCell > 0.0
-            ? std::sqrt(std::max(1.0, numTypicalFillers / (opts.fillersPerCell * numCells)))
-            : 1.0;
-    const Point fillerSize(fillerScale * typicalSize.x, fillerScale * typicalSize.y);
-    std::vector<Object> fillers = getFillers(getRowBoxes(db, id, {}), areaToFill, fillerSize);
-    sortAlongCurve(fillers, area);
-    const std::size_t numObjects = cells.size() + fillers.size();
-    const std::size_t binsPerAxis =
-        opts.binsPerAxis > 0 ? opts.binsPerAxis : getBinsPerAxis(numCells + numTypicalFillers);
+    const double numFillers = areaToFill / (typicalSize.x * typicalSize.y);
+    const auto numCells = static_cast<double>(cells.size());
 
-    Region region{.firstObject = cellOfObject.size(),
-                  .endObject = cellOfObject.size() + numObjects,
-                  .cellArea = cellArea,
-                  .typicalArea = typicalArea,
-                  .fieldsFromCoarseToFine = {}};
-    std::vector<Point> cellSizes;
+    const std::size_t binsPerAxis =
+        opts.binsPerAxis > 0 ? opts.binsPerAxis : getBinsPerAxis(numCells, numFillers);
+    std::vector<DensityField> fields;
+    for (const std::size_t bins : {binsPerAxis / 2, binsPerAxis}) {
+        if (bins == binsPerAxis || opts.coarseUntil > 0.0) {
+            fields.emplace_back(area, bins, density, opts.smallestCharge);
+            for (const BBox &box : freeBoxes) {
+                fields.back().addFreeBox(box);
+            }
+        }
+    }
+    const DensityField &finest = fields.back();
+    binSize = std::max(binSize, finest.getBinSize());
+
+    std::vector<ChargedBox> boxes;
+    for (Object &cell : cells) {
+        cell.box.charge = finest.getCharge(cell.box.size);
+        boxes.push_back(cell.box);
+    }
+    const double scale =
+        opts.fillersPerCell > 0.0
+            ? std::sqrt(std::max(1.0, numFillers / (opts.fillersPerCell * numCells)))
+            : 1.0;
+    const Point fillerSize(scale * typicalSize.x, scale * typicalSize.y);
+    const ChargedBox filler{.size = fillerSize, .charge = finest.getCharge(fillerSize)};
+    std::vector<Object> fillers = getFillers(getRowBoxes(db, id, {}), areaToFill, filler);
+    sortAlongCurve(fillers, area);
+    for (DensityField &field : fields) {
+        field.setObjects(boxes, fillers.size(), filler);
+    }
+
+    regions.push_back({.firstObject = cellOfObject.size(),
+                       .endObject = cellOfObject.size() + cells.size() + fillers.size(),
+                       .cellArea = cellArea,
+                       .typicalCharge = finest.getCharge(typicalSize),
+                       .fieldsFromCoarseToFine = std::move(fields)});
     for (const Object &cell : cells) {
-        cellSizes.push_back(cell.size);
         addObject(cell, area);
     }
-    for (const Object &filler : fillers) {
-        addObject(filler, area);
+    for (const Object &object : fillers) {
+        addObject(object, area);
     }
-    const auto addField = [&](std::size_t bins) {
-        DensityField &field =
-            region.fieldsFromCoarseToFine.emplace_back(area, bins, density, opts.smallestCharge);
-        for (const BBox &box : freeBoxes) {
-            field.addFreeBox(box);
-        }
-        field.setObjects(cellSizes, fillers.size(), fillerSize);
-        return field.getBinSize();
-    };
-    if (opts.coarseUntil > 0.0) {
-        addField(binsPerAxis / 2);
-    }
-    binSize = std::max(binSize, addField(binsPerAxis));
-    regions.push_back(std::move(region));
 }
 
 std::vector<Object> EplacePlacer::getCells(int region, const Solution &placement) const {
@@ -310,7 +315,7 @@ std::vector<Object> EplacePlacer::getCells(int region, const Solution &placement
             db.getConstraints().clampToRegion(region, position);
             cells.push_back({.cell = static_cast<std::uint32_t>(c),
                              .position = position,
-                             .size = Point(cell.width, cell.height)});
+                             .box = {.size = Point(cell.width, cell.height)}});
         }
     }
     return cells;
@@ -320,7 +325,7 @@ Point EplacePlacer::getTypicalSize(std::span<const Object> cells) const {
     std::vector<double> widths;
     widths.reserve(cells.size());
     for (const Object &cell : cells) {
-        widths.push_back(cell.size.x);
+        widths.push_back(cell.box.size.x);
     }
     std::ranges::stable_sort(widths);
     const std::size_t trimmed = widths.size() / 10;
@@ -339,9 +344,9 @@ void EplacePlacer::addObject(const Object &object, const BBox &area) {
         start.push_back(static_cast<float>(std::clamp(position, inside.start, last)));
     };
     cellOfObject.push_back(object.cell);
-    areaOfObject.push_back(static_cast<float>(object.getArea()));
-    addCoordinate(object.position.x, area.getX(), object.size.x);
-    addCoordinate(object.position.y, area.getY(), object.size.y);
+    chargeOfObject.push_back(static_cast<float>(object.box.charge));
+    addCoordinate(object.position.x, area.getX(), object.box.size.x);
+    addCoordinate(object.position.y, area.getY(), object.box.size.y);
 }
 
 void EplacePlacer::setFirstWeights() {
@@ -390,13 +395,13 @@ void EplacePlacer::writeSlopes(std::span<const float> positions, std::size_t fir
                                std::span<float> slopes) const {
     for (const Region &region : regions) {
         const auto weight = static_cast<float>(region.densityWeight);
-        const auto chargePerArea = static_cast<float>(getCharge(region, 1.0));
+        const auto stiffnessPerCharge = static_cast<float>(getStiffness(region, 1.0));
         const std::size_t end = std::min((first + slopes.size()) / 2, region.endObject);
         for (std::size_t object = std::max(first / 2, region.firstObject); object < end; ++object) {
             const Force pull = wirelength.getPull(object);
             const Force push = region.getPush(object, positions);
-            const float charge = chargePerArea * areaOfObject[object];
-            const float scale = 1.0F / std::max(1.0F, wirelength.getNumPins(object) + charge);
+            const float stiffness = stiffnessPerCharge * chargeOfObject[object];
+            const float scale = 1.0F / std::max(1.0F, wirelength.getNumPins(object) + stiffness);
             slopes[2 * object - first] = scale * (pull[0] + weight * push[0]);
             slopes[2 * object - first + 1] = scale * (pull[1] + weight * push[1]);
         }
