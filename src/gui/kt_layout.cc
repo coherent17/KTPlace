@@ -90,10 +90,11 @@ std::shared_ptr<const LayoutGeometry> LayoutGeometry::of(const ktDM &db) {
         geometry->netPinStart.push_back(static_cast<std::uint32_t>(geometry->pinCell.size()));
     }
     geometry->cellNetStart.push_back(0);
+    const PinsByCell pins(graph);
     for (std::size_t v = 0; v < n; ++v) {
         const std::size_t first = geometry->cellNet.size();
-        for (const std::size_t pinId : graph.getCellPins(v)) {
-            const auto net = static_cast<std::uint32_t>(graph.getPin(pinId).netId);
+        for (const std::uint32_t pinId : pins.getPinIds(v)) {
+            const std::uint32_t net = graph.getPin(pinId).netId;
             if (std::find(geometry->cellNet.begin() + static_cast<std::ptrdiff_t>(first),
                           geometry->cellNet.end(), net) == geometry->cellNet.end()) {
                 geometry->cellNet.push_back(net);

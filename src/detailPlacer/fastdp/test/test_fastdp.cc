@@ -22,7 +22,7 @@ constexpr double rowHeight = 10.0;
 void addRows(ktDM &db, int count, double numSites) {
     for (int r = 0; r < count; ++r) {
         const std::size_t row = db.addRow(r * rowHeight, rowHeight, 1.0, 1.0);
-        (void)db.addSubrow(row, 0.0, numSites);
+        db.addSubrow(row, 0.0, numSites);
     }
 }
 
@@ -37,9 +37,9 @@ void addFixed(ktDM &db, const std::string &name, double x, int row, double width
 
 void addNet(ktDM &db, const std::string &a, const std::string &b) {
     const std::string net = "n" + std::to_string(db.getNumNets());
-    (void)db.addNet(net);
-    (void)db.addPin(a, net, Point(0.0, 0.0), true);
-    (void)db.addPin(b, net, Point(0.0, 0.0), false);
+    db.addNet(net);
+    db.addPin(a, net, Point(0.0, 0.0));
+    db.addPin(b, net, Point(0.0, 0.0));
 }
 
 void addChain(ktDM &db, int count, double firstX, double step) {
@@ -54,7 +54,7 @@ void addChain(ktDM &db, int count, double firstX, double step) {
 void fenceMembers(ktDM &db, const BBox &box) {
     ConstraintMgr fences;
     const int region = fences.addRegion("f0", {box.lowerLeft, box.upperRight});
-    (void)fences.assignByPrefix(region, "m", db.getGraph());
+    fences.assignByPrefix(region, "m", db.getGraph());
     db.setConstraints(std::move(fences));
 }
 
@@ -79,12 +79,12 @@ void buildCrowdedDesign(ktDM &db) {
     constexpr int cells = rows * perRow;
     for (int k = 0; k < 2 * cells; ++k) {
         const std::string net = "n" + std::to_string(k);
-        (void)db.addNet(net);
+        db.addNet(net);
         const int degree = 2 + next() % 3;
         const int base = next() % cells;
         for (int p = 0; p < degree; ++p) {
             const int c = (base + next() % 120) % cells;
-            (void)db.addPin("c" + std::to_string(c), net, Point(0.0, 0.0), p == 0);
+            db.addPin("c" + std::to_string(c), net, Point(0.0, 0.0));
         }
     }
 }
@@ -248,8 +248,8 @@ BOOST_AUTO_TEST_CASE(a_cell_without_nets_stays_where_it_is) {
 BOOST_AUTO_TEST_CASE(cells_stay_inside_the_pieces_of_a_split_row) {
     ktDM db;
     const std::size_t row = db.addRow(0.0, rowHeight, 1.0, 1.0);
-    (void)db.addSubrow(row, 0.0, 6.0);
-    (void)db.addSubrow(row, 20.0, 5.0);
+    db.addSubrow(row, 0.0, 6.0);
+    db.addSubrow(row, 20.0, 5.0);
     addCell(db, "a", 0.0, 0);
     addCell(db, "b", 5.0, 0);
     addFixed(db, "pad", 3.0, 0, 1.0);

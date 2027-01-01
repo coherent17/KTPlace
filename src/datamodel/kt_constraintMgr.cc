@@ -1,7 +1,16 @@
 #include "datamodel/kt_constraintMgr.h"
 
+#include "datamodel/kt_graph.h"
+#include "datamodel/kt_rows.h"
+#include "geometry/kt_geometry.h"
+
 #include <algorithm>
+#include <cstddef>
 #include <limits>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace ktplace {
 
@@ -31,10 +40,8 @@ int ConstraintMgr::addRegion(std::string name, const std::vector<Point> &points)
         region.bounds.extend(r);
     }
 
-    const int id = static_cast<int>(regionList.size());
-    idByName[region.name] = id;
     regionList.push_back(std::move(region));
-    return id;
+    return static_cast<int>(regionList.size()) - 1;
 }
 
 namespace {
@@ -104,7 +111,7 @@ bool ConstraintMgr::clampToRegion(int id, Point &p) const {
 double ConstraintMgr::getEscapeEpsilon() const {
     double scale = 0.0;
     for (const Region &r : regionList) {
-        scale = std::max(scale, std::max(r.bounds.getWidth(), r.bounds.getHeight()));
+        scale = std::max({scale, r.bounds.getWidth(), r.bounds.getHeight()});
     }
     return std::max(scale, 1.0) * 1e-6;
 }
@@ -161,24 +168,16 @@ bool ConstraintMgr::pushOutOfRegions(Point &p, const BBox &die) const {
     return true;
 }
 
-std::size_t ConstraintMgr::assignByPrefix(int regionId, const std::string &prefix, Graph &graph) {
-    if (regionId == noRegion || getRegion(regionId) == nullptr || prefix.empty()) {
+std::size_t ConstraintMgr::assignByPrefix(int regionId, std::string_view prefix, Graph &graph) {
+    if (getRegion(regionId) == nullptr || prefix.empty()) {
         return 0;
     }
     std::size_t assigned = 0;
-    const std::size_t count = graph.getNumCells();
-    for (std::size_t v = 0; v < count; ++v) {
-        Vertex &vert = graph.getCell(v);
-        if (vert.regionId != noRegion) {
-            continue;
-        }
-        if (vert.name.compare(0, prefix.size(), prefix) == 0) {
-            vert.regionId = regionId;
+    for (Vertex &cell : graph.getCells()) {
+        if (cell.regionId == noRegion && cell.name.starts_with(prefix)) {
+            cell.regionId = regionId;
             ++assigned;
         }
-    }
-    if (regionId < static_cast<int>(regionList.size())) {
-        regionList[regionId].cellCount = assigned;
     }
     return assigned;
 }

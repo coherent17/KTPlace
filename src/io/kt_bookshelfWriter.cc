@@ -1,11 +1,12 @@
 #include "io/kt_bookshelfWriter.h"
 
 #include "datamodel/kt_dm.h"
+#include "datamodel/kt_graph.h"
 #include "util/kt_log.h"
 
-#include <cstddef>
 #include <fstream>
 #include <iomanip>
+#include <string>
 
 namespace ktplace {
 
@@ -15,9 +16,7 @@ void writeBookshelfPlacement(const ktDM &db, const std::string &path) {
         ktlog.fatal("Cannot open output file: {}", path);
     }
     out << std::setprecision(10);
-    const Graph &graph = db.getGraph();
-    for (std::size_t v = 0; v < graph.getNumCells(); ++v) {
-        const Vertex &cell = graph.getCell(v);
+    for (const Vertex &cell : db.getGraph().getCells()) {
         out << cell.name << '\t' << cell.position.x << '\t' << cell.position.y
             << "\t: " << (cell.isFixed ? "N /FIXED" : "N") << '\n';
     }

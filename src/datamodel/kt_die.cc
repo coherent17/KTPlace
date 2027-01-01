@@ -1,6 +1,10 @@
 #include "datamodel/kt_die.h"
 
+#include <algorithm>
+#include <cstddef>
 #include <limits>
+#include <utility>
+#include <vector>
 
 namespace ktplace {
 
@@ -33,11 +37,6 @@ const std::vector<RowInfo> &DieInfo::getRows() const {
 
 std::size_t DieInfo::getNumRows() const {
     return rows.size();
-}
-
-void DieInfo::clear() {
-    area = {};
-    rows.clear();
 }
 
 BBox getPlacementDieBox(const DieInfo &die, const Graph &graph) {

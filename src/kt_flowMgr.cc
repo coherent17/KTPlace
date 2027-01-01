@@ -430,15 +430,15 @@ void FlowMgr::Impl::loadDesign(const std::string &dirPath) {
         ktlog.fatal("cannot read input directory: {}", dirPath);
     }
 
-    const std::unique_ptr<InputReader> reader = makeInputReader(dirPath);
-    if (!reader) {
+    const InputFormat *format = getInputFormat(dirPath);
+    if (format == nullptr) {
         ktlog.fatal("no input format recognises {}", dirPath);
     }
-    ktlog.echo("Reading {} input from {}", reader->formatName(), dirPath);
-
-    db = reader->read(dirPath);
-    if (!db) {
-        ktlog.fatal("Failed to read {} design from {}", reader->formatName(), dirPath);
+    ktlog.echo("Reading {} input from {}", format->name, dirPath);
+    try {
+        db = format->read(dirPath);
+    } catch (const std::exception &error) {
+        ktlog.fatal("cannot read the {} design in {}: {}", format->name, dirPath, error.what());
     }
     reportDesign();
     commit("load");

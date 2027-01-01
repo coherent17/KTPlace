@@ -187,9 +187,9 @@ Runner::Callbacks recordInto(Recorded &recorded) {
 }
 
 std::unique_ptr<ktDM> readDesign(const std::string &dir) {
-    std::unique_ptr<InputReader> reader = makeInputReader(dir);
-    BOOST_REQUIRE(reader);
-    return reader->read(dir);
+    const InputFormat *format = getInputFormat(dir);
+    BOOST_REQUIRE(format != nullptr);
+    return format->read(dir);
 }
 
 QAction *getActionNamed(const QWidget &window, const QString &text) {

@@ -64,8 +64,9 @@ NetBoxes::NetBoxes(const Graph &netlist, Solution &positions)
 void NetBoxes::listNets() {
     netsOfCells.reserve(graph.getNumPins());
     firstNet.reserve(graph.getNumCells() + 1);
+    const PinsByCell pins(graph);
     for (std::size_t cell = 0; cell < graph.getNumCells(); ++cell) {
-        for (const std::size_t id : graph.getCellPins(cell)) {
+        for (const std::uint32_t id : pins.getPinIds(cell)) {
             const Pin &pin = graph.getPin(id);
             if (netsOfCells.size() == firstNet.back() || netsOfCells.back().net != pin.netId) {
                 netsOfCells.push_back({.net = pin.netId});

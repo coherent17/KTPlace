@@ -20,7 +20,7 @@ constexpr double rowHeight = 10.0;
 void addRows(ktDM &db) {
     for (int r = 0; r < 10; ++r) {
         const std::size_t row = db.addRow(r * rowHeight, rowHeight, 1.0, 1.0);
-        (void)db.addSubrow(row, 0.0, 100.0);
+        db.addSubrow(row, 0.0, 100.0);
     }
 }
 
@@ -34,7 +34,7 @@ void addCells(ktDM &db, const std::string &prefix, int count, const Point &posit
 void fenceMembers(ktDM &db, const BBox &box) {
     ConstraintMgr fences;
     const int region = fences.addRegion("f0", {box.lowerLeft, box.upperRight});
-    (void)fences.assignByPrefix(region, "m", db.getGraph());
+    fences.assignByPrefix(region, "m", db.getGraph());
     db.setConstraints(std::move(fences));
 }
 
