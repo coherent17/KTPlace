@@ -4,7 +4,7 @@
 # frames into a GIF.
 #
 # Usage: scripts/gui_demo.sh [design-dir] [output.gif]
-# Needs what make GUI=1 needs, Mesa's EGL (libegl1) and ffmpeg, but no display.
+# Needs Mesa's EGL (libegl1) and ffmpeg, but no display.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)

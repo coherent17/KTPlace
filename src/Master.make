@@ -264,9 +264,8 @@ $(foreach src,$(TEST_SRCS),$(eval $(call testBinary,$(src))))
 # `make gui-test` runs the GUI suite, which needs no display.
 #
 # The window is drawn with Dear ImGui in a GLFW window, both compiled here from
-# third_party/. Only GLFW needs something from the system: the X11 headers. X11
-# and OpenGL themselves are loaded when the window opens. The fonts are linked
-# in; scripts/make_gui_fonts.py makes them.
+# third_party/. X11 and OpenGL themselves are loaded when the window opens. The
+# fonts are linked in; scripts/make_gui_fonts.py makes them.
 # ============================================================================
 
 GLFW_DIR := $(THIRD_PARTY)/glfw
@@ -275,11 +274,6 @@ IMGUI_DIR := $(THIRD_PARTY)/imgui
 ifneq ($(filter 1,$(GUI))$(filter gui-test %/test_gui %/gui_demo,$(MAKECMDGOALS)),)
   ifeq ($(and $(wildcard $(GLFW_DIR)/include),$(wildcard $(IMGUI_DIR)/imgui.h)),)
     $(error third_party/ is incomplete: run 'git submodule update --init --recursive')
-  endif
-  X11_HEADERS := X11/Xcursor/Xcursor.h X11/extensions/XInput2.h X11/extensions/Xinerama.h \
-                 X11/extensions/Xrandr.h
-  ifneq ($(shell $(CC) -E $(X11_HEADERS:%=-include %) -x c /dev/null > /dev/null 2>&1 && echo found),found)
-    $(error the window needs the X11 headers: sudo apt-get install libxcursor-dev libxi-dev libxinerama-dev libxrandr-dev)
   endif
 endif
 
@@ -293,7 +287,26 @@ GUI_INCLUDES := -DGLFW_INCLUDE_NONE -isystem $(IMGUI_DIR) -isystem $(IMGUI_DIR)/
                 -isystem $(GLFW_DIR)/include
 GUI_LIB_FLAGS := -std=c++20 -O2 -w $(GUI_INCLUDES)
 
-$(eval $(call bundledLibrary,glfw,$(GLFW_DIR)/src,.c,$(CC) -O2 -w -D_GLFW_X11 -D_DEFAULT_SOURCE,$(GLFW_SRCS)))
+# GLFW includes X11 headers, which X.Org keeps in one repository per library. A
+# plain clone leaves these submodules out; the first build of the window fetches
+# them. Xcursor.h is there as a template that only lacks the library's version,
+# which GLFW does not use.
+XORG_DIR := $(THIRD_PARTY)/xorg
+XORG_INCLUDES := $(patsubst %,$(XORG_DIR)/%/include,xorgproto libx11 libxcursor libxext libxfixes libxi \
+                                                    libxinerama libxrandr libxrender)
+XCURSOR_HEADER := $(OBJ_DIR)/xorg/X11/Xcursor/Xcursor.h
+GLFW_FLAGS := -O2 -w -D_GLFW_X11 -D_DEFAULT_SOURCE $(patsubst %,-isystem %,$(OBJ_DIR)/xorg $(XORG_INCLUDES))
+
+$(XORG_INCLUDES) &:
+	@echo "Fetching the X11 headers from X.Org..."
+	@git -C $(XORG_DIR) submodule --quiet update --init --checkout --jobs 9 .
+
+$(XCURSOR_HEADER): | $(XORG_INCLUDES)
+	@mkdir -p $(@D)
+	@cp $(XORG_DIR)/libxcursor/include/X11/Xcursor/Xcursor.h.in $@
+
+$(GLFW_SRCS:%=$(OBJ_DIR)/third_party/glfw/%.o): $(XCURSOR_HEADER)
+$(eval $(call bundledLibrary,glfw,$(GLFW_DIR)/src,.c,$(CC) $(GLFW_FLAGS),$(GLFW_SRCS)))
 $(eval $(call bundledLibrary,imgui,$(IMGUI_DIR),.cpp,$(CXX) $(GUI_LIB_FLAGS),$(IMGUI_SRCS)))
 
 $(GUI_OBJS): INCLUDES += $(GUI_INCLUDES)
@@ -353,13 +366,13 @@ help:
 	@echo "  all       - Build executable (default)"
 	@echo "  lib       - Build static library"
 	@echo "  test      - Build and run the unit tests (alias: check)"
-	@echo "  gui-test  - Build and run the GUI tests (needs the X11 headers, no display)"
+	@echo "  gui-test  - Build and run the GUI tests (no display needed)"
 	@echo "  clean     - Remove build artifacts"
 	@echo "  rebuild   - Clean and rebuild"
 	@echo "  help      - Show this help message"
 	@echo ""
 	@echo "Variables:"
-	@echo "  GUI=1     - Link the window in, for 'ktplace --gui' (needs the X11 headers)"
+	@echo "  GUI=1     - Link the window in, for 'ktplace --gui'"
 	@echo "  STATIC=1  - Link glibc and libstdc++ in too (not with GUI=1)"
 	@echo ""
 	@echo "Configuration:"

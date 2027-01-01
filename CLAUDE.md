@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Build and test
 
-Plain GNU make, C++23 with g++ 13+. oneTBB, zlib and CImg are git submodules under `third_party/` (clone with `--recurse-submodules`); never edit them. `src/Master.make` compiles oneTBB and zlib into `build/lib/libtbb.a` and `libz.a` and links them statically; CImg is header-only and included as `"CImg.h"`. Dear ImGui and GLFW are submodules for the window only, compiled by the same `bundledLibrary` rule when it is built; GLFW needs the X11 headers (`libxcursor-dev libxi-dev libxinerama-dev libxrandr-dev`), which the makefile checks for. Formatting uses `std::format`, not fmt. The only system packages are Boost.Test (unit tests) and clang-format.
+Plain GNU make, C++23 with g++ 13+. oneTBB, zlib and CImg are git submodules under `third_party/` (clone with `--recurse-submodules`); never edit them. `src/Master.make` compiles oneTBB and zlib into `build/lib/libtbb.a` and `libz.a` and links them statically; CImg is header-only and included as `"CImg.h"`. Dear ImGui and GLFW are submodules for the window only, compiled by the same `bundledLibrary` rule when it is built. The X11 headers that GLFW includes come from nine of X.Org's own repositories in `third_party/xorg/`; a clone skips these submodules (`update = none`) and the first build of the window fetches them, so no system package is needed. Formatting uses `std::format`, not fmt. The only system packages are Boost.Test (unit tests) and clang-format.
 
 ```sh
 make -j"$(nproc)"          # build/bin/ktplace, and copies ktplace.sh/.csh to the repo root

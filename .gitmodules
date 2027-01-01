@@ -18,3 +18,48 @@
 	path = third_party/imgui
 	url = https://github.com/ocornut/imgui.git
 	shallow = true
+[submodule "third_party/xorg/xorgproto"]
+	path = third_party/xorg/xorgproto
+	url = https://gitlab.freedesktop.org/xorg/proto/xorgproto.git
+	shallow = true
+	update = none
+[submodule "third_party/xorg/libx11"]
+	path = third_party/xorg/libx11
+	url = https://gitlab.freedesktop.org/xorg/lib/libx11.git
+	shallow = true
+	update = none
+[submodule "third_party/xorg/libxcursor"]
+	path = third_party/xorg/libxcursor
+	url = https://gitlab.freedesktop.org/xorg/lib/libxcursor.git
+	shallow = true
+	update = none
+[submodule "third_party/xorg/libxext"]
+	path = third_party/xorg/libxext
+	url = https://gitlab.freedesktop.org/xorg/lib/libxext.git
+	shallow = true
+	update = none
+[submodule "third_party/xorg/libxfixes"]
+	path = third_party/xorg/libxfixes
+	url = https://gitlab.freedesktop.org/xorg/lib/libxfixes.git
+	shallow = true
+	update = none
+[submodule "third_party/xorg/libxi"]
+	path = third_party/xorg/libxi
+	url = https://gitlab.freedesktop.org/xorg/lib/libxi.git
+	shallow = true
+	update = none
+[submodule "third_party/xorg/libxinerama"]
+	path = third_party/xorg/libxinerama
+	url = https://gitlab.freedesktop.org/xorg/lib/libxinerama.git
+	shallow = true
+	update = none
+[submodule "third_party/xorg/libxrandr"]
+	path = third_party/xorg/libxrandr
+	url = https://gitlab.freedesktop.org/xorg/lib/libxrandr.git
+	shallow = true
+	update = none
+[submodule "third_party/xorg/libxrender"]
+	path = third_party/xorg/libxrender
+	url = https://gitlab.freedesktop.org/xorg/lib/libxrender.git
+	shallow = true
+	update = none
