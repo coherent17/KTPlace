@@ -1,8 +1,10 @@
 #pragma once
 
+#include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
 #include "geometry/kt_geometry.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -10,42 +12,39 @@
 #include <string>
 #include <vector>
 
-namespace ktplace {
-class ktDM;
-}
-
 namespace ktplace::gui {
 
 enum class CellKind : std::uint8_t { Movable, Macro, Pad, MovableMacro };
 
+inline constexpr std::array cellKinds{CellKind::Movable, CellKind::Macro, CellKind::Pad,
+                                      CellKind::MovableMacro};
+
 struct LayoutGeometry {
-    struct Fence {
-        std::string name;
-        std::vector<BBox> rects;
-    };
-
-    struct Row {
-        float y = 0.0F;
-        float height = 0.0F;
-        float xlo = 0.0F;
-        float xhi = 0.0F;
-    };
-
     std::vector<std::string> name;
     std::vector<float> width;
     std::vector<float> height;
     std::vector<CellKind> kind;
     std::vector<std::int32_t> fenceOf;
-    std::vector<std::string> netName;
-    std::vector<Fence> fences;
     std::vector<std::uint32_t> cellNetStart;
     std::vector<std::uint32_t> cellNet;
+    std::vector<std::string> netName;
     NetlistPins pins;
-    std::vector<Row> rows;
+    std::vector<Region> fences;
+    std::vector<BBox> rows;
     BBox die;
     float typicalWidth = 1.0F;
+    double utilisation = 0.0;
+    std::array<std::size_t, cellKinds.size()> kindCount{};
 
     [[nodiscard]] static std::shared_ptr<const LayoutGeometry> of(const ktDM &db);
+
+    [[nodiscard]] std::span<const std::uint32_t> getNetsOf(std::uint32_t cell) const {
+        return std::span(cellNet).subspan(cellNetStart[cell],
+                                          cellNetStart[cell + 1] - cellNetStart[cell]);
+    }
+    [[nodiscard]] std::size_t getCount(CellKind wanted) const {
+        return kindCount[static_cast<std::size_t>(wanted)];
+    }
 };
 
 struct LayoutFrame {
@@ -54,6 +53,8 @@ struct LayoutFrame {
     std::vector<float> y;
     double hpwl = 0.0;
     std::string stage;
+    bool isCommitted = false;
+    double stageSeconds = 0.0;
 
     [[nodiscard]] static LayoutFrame getCommitted(std::shared_ptr<const LayoutGeometry> geometry,
                                                   const ktDM &db, std::string stage);

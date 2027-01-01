@@ -567,25 +567,26 @@ BOOST_AUTO_TEST_CASE(the_hooks_see_every_commit_and_the_stage_frames_without_plo
 
     std::vector<std::string> stages;
     std::size_t cells = 0;
-    std::size_t frames = 0;
+    std::vector<std::string> stagesOfFrames;
     std::size_t frameSize = 0;
     FlowMgr flow;
     flow.setCommitHook([&](std::string_view stage, const ktDM &db) {
         stages.emplace_back(stage);
         cells = db.getNumCells();
     });
-    flow.setFrameHook(
-        [&](std::string_view, const std::vector<float> &x, const std::vector<float> &y, double) {
-            ++frames;
-            frameSize = std::min(x.size(), y.size());
-        });
+    flow.setFrameHook([&](std::string_view stage, const std::vector<float> &x,
+                          const std::vector<float> &y, double) {
+        stagesOfFrames.emplace_back(stage);
+        frameSize = std::min(x.size(), y.size());
+    });
     flow.run(options);
 
     const std::vector<std::string> expected{"load", "global placement", "legalization",
                                             "detailed placement"};
     BOOST_TEST(stages == expected, boost::test_tools::per_element());
     BOOST_TEST(cells == 6U);
-    BOOST_TEST(frames > 0U);
+    BOOST_TEST(stagesOfFrames.front() == "global placement");
+    BOOST_TEST(stagesOfFrames.back() == "detailed placement");
     BOOST_TEST(frameSize == 6U);
     BOOST_TEST(fs::exists(options.getOutputPath()));
     BOOST_TEST(!fs::exists(dir.getFile("plots")));

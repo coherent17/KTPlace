@@ -2,28 +2,23 @@
 
 #include "kt_tclCmd.h"
 
-#include "gui/kt_displayStyle.h"
+#include "geometry/kt_geometry.h"
 #include "gui/kt_layout.h"
+#include "gui/kt_layoutStyle.h"
 #include "gui/kt_layoutView.h"
 #include "gui/kt_selectionSet.h"
+#include "gui/kt_taskQueue.h"
 #include "tcl/kt_tcl.h"
 
-#include <QImage>
-#include <QMetaObject>
-#include <QString>
-#include <QThread>
-#include <atomic>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <exception>
 #include <format>
 #include <functional>
 #include <future>
-#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -36,46 +31,37 @@ using tcl::Arity;
 using tcl::Value;
 using Body = std::function<Value(LayoutView &, Arguments)>;
 
-constexpr auto answerPoll = std::chrono::milliseconds(50);
+struct OpenWindow {
+    LayoutView &view;
+    TaskQueue &tasks;
+    std::thread::id thread = std::this_thread::get_id();
+};
 
-std::atomic<LayoutView *> bound{nullptr};
+std::optional<OpenWindow> window;
 
-Value onViewThread(const Body &body, Arguments args) {
-    LayoutView *view = bound.load();
-    if (view == nullptr) {
+Value runInWindow(const Body &body, Arguments args) {
+    if (!window) {
         throw std::logic_error("no layout window is open");
     }
-    if (QThread::currentThread() == view->thread()) {
-        return body(*view, args);
+    if (std::this_thread::get_id() == window->thread) {
+        return body(window->view, args);
     }
-    auto answer = std::make_shared<std::promise<Value>>();
-    std::future<Value> result = answer->get_future();
-    QMetaObject::invokeMethod(
-        view,
-        [answer, body, words = std::vector<Value>(args.begin(), args.end())] {
-            try {
-                LayoutView *live = bound.load();
-                if (live == nullptr) {
-                    throw std::logic_error("the layout window closed");
-                }
-                answer->set_value(body(*live, words));
-            } catch (...) {
-                answer->set_exception(std::current_exception());
-            }
-        },
-        Qt::QueuedConnection);
-    while (result.wait_for(answerPoll) != std::future_status::ready) {
-        if (bound.load() == nullptr) {
-            throw std::logic_error("the layout window closed");
-        }
+    std::packaged_task<Value()> job([&] {
+        return body(window->view, args);
+    });
+    std::future<Value> result = job.get_future();
+    window->tasks.post(std::move(job));
+    try {
+        return result.get();
+    } catch (const std::future_error &) {
+        throw std::logic_error("the layout window closed");
     }
-    return result.get();
 }
 
 void registerLayoutCommand(tcl::CommandSpec spec, Body body) {
     getTclInterpreter().registerCommand(
         std::move(spec), [body = std::move(body)](tcl::Interpreter &, Arguments args) {
-            return onViewThread(body, args);
+            return runInWindow(body, args);
         });
 }
 
@@ -98,13 +84,13 @@ Value getCount(std::size_t count) {
     return Value::integer(static_cast<std::int64_t>(count));
 }
 
-DisplayLayer getLayerNamed(const std::string &word) {
-    if (const std::optional<DisplayLayer> layer = DisplayStyle::fromKey(word)) {
+Layer getLayer(const std::string &word) {
+    if (const std::optional<Layer> layer = getLayerNamed(word)) {
         return *layer;
     }
     std::string known;
-    for (const DisplayLayer layer : displayLayers) {
-        known += std::format("{}{}", known.empty() ? "" : ", ", DisplayStyle::getKey(layer));
+    for (const Layer layer : layers) {
+        known += std::format("{}{}", known.empty() ? "" : ", ", getKey(layer));
     }
     throw std::logic_error(std::format("unknown layer \"{}\"; known layers: {}", word, known));
 }
@@ -195,22 +181,20 @@ void registerCommands() {
          .summary = "list the layers, tell whether one is shown, or show or hide it",
          .arity = {.min = 0, .max = 2}},
         [](LayoutView &view, Arguments args) {
+            LayoutStyle &style = view.getStyle();
             if (args.empty()) {
-                std::vector<Value> layers;
-                for (const DisplayLayer layer : displayLayers) {
-                    layers.push_back(
-                        Value::string(std::format("{} {}", DisplayStyle::getKey(layer),
-                                                  view.getStyle().isShown(layer) ? "on" : "off")));
+                std::vector<Value> states;
+                for (const Layer layer : layers) {
+                    states.push_back(Value::string(
+                        std::format("{} {}", getKey(layer), style[layer].isShown ? "on" : "off")));
                 }
-                return Value::list(std::move(layers));
+                return Value::list(std::move(states));
             }
-            const DisplayLayer layer = getLayerNamed(args[0].asString());
+            LayerLook &look = style[getLayer(args[0].asString())];
             if (args.size() == 2) {
-                DisplayStyle next = view.getStyle();
-                next[layer].visible = args[1].asBool();
-                view.setStyle(next);
+                look.isShown = args[1].asBool();
             }
-            return Value::boolean(view.getStyle().isShown(layer));
+            return Value::boolean(look.isShown);
         });
     registerLayoutCommand({.name = "layout_capture",
                            .usage = "layout_capture file.png",
@@ -218,7 +202,7 @@ void registerCommands() {
                            .arity = {.min = 1, .max = 1}},
                           [](LayoutView &view, Arguments args) {
                               const std::string file = args[0].asString();
-                              if (!view.capture().save(QString::fromStdString(file))) {
+                              if (!view.saveImage(file)) {
                                   throw std::logic_error(std::format("cannot write \"{}\"", file));
                               }
                               return Value::string(file);
@@ -227,15 +211,13 @@ void registerCommands() {
 
 }  // namespace
 
-LayoutCommandBinding::LayoutCommandBinding(LayoutView &target) : view(target) {
-    static const bool registered = (registerCommands(), true);
-    (void)registered;
-    bound.store(&view);
+LayoutCommandBinding::LayoutCommandBinding(LayoutView &view, TaskQueue &tasks) {
+    window.emplace(view, tasks);
+    registerCommands();
 }
 
 LayoutCommandBinding::~LayoutCommandBinding() {
-    LayoutView *expected = &view;
-    bound.compare_exchange_strong(expected, nullptr);
+    window.reset();
 }
 
 }  // namespace ktplace::gui

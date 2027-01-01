@@ -101,7 +101,7 @@ jobs:
             ${{ env.PACKAGE }}.tar.gz.sha256
 
   appimage:
-    # The GUI build with Qt bundled in, so the window runs without Qt installed.
+    # The GUI build in one file that opens the window when started without arguments.
     name: Linux / Package (AppImage)
     runs-on: ubuntu-24.04
     env:
@@ -127,12 +127,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             g++ \
-            qt6-base-dev \
-            qt6-wayland \
-            pkg-config \
+            libxcursor-dev \
+            libxi-dev \
+            libxinerama-dev \
+            libxrandr-dev \
+            libgl1 \
+            xvfb \
             wget \
-            file \
-            fonts-dejavu-core
+            file
 
       - name: Build the AppImage
         run: |
@@ -155,7 +157,7 @@ jobs:
 
       - name: The AppImage's window places a design
         run: |
-          QT_QPA_PLATFORM=offscreen "$APP" --gui \
+          xvfb-run -a "$APP" --gui \
             benchmark/bookshelf/ICCAD04/ibm01 -w smoke/gui > gui.log 2>&1 &
           for _ in $(seq 1 120); do
             grep -qs 'Placement completed successfully' smoke/gui/ktplace.log && break

@@ -10,3 +10,11 @@
 	path = third_party/CImg
 	url = https://github.com/GreycLab/CImg.git
 	shallow = true
+[submodule "third_party/glfw"]
+	path = third_party/glfw
+	url = https://github.com/glfw/glfw.git
+	shallow = true
+[submodule "third_party/imgui"]
+	path = third_party/imgui
+	url = https://github.com/ocornut/imgui.git
+	shallow = true

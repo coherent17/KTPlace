@@ -1,8 +1,7 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
-#include <functional>
-#include <optional>
 #include <span>
 #include <vector>
 
@@ -10,29 +9,29 @@ namespace ktplace::gui {
 
 class SelectionSet {
 public:
-    using Listener = std::function<void()>;
-
-    void subscribe(Listener listener);
-
     void selectCells(std::vector<std::uint32_t> chosen);
     void addCells(std::span<const std::uint32_t> chosen);
     void toggleCell(std::uint32_t cell);
     void markNets(std::vector<std::uint32_t> chosen);
     void clear();
 
-    [[nodiscard]] const std::vector<std::uint32_t> &getCells() const;
-    [[nodiscard]] const std::vector<std::uint32_t> &getNets() const;
-    [[nodiscard]] std::optional<std::uint32_t> focus() const;
-    [[nodiscard]] bool contains(std::uint32_t cell) const;
-    [[nodiscard]] bool empty() const;
+    [[nodiscard]] const std::vector<std::uint32_t> &getCells() const {
+        return cells;
+    }
+    [[nodiscard]] const std::vector<std::uint32_t> &getNets() const {
+        return nets;
+    }
+    [[nodiscard]] bool empty() const {
+        return cells.empty() && nets.empty();
+    }
+    [[nodiscard]] std::size_t getVersion() const {
+        return version;
+    }
 
 private:
-    void notify() const;
-
-    std::vector<std::uint32_t> selectedCells;
-    std::vector<std::uint32_t> markedNets;
-    std::optional<std::uint32_t> focused;
-    std::vector<Listener> listeners;
+    std::vector<std::uint32_t> cells;
+    std::vector<std::uint32_t> nets;
+    std::size_t version = 0;
 };
 
 }  // namespace ktplace::gui

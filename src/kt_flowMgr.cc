@@ -211,6 +211,7 @@ private:
     const AlgorithmEntry *globalPlacer = nullptr;
     const AlgorithmEntry *legalizer = nullptr;
     std::vector<CommittedStage> committed;
+    std::string_view runningStage;
     bool stepsRun = false;
     bool placementWritten = false;
 
@@ -471,13 +472,13 @@ void FlowMgr::Impl::run(const AlgorithmEntry &algorithm) {
         plots.recordBounds(curve);
     };
     if (plots.isRecordingFrames() || frameHook) {
-        hooks.onFrame = [this, &algorithm](const Solution &solution, const FrameInfo &info) {
+        hooks.onFrame = [this](const Solution &solution, const FrameInfo &info) {
             const CellPositions cells{.x = {solution.x.begin(), solution.x.end()},
                                       .y = {solution.y.begin(), solution.y.end()}};
             const double hpwl = db->getHpwl(solution);
             plots.recordFrame(cells, hpwl, info);
             if (frameHook) {
-                frameHook(algorithm.name, cells.x, cells.y, hpwl);
+                frameHook(runningStage, cells.x, cells.y, hpwl);
             }
         };
     }
@@ -485,6 +486,7 @@ void FlowMgr::Impl::run(const AlgorithmEntry &algorithm) {
 }
 
 void FlowMgr::Impl::runStage(std::string_view name, const std::function<void()> &work) {
+    runningStage = name;
     {
         const ScopedTimer timer(std::string(name), true);
         work();
