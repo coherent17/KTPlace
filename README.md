@@ -177,9 +177,9 @@ watch the cells move while the log streams below.
   short nets and long nets (their box spans over a tenth of the die).
 - **Heat maps** (D goes through them): how full each spot is, where the pins crowd, and how many nets
   want to pass. The legend shows the scale and the value under the cursor.
-- **Selection** panel: click a cell to see its size, place, fence and nets; click a net to mark it,
-  double-click it to zoom to it. Ctrl+click adds or removes cells, Ctrl+drag adds those in a box, and
-  Ctrl+E draws the nets of the selected cells.
+- **Selection** panel: the longest nets, until something is selected. Click a cell to see its size,
+  place, fence and nets; click a net to mark it, double-click it to zoom to it. Ctrl+click adds or
+  removes cells, Ctrl+drag adds those in a box, and Ctrl+E draws the nets of the selected cells.
 - **Settings** (Ctrl+,) is a form with every option of every algorithm, what it means and its default.
   What you change holds for the next runs, and Copy as Tcl gives the same settings as a script.
 - **Locate** (Ctrl+F) finds cells or nets by name or pattern (`a12*`, `*clk*`, `n?7`), selects them and
