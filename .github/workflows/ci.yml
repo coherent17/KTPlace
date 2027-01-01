@@ -203,8 +203,8 @@ jobs:
           if-no-files-found: ignore
 
   gui:
-    # Its own job, so the other Linux jobs never need the X11 headers. The tests
-    # need no display; the window itself opens in Xvfb.
+    # Its own job, so the others build what a plain `make` builds. The tests need
+    # no display; the window itself opens in Xvfb.
     name: Linux / GUI build and tests
     runs-on: ubuntu-latest
 
@@ -219,10 +219,6 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             g++ \
             libboost-test-dev \
-            libxcursor-dev \
-            libxi-dev \
-            libxinerama-dev \
-            libxrandr-dev \
             libgl1 \
             xvfb
 

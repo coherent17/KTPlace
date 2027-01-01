@@ -106,8 +106,6 @@ help:
 	@echo ""
 	@echo "Build variants:"
 	@echo "  make GUI=1        - Link the window in, for 'ktplace --gui'"
-	@echo "                      (needs the X11 headers: libxcursor-dev libxi-dev"
-	@echo "                      libxinerama-dev libxrandr-dev)"
 	@echo "  make STATIC=1     - build-static/bin/ktplace, glibc and libstdc++ linked in"
 	@echo "                      (cannot be combined with GUI=1)"
 	@echo ""

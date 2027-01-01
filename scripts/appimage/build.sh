@@ -3,7 +3,7 @@
 # arguments it opens the window; with arguments it is the ktplace command line.
 #
 # Usage: scripts/appimage/build.sh [output.AppImage]
-# Needs the X11 headers (as make GUI=1 does), wget and file.
+# Needs wget and file.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)

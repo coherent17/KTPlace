@@ -206,11 +206,10 @@ watch the cells move while the log streams below.
 | `layout_capture file.png` | save the view as an image |
 
 To try it without building anything, download the release's AppImage (see
-[Install a release](#install-a-release)). From source, `make GUI=1` links the window in. That needs the
-X11 headers; a plain `make` needs nothing of this, and its `--gui` says how to get the window.
+[Install a release](#install-a-release)). From source, `make GUI=1` links the window in and needs
+nothing more than a plain `make`, whose `--gui` only says how to get the window.
 
 ```sh
-sudo apt-get install libxcursor-dev libxi-dev libxinerama-dev libxrandr-dev   # Ubuntu, Debian
 make GUI=1      # build/bin/ktplace, with --gui
 make gui-test   # the GUI suite; it needs no display
 ktplace --gui [<input_dir>] [-w <dir>] [-tcl <file>]   # given a design, it starts placing it
@@ -305,15 +304,11 @@ python3 benchmark/fetch_benchmarks.py            # fetch what is missing, e.g. I
 
 ## Building from source
 
-The libraries (oneTBB, zlib and CImg; Dear ImGui and GLFW for the window) are git submodules
-under `third_party/` and are built into the binary, so clone with `--recurse-submodules`. All you need
-installed is:
-
-| tool | version |
-| --- | --- |
-| C++ compiler | g++ 13+, C++23 |
-| make | GNU make |
-| X11 headers | only for the optional GUI (`make GUI=1`), see [Desktop GUI](#desktop-gui) |
+All you need installed is a C++23 compiler (g++ 13 or newer) and GNU make, with or without the window.
+The libraries (oneTBB, zlib and CImg; Dear ImGui and GLFW for the window) are git submodules under
+`third_party/` and are built into the binary, so clone with `--recurse-submodules`. The first
+`make GUI=1` also fetches X.Org's repositories with the X11 headers that GLFW needs.
+Only the tests and the formatter need one package each, `libboost-test-dev` and `clang-format`.
 
 ```sh
 make            # builds build/bin/ktplace
