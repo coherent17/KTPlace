@@ -37,11 +37,14 @@ constexpr double zoomPerNotch = 1.25;
 constexpr double longestMove = 0.6;
 constexpr double shortestMove = 0.15;
 constexpr double restAfterInput = 0.15;
+constexpr double restBeforeRemembering = 0.8;
 constexpr double slowDraw = 18.0;
 constexpr double fastDraw = 7.0;
 constexpr std::size_t maxNetStride = 64;
 constexpr std::size_t maxNetsShownByPicking = 20000;
 constexpr float minLabelHeight = 13.0F;
+constexpr double leastToPoint = 3.0;
+constexpr float overviewSide = 150.0F;
 constexpr float scaleBarWidth = 130.0F;
 constexpr float footerInset = 20.0F;
 constexpr float footerHeight = 54.0F;
@@ -117,6 +120,37 @@ struct Shown {
     friend bool operator==(const Shown &, const Shown &) = default;
 };
 
+enum class Drag : std::uint8_t { None, Pan, ZoomBox, SelectBox, Ruler, Overview };
+
+struct Ruler {
+    Point from;
+    Point to;
+};
+
+struct View {
+    Camera camera;
+    bool isFitted = true;
+
+    friend bool operator==(const View &a, const View &b) {
+        return a.isFitted == b.isFitted && (a.isFitted || a.camera == b.camera);
+    }
+};
+
+struct Overview {
+    ImRect area;
+    Point origin;
+    double scale = 1.0;
+
+    [[nodiscard]] ImVec2 getOnWindow(const Point &place) const {
+        return {area.Min.x + static_cast<float>((place.x - origin.x) * scale),
+                area.Max.y - static_cast<float>((place.y - origin.y) * scale)};
+    }
+    [[nodiscard]] Point getPlace(const ImVec2 &onWindow) const {
+        return Point(origin.x + (onWindow.x - area.Min.x) / scale,
+                     origin.y + (area.Max.y - onWindow.y) / scale);
+    }
+};
+
 void drawNote(ImDrawList &canvas, const ImVec2 &start, const ImVec2 &end) {
     const float inset = getPixels(7.0F);
     canvas.AddRectFilled(ImVec2(start.x - inset, start.y - inset),
@@ -163,7 +197,9 @@ public:
     }
     void zoomFit() {
         isFitted = true;
+        lastInput = ImGui::GetTime();
     }
+    void stepView(int step);
     [[nodiscard]] BBox getSelectedBounds() const;
     std::size_t showConnectivity();
     [[nodiscard]] bool isMoving() const;
@@ -179,6 +215,8 @@ public:
     LayoutStyle style;
     std::optional<Point> cursorPlace;
     double drawMilliseconds = 0.0;
+    std::vector<Ruler> rulers;
+    bool isMeasuring = false;
 
 private:
     [[nodiscard]] Point getMiddle() const {
@@ -188,6 +226,13 @@ private:
         return camera.getPlace(Point(onWindow.x - corner.x, size.y - (onWindow.y - corner.y)),
                                getMiddle());
     }
+    [[nodiscard]] BBox getWindowArea() const {
+        return BBox(getPlace(ImVec2(corner.x, corner.y + size.y)),
+                    getPlace(ImVec2(corner.x + size.x, corner.y)));
+    }
+    [[nodiscard]] BBox getDraggedBox() const;
+    [[nodiscard]] std::vector<std::uint32_t> getCellsIn(const BBox &area) const;
+    [[nodiscard]] std::optional<Overview> getOverview() const;
     [[nodiscard]] double getProgress() const;
     [[nodiscard]] Motion getMotion(double progress) const;
     [[nodiscard]] std::optional<std::uint32_t> getCellAt(const Point &place) const;
@@ -195,8 +240,12 @@ private:
 
     void aimAt(const BBox &area);
     void zoomAt(double factor, const Point &anchor);
+    void rememberView();
     void handleMouse();
     void handleClick(const ImVec2 &mouse);
+    [[nodiscard]] Drag chooseDrag() const;
+    void followDrag();
+    void endDrag();
     void redraw();
     void updateRenderer();
     void drawLabels(ImDrawList &canvas) const;
@@ -204,6 +253,10 @@ private:
     void drawLegend(ImDrawList &canvas) const;
     void drawScaleBar(ImDrawList &canvas) const;
     void drawCursorPlace(ImDrawList &canvas) const;
+    void drawPointedCell(ImDrawList &canvas) const;
+    void drawRuler(ImDrawList &canvas, const Ruler &ruler) const;
+    void drawOverview(ImDrawList &canvas, const Overview &overview) const;
+    void drawMouseTool(ImDrawList &canvas) const;
 
     std::unique_ptr<LayoutRenderer> renderer;
     std::vector<std::uint32_t> largeCells;
@@ -217,7 +270,10 @@ private:
     bool isFitted = true;
     ImVec2 corner;
     ImVec2 size;
-    std::optional<ImVec2> boxStart;
+    std::vector<View> views;
+    std::size_t viewAt = 0;
+    Drag drag = Drag::None;
+    ImVec2 dragStart;
     Shown shown;
     CanvasTexture texture;
     std::shared_ptr<const HeatMap> heatMap;
@@ -253,6 +309,8 @@ void LayoutView::Impl::show(std::shared_ptr<const LayoutFrame> next, bool isSmoo
         selection.clear();
         largeCells.clear();
         heatFrame.reset();
+        rulers.clear();
+        views.clear();
         moveTime = 0.0;
         zoomFit();
         if (next->isDrawable()) {
@@ -371,6 +429,128 @@ void LayoutView::Impl::handleClick(const ImVec2 &mouse) {
     }
 }
 
+void LayoutView::Impl::rememberView() {
+    const View view{.camera = camera, .isFitted = isFitted};
+    if (views.empty()) {
+        views = {view};
+        viewAt = 0;
+    } else if (views[viewAt] != view) {
+        views.resize(viewAt + 1);
+        views.push_back(view);
+        ++viewAt;
+    }
+}
+
+void LayoutView::Impl::stepView(int step) {
+    if (!frame->isDrawable()) {
+        return;
+    }
+    rememberView();
+    const auto last = static_cast<std::ptrdiff_t>(views.size()) - 1;
+    viewAt = static_cast<std::size_t>(
+        std::clamp<std::ptrdiff_t>(static_cast<std::ptrdiff_t>(viewAt) + step, 0, last));
+    camera = views[viewAt].camera;
+    isFitted = views[viewAt].isFitted;
+    lastInput = ImGui::GetTime();
+}
+
+BBox LayoutView::Impl::getDraggedBox() const {
+    BBox box = BBox::getEmpty();
+    box.extend(getPlace(dragStart));
+    box.extend(getPlace(ImGui::GetIO().MousePos));
+    return box;
+}
+
+std::vector<std::uint32_t> LayoutView::Impl::getCellsIn(const BBox &area) const {
+    std::vector<std::uint32_t> inside;
+    for (std::uint32_t c = 0; c < frame->x.size(); ++c) {
+        const BBox box = frame->getCellBounds(c);
+        if (area.contains(box.lowerLeft) && area.contains(box.upperRight) &&
+            style[getLayerOf(frame->geometry->kind[c])].isShown) {
+            inside.push_back(c);
+        }
+    }
+    return inside;
+}
+
+std::optional<Overview> LayoutView::Impl::getOverview() const {
+    const BBox &die = frame->geometry->die;
+    const BBox window = getWindowArea();
+    if (window.contains(die.lowerLeft) && window.contains(die.upperRight)) {
+        return std::nullopt;
+    }
+    const double scale = getPixels(overviewSide) / std::max(die.getWidth(), die.getHeight());
+    const ImVec2 end(corner.x + size.x - getPixels(footerInset),
+                     corner.y + size.y - getPixels(footerInset) - ImGui::GetFrameHeight());
+    return Overview{.area = ImRect(ImVec2(end.x - static_cast<float>(die.getWidth() * scale),
+                                          end.y - static_cast<float>(die.getHeight() * scale)),
+                                   end),
+                    .origin = die.lowerLeft,
+                    .scale = scale};
+}
+
+Drag LayoutView::Impl::chooseDrag() const {
+    const ImGuiIO &io = ImGui::GetIO();
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        return ImGui::IsMouseDown(ImGuiMouseButton_Middle) ? Drag::Pan : Drag::None;
+    }
+    if (const std::optional<Overview> overview = getOverview();
+        overview && overview->area.Contains(io.MousePos)) {
+        return Drag::Overview;
+    }
+    if (isMeasuring) {
+        return Drag::Ruler;
+    }
+    if (io.KeyShift) {
+        return Drag::ZoomBox;
+    }
+    return io.KeyCtrl ? Drag::SelectBox : Drag::Pan;
+}
+
+void LayoutView::Impl::followDrag() {
+    const ImGuiIO &io = ImGui::GetIO();
+    const bool hasMoved = io.MouseDelta.x != 0.0F || io.MouseDelta.y != 0.0F;
+    if (drag == Drag::Ruler) {
+        Point &end = rulers.back().to;
+        const Point &start = rulers.back().from;
+        end = getPlace(io.MousePos);
+        if (io.KeyShift) {
+            const bool isFlat = std::abs(end.x - start.x) > std::abs(end.y - start.y);
+            end = isFlat ? Point(end.x, start.y) : Point(start.x, end.y);
+        }
+    } else if (drag == Drag::Overview) {
+        if (const std::optional<Overview> overview = getOverview()) {
+            camera.center = overview->getPlace(io.MousePos);
+            isFitted = false;
+            lastInput = ImGui::GetTime();
+        }
+    } else if (drag == Drag::Pan && hasMoved &&
+               (ImGui::IsMouseDragging(ImGuiMouseButton_Left, 4.0F) ||
+                ImGui::IsMouseDragging(ImGuiMouseButton_Middle, 1.0F))) {
+        camera.center = Point(camera.center.x - io.MouseDelta.x / camera.scale,
+                              camera.center.y + io.MouseDelta.y / camera.scale);
+        isFitted = false;
+        lastInput = ImGui::GetTime();
+    }
+}
+
+void LayoutView::Impl::endDrag() {
+    const ImGuiIO &io = ImGui::GetIO();
+    const bool isClick = io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] < 16.0F;
+    if (!ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+        return;
+    }
+    if (drag == Drag::Ruler && isClick) {
+        rulers.pop_back();
+    } else if ((drag == Drag::Pan || drag == Drag::SelectBox) && isClick) {
+        handleClick(io.MousePos);
+    } else if (drag == Drag::SelectBox) {
+        selection.addCells(getCellsIn(getDraggedBox()));
+    } else if (drag == Drag::ZoomBox && !isClick) {
+        zoomTo(getDraggedBox());
+    }
+}
+
 void LayoutView::Impl::handleMouse() {
     const ImGuiIO &io = ImGui::GetIO();
     const bool isHovered = ImGui::IsItemHovered();
@@ -378,33 +558,21 @@ void LayoutView::Impl::handleMouse() {
     if (isHovered && io.MouseWheel != 0.0F) {
         zoomAt(std::pow(zoomPerNotch, io.MouseWheel), getPlace(io.MousePos));
     }
-    if (ImGui::IsItemActivated() && io.KeyShift && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-        boxStart = io.MousePos;
-    }
-    if (boxStart) {
-        if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
-            BBox area = BBox::getEmpty();
-            area.extend(getPlace(*boxStart));
-            area.extend(getPlace(io.MousePos));
-            if (std::abs(io.MousePos.x - boxStart->x) > 5.0F) {
-                zoomTo(area);
-            }
-            boxStart.reset();
+    if (ImGui::IsItemActivated()) {
+        drag = chooseDrag();
+        dragStart = io.MousePos;
+        if (drag == Drag::Ruler) {
+            const Point start = getPlace(dragStart);
+            rulers.push_back({.from = start, .to = start});
         }
-        return;
     }
-    const bool isPanning =
-        ImGui::IsItemActive() && (ImGui::IsMouseDragging(ImGuiMouseButton_Left, 4.0F) ||
-                                  ImGui::IsMouseDragging(ImGuiMouseButton_Middle, 1.0F));
-    if (isPanning && (io.MouseDelta.x != 0.0F || io.MouseDelta.y != 0.0F)) {
-        camera.center = Point(camera.center.x - io.MouseDelta.x / camera.scale,
-                              camera.center.y + io.MouseDelta.y / camera.scale);
-        isFitted = false;
-        lastInput = ImGui::GetTime();
-    }
-    if (ImGui::IsItemDeactivated() && ImGui::IsMouseReleased(ImGuiMouseButton_Left) &&
-        io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] < 16.0F) {
-        handleClick(io.MousePos);
+    if (ImGui::IsItemActive()) {
+        followDrag();
+    } else if (drag != Drag::None) {
+        endDrag();
+        drag = Drag::None;
+    } else if (isMeasuring && takeEscape()) {
+        isMeasuring = false;
     }
 }
 
@@ -474,9 +642,7 @@ void LayoutView::Impl::drawLabel(ImDrawList &canvas, std::uint32_t cell) const {
 
 void LayoutView::Impl::drawLabels(ImDrawList &canvas) const {
     const LayoutGeometry &geometry = *frame->geometry;
-    const Point first = getPlace(ImVec2(corner.x, corner.y + size.y));
-    const Point last = getPlace(ImVec2(corner.x + size.x, corner.y));
-    const BBox window(first, last);
+    const BBox window = getWindowArea();
     for (const std::uint32_t c : largeCells) {
         if (style[getLayerOf(geometry.kind[c])].isShown &&
             frame->getCellBounds(c).isOverlapping(window)) {
@@ -488,9 +654,8 @@ void LayoutView::Impl::drawLabels(ImDrawList &canvas) const {
         return;
     }
     for (std::uint32_t c = 0; c < frame->x.size(); ++c) {
-        if (frame->x[c] < last.x && frame->x[c] + geometry.width[c] > first.x &&
-            frame->y[c] < last.y && frame->y[c] + geometry.height[c] > first.y &&
-            geometry.kind[c] == CellKind::Movable) {
+        if (geometry.kind[c] == CellKind::Movable &&
+            frame->getCellBounds(c).isOverlapping(window)) {
             drawLabel(canvas, c);
         }
     }
@@ -555,6 +720,102 @@ void LayoutView::Impl::drawCursorPlace(ImDrawList &canvas) const {
     canvas.AddText(start, getPaint(Theme::muted), words.c_str());
 }
 
+void LayoutView::Impl::drawPointedCell(ImDrawList &canvas) const {
+    if (frame->geometry->typicalWidth * camera.scale < leastToPoint || moveTime > 0.0) {
+        return;
+    }
+    const std::optional<std::uint32_t> cell = getCellAt(*cursorPlace);
+    if (!cell) {
+        return;
+    }
+    const BBox box = frame->getCellBounds(*cell);
+    const ImVec2 from = getOnWindow(Point(box.lowerLeft.x, box.upperRight.y));
+    const ImVec2 to = getOnWindow(Point(box.upperRight.x, box.lowerLeft.y));
+    canvas.AddRect(from, to, getPaint(Theme::text), 0.0F, 0, getPixels(1.5F));
+    const std::string words = std::format("{}   {:g} \u00d7 {:g}", frame->geometry->name[*cell],
+                                          box.getWidth(), box.getHeight());
+    const float inset = getPixels(footerInset);
+    const float line = ImGui::GetFontSize();
+    const ImVec2 start(std::max(corner.x + inset, from.x + getPixels(7.0F)),
+                       std::max(corner.y + inset, from.y - line - getPixels(11.0F)));
+    drawNote(canvas, start, ImVec2(start.x + getTextWidth(words), start.y + line));
+    canvas.AddText(start, getPaint(Theme::text), words.c_str());
+}
+
+void LayoutView::Impl::drawRuler(ImDrawList &canvas, const Ruler &ruler) const {
+    const ImVec2 from = getOnWindow(ruler.from);
+    const ImVec2 to = getOnWindow(ruler.to);
+    const ImVec2 along(to.x - from.x, to.y - from.y);
+    const float length = std::hypot(along.x, along.y);
+    if (length < 1.0F) {
+        return;
+    }
+    const float reach = getPixels(5.0F) / length;
+    const ImVec2 across(-along.y * reach, along.x * reach);
+    const ImU32 color = getPaint(Theme::warning);
+    const float width = getPixels(1.5F);
+    canvas.AddLine(from, to, color, width);
+    for (const ImVec2 &end : {from, to}) {
+        canvas.AddLine(ImVec2(end.x - across.x, end.y - across.y),
+                       ImVec2(end.x + across.x, end.y + across.y), color, width);
+    }
+    const double right = std::abs(ruler.to.x - ruler.from.x);
+    const double up = std::abs(ruler.to.y - ruler.from.y);
+    std::string words = std::format("{:.1f}", std::hypot(right, up));
+    if (right > 0.0 && up > 0.0) {
+        words += std::format("   ({:.1f}, {:.1f})", right, up);
+    }
+    const ImVec2 middle(0.5F * (from.x + to.x), 0.5F * (from.y + to.y));
+    const ImVec2 start(middle.x - 0.5F * getTextWidth(words),
+                       middle.y - ImGui::GetFontSize() - getPixels(12.0F));
+    drawNote(canvas, start, ImVec2(start.x + getTextWidth(words), start.y + ImGui::GetFontSize()));
+    canvas.AddText(start, color, words.c_str());
+}
+
+void LayoutView::Impl::drawOverview(ImDrawList &canvas, const Overview &overview) const {
+    const LayoutGeometry &geometry = *frame->geometry;
+    const ImRect &area = overview.area;
+    drawNote(canvas, area.Min, area.Max);
+    canvas.AddRectFilled(area.Min, area.Max, getPaint(Theme::text, 0.07F));
+    for (const std::uint32_t c : largeCells) {
+        const BBox box = frame->getCellBounds(c);
+        const ImVec2 from = overview.getOnWindow(Point(box.lowerLeft.x, box.upperRight.y));
+        const ImVec2 to = overview.getOnWindow(Point(box.upperRight.x, box.lowerLeft.y));
+        const Layer layer = getLayerOf(geometry.kind[c]);
+        if (to.x - from.x > 1.0F && to.y - from.y > 1.0F && style[layer].isShown) {
+            Color fill = style[layer].color;
+            fill.alpha = 0.5F;
+            canvas.AddRectFilled(from, to, getPaintOf(fill));
+        }
+    }
+    const BBox window = getWindowArea();
+    ImRect shownArea(overview.getOnWindow(Point(window.lowerLeft.x, window.upperRight.y)),
+                     overview.getOnWindow(Point(window.upperRight.x, window.lowerLeft.y)));
+    const float least = getPixels(8.0F);
+    shownArea.Expand(ImVec2(std::max(0.0F, 0.5F * (least - shownArea.GetWidth())),
+                            std::max(0.0F, 0.5F * (least - shownArea.GetHeight()))));
+    canvas.PushClipRect(area.Min, area.Max, true);
+    canvas.AddRectFilled(shownArea.Min, shownArea.Max, getPaint(Theme::accent, 0.2F));
+    canvas.AddRect(shownArea.Min, shownArea.Max, getPaint(Theme::accent), 0.0F, 0, getPixels(1.5F));
+    canvas.PopClipRect();
+}
+
+void LayoutView::Impl::drawMouseTool(ImDrawList &canvas) const {
+    const ImVec2 mouse = ImGui::GetMousePos();
+    if (drag == Drag::ZoomBox || drag == Drag::SelectBox) {
+        const ImVec4 color =
+            drag == Drag::ZoomBox
+                ? Theme::accent
+                : ImGui::ColorConvertU32ToFloat4(getPaintOf(style[Layer::Selection].color));
+        canvas.AddRectFilled(dragStart, mouse, getPaint(color, 0.15F));
+        canvas.AddRect(dragStart, mouse, getPaint(color));
+    } else if (isMeasuring && cursorPlace) {
+        const ImU32 color = getPaint(Theme::warning, 0.35F);
+        canvas.AddLine(ImVec2(corner.x, mouse.y), ImVec2(corner.x + size.x, mouse.y), color);
+        canvas.AddLine(ImVec2(mouse.x, corner.y), ImVec2(mouse.x, corner.y + size.y), color);
+    }
+}
+
 void LayoutView::Impl::draw() {
     corner = ImGui::GetCursorScreenPos();
     size = ImGui::GetContentRegionAvail();
@@ -572,6 +833,9 @@ void LayoutView::Impl::draw() {
     if (isFitted) {
         aimAt(frame->geometry->die);
     }
+    if (drag == Drag::None && ImGui::GetTime() - lastInput > restBeforeRemembering) {
+        rememberView();
+    }
     redraw();
     ImDrawList &canvas = *ImGui::GetWindowDrawList();
     const ImVec2 end(corner.x + size.x, corner.y + size.y);
@@ -581,18 +845,24 @@ void LayoutView::Impl::draw() {
     if (moveTime <= 0.0) {
         drawLabels(canvas);
     }
+    for (const Ruler &ruler : rulers) {
+        drawRuler(canvas, ruler);
+    }
+    if (cursorPlace && drag == Drag::None) {
+        drawPointedCell(canvas);
+    }
+    drawMouseTool(canvas);
     if (style.heat != Heat::None) {
         drawLegend(canvas);
+    }
+    if (const std::optional<Overview> overview = getOverview()) {
+        drawOverview(canvas, *overview);
     }
     if (size.x > getPixels(leastForNotes)) {
         drawScaleBar(canvas);
         if (cursorPlace) {
             drawCursorPlace(canvas);
         }
-    }
-    if (boxStart) {
-        canvas.AddRectFilled(*boxStart, ImGui::GetMousePos(), getPaint(Theme::accent, 0.15F));
-        canvas.AddRect(*boxStart, ImGui::GetMousePos(), getPaint(Theme::accent));
     }
     canvas.PopClipRect();
 }
@@ -667,6 +937,26 @@ bool LayoutView::zoomToSelection() {
 
 void LayoutView::zoomBy(double factor) {
     pImpl->zoomBy(factor);
+}
+
+void LayoutView::stepView(int step) {
+    pImpl->stepView(step);
+}
+
+void LayoutView::toggleMeasuring() {
+    pImpl->isMeasuring = !pImpl->isMeasuring;
+}
+
+void LayoutView::clearRulers() {
+    pImpl->rulers.clear();
+}
+
+bool LayoutView::isMeasuring() const {
+    return pImpl->isMeasuring;
+}
+
+std::size_t LayoutView::getNumRulers() const {
+    return pImpl->rulers.size();
 }
 
 void LayoutView::draw() {

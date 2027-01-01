@@ -33,6 +33,11 @@ public:
     void zoomTo(const BBox &area);
     bool zoomToSelection();
     void zoomBy(double factor);
+    void stepView(int step);
+    void toggleMeasuring();
+    void clearRulers();
+    [[nodiscard]] bool isMeasuring() const;
+    [[nodiscard]] std::size_t getNumRulers() const;
 
     void draw();
     [[nodiscard]] bool isMoving() const;

@@ -59,12 +59,10 @@ constexpr auto stepButtons = std::to_array<std::pair<const char *, const char *>
     {"Detailed placement", "Detailed"},
 });
 
-constexpr std::array canvasTools{"Zoom to the whole chip",
-                                 "Zoom in",
-                                 "Zoom out",
-                                 "Locate cells and nets",
-                                 "Show or hide the nets",
-                                 "Show the next heat map"};
+constexpr std::array canvasTools{
+    "Zoom to the whole chip", "Zoom in",           "Zoom out",
+    "Locate cells and nets",  "Measure distances", "Show or hide the nets",
+    "Show the next heat map"};
 
 constexpr std::array canvasMenu{"Show connectivity",        "Hide connectivity",
                                 "Zoom to the selection",    "Zoom to the whole chip",
@@ -272,6 +270,14 @@ std::vector<Command> MainWindow::Impl::getCommands() {
         {"Zoom in", ImGuiKey_Equal, Icon::Plus, onView(&LayoutView::zoomBy, zoomStep), whenShown},
         {"Zoom out", ImGuiKey_Minus, Icon::Minus, onView(&LayoutView::zoomBy, 1.0 / zoomStep),
          whenShown},
+        {"Previous view", ImGuiMod_Alt | ImGuiKey_LeftArrow, Icon::EarlierView,
+         onView(&LayoutView::stepView, -1), whenShown},
+        {"Next view", ImGuiMod_Alt | ImGuiKey_RightArrow, Icon::LaterView,
+         onView(&LayoutView::stepView, 1), whenShown},
+        {"Measure distances", ImGuiKey_M, Icon::Ruler, onView(&LayoutView::toggleMeasuring),
+         whenShown, onView(&LayoutView::isMeasuring)},
+        {"Clear the rulers", shift | ImGuiKey_M, Icon::Erase, onView(&LayoutView::clearRulers),
+         onView(&LayoutView::getNumRulers)},
         {"Show or hide the nets", ImGuiKey_N, Icon::Nets, call(&Impl::toggleNets), whenShown,
          call(&Impl::showsNets)},
         {"Show the next heat map", ImGuiKey_D, Icon::Demand, call(&Impl::showNextHeat), whenShown,

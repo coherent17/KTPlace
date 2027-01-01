@@ -216,7 +216,7 @@ public:
         ImGuiIO &io = ImGui::GetIO();
         const int modifiers = chord & ImGuiMod_Mask_;
         for (const bool isDown : {true, false}) {
-            for (const ImGuiKey modifier : {ImGuiMod_Ctrl, ImGuiMod_Shift}) {
+            for (const ImGuiKey modifier : {ImGuiMod_Ctrl, ImGuiMod_Shift, ImGuiMod_Alt}) {
                 if ((modifiers & modifier) != 0) {
                     io.AddKeyEvent(modifier, isDown);
                 }
@@ -537,6 +537,49 @@ BOOST_AUTO_TEST_CASE(the_mouse_moves_and_zooms_the_view) {
     session.drag(corner, view.getOnWindow(Point(18.0, 0.0)), ImGuiMod_Shift);
     BOOST_TEST(std::abs(view.getOnWindow(Point(14.0, 3.0)).x - middle.x) < 0.1F * getUnit());
     BOOST_TEST(session.getSelected().empty());
+}
+
+BOOST_AUTO_TEST_CASE(views_can_be_gone_back_to) {
+    Session session("views");
+    session.open();
+    const LayoutView &view = session.getView();
+    const auto getMiddle = [&view] {
+        return view.getOnWindow(Point(20.0, 4.0)).x;
+    };
+    const auto rest = [&session] {
+        session.draw(20);
+    };
+    rest();
+    const float whole = getMiddle();
+    session.drag(view.getOnWindow(Point(0.0, 6.0)), view.getOnWindow(Point(8.0, 0.0)),
+                 ImGuiMod_Shift);
+    rest();
+    const float left = getMiddle();
+    BOOST_TEST(left != whole);
+    session.press(ImGuiMod_Alt | ImGuiKey_LeftArrow);
+    BOOST_TEST(getMiddle() == whole);
+    session.press(ImGuiMod_Alt | ImGuiKey_RightArrow);
+    BOOST_TEST(getMiddle() == left);
+}
+
+BOOST_AUTO_TEST_CASE(a_box_selects_cells_and_a_ruler_measures) {
+    Session session("box");
+    session.open();
+    const LayoutView &view = session.getView();
+    const ImVec2 from = view.getOnWindow(Point(1.5, 3.0));
+    const ImVec2 to = view.getOnWindow(Point(18.5, -0.5));
+    session.drag(from, to, ImGuiMod_Ctrl);
+    BOOST_TEST(session.getSelected() == (Ids{1, 2, 3, 4}));
+
+    session.press(ImGuiKey_M);
+    BOOST_TEST(view.isMeasuring());
+    session.drag(from, to);
+    BOOST_TEST(view.getNumRulers() == 1U);
+    BOOST_TEST(view.getOnWindow(Point(1.5, 3.0)).x == from.x);
+    session.press(ImGuiKey_Escape);
+    BOOST_TEST(!view.isMeasuring());
+    session.press(ImGuiMod_Shift | ImGuiKey_M);
+    BOOST_TEST(view.getNumRulers() == 0U);
 }
 
 BOOST_AUTO_TEST_CASE(single_keys_work_except_while_typing) {

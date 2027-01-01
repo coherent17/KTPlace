@@ -178,13 +178,15 @@ watch the cells move while the log streams below.
 - **Heat maps** (D goes through them): how full each spot is, where the pins crowd, and how many nets
   want to pass. The legend shows the scale and the value under the cursor.
 - **Selection** panel: click a cell to see its size, place, fence and nets; click a net to mark it,
-  double-click it to zoom to it. Ctrl+click adds or removes cells, Ctrl+E draws the nets of the
-  selected cells.
+  double-click it to zoom to it. Ctrl+click adds or removes cells, Ctrl+drag adds those in a box, and
+  Ctrl+E draws the nets of the selected cells.
 - **Settings** (Ctrl+,) is a form with every option of every algorithm, what it means and its default.
   What you change holds for the next runs, and Copy as Tcl gives the same settings as a script.
 - **Locate** (Ctrl+F) finds cells or nets by name or pattern (`a12*`, `*clk*`, `n?7`), selects them and
   zooms to them.
-- Drag moves the view, the wheel zooms at the cursor, Shift+drag zooms to a box, F fits the chip.
+- Drag moves the view, the wheel zooms at the cursor, Shift+drag zooms to a box, F fits the chip, and
+  Alt+Left and Alt+Right go back and forth between views. Zoomed in, a small map of the chip shows
+  where you are and takes you elsewhere; M measures distances.
   **Ctrl+K** searches all commands, and F1 lists the keys. Drag the edge of a panel to resize it, or
   hide it with the buttons at the top right; the window remembers both.
 - The **Tcl console** next to the log runs every command of the flow, and these for the view:
