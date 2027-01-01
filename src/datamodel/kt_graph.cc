@@ -129,4 +129,20 @@ PinsByCell::PinsByCell(const Graph &graph)
     }
 }
 
+NetsByCell::NetsByCell(const Graph &graph) {
+    firstOfCell.reserve(graph.getNumCells() + 1);
+    nets.reserve(graph.getNumPins());
+    const PinsByCell pinsByCell(graph);
+    for (std::size_t cell = 0; cell < graph.getNumCells(); ++cell) {
+        for (const std::uint32_t id : pinsByCell.getPinIds(cell)) {
+            const Pin &pin = graph.getPin(id);
+            if (nets.size() == firstOfCell.back() || nets.back().netId != pin.netId) {
+                nets.push_back({.netId = pin.netId});
+            }
+            nets.back().pins.extend(pin.offset);
+        }
+        firstOfCell.push_back(nets.size());
+    }
+}
+
 }  // namespace ktplace

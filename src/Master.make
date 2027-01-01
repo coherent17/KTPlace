@@ -224,7 +224,8 @@ TEST_LIBS := -lboost_unit_test_framework$(if $(EXE),-mt)
 
 TEST_SRCS := datamodel/test/test_datamodel.cc datamodel/test/test_constraint.cc io/test/test_io.cc \
              test/test_flow.cc test/test_option.cc util/test/test_util.cc visualization/test/test_viz.cc \
-             detailPlacer/fastdp/test/test_fastdp.cc globalPlacer/ntuplace1/test/test_ntuplace1.cc \
+             detailPlacer/fastdp/test/test_fastdp.cc detailPlacer/abcdplace/test/test_abcdplace.cc \
+             globalPlacer/ntuplace1/test/test_ntuplace1.cc \
              globalPlacer/simpl/test/test_simpl.cc globalPlacer/kraftwerk2/test/test_kraftwerk2.cc \
              globalPlacer/eplace/test/test_eplace.cc geometry/test/test_geometry.cc solver/test/test_solver.cc tcl/test/test_tcl.cc \
              legalizer/abacus/test/test_abacus.cc legalizer/tetris/test/test_tetris.cc \

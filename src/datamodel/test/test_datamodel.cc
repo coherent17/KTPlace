@@ -73,6 +73,18 @@ BOOST_AUTO_TEST_CASE(net_and_cell_pin_lists_are_consistent) {
     BOOST_TEST(db.getGraph().getFirstPin(db.getNetId("n0")) == pin);
 }
 
+BOOST_AUTO_TEST_CASE(a_net_is_listed_once_for_a_cell_with_two_pins_on_it) {
+    ktDM db;
+    db.addCell("a", 4.0, 1.0);
+    db.addNet("n");
+    db.addPin("a", "n", Point(1.0, 0.0));
+    db.addPin("a", "n", Point(3.0, 1.0));
+    const NetsByCell netsByCell(db.getGraph());
+    const auto nets = netsByCell.getNets(0);
+    BOOST_REQUIRE(nets.size() == 1);
+    BOOST_TEST((nets[0].pins == BBox(Point(1.0, 0.0), Point(3.0, 1.0))));
+}
+
 BOOST_AUTO_TEST_CASE(rejects_pins_on_unknown_vertices) {
     ktDM db;
     addCell(db, "c0", 1.0, 1.0);
@@ -208,6 +220,27 @@ BOOST_AUTO_TEST_CASE(fenced_rows_label_each_piece_with_its_region) {
     BOOST_TEST(rows[0].subrows[1].x.end == 50.0);
     BOOST_TEST(rows[0].subrows[1].region == id);
     BOOST_TEST(rows[0].subrows[2].region == noRegion);
+}
+
+BOOST_AUTO_TEST_CASE(row_segments_hold_the_cells_between_the_obstacles) {
+    ktDM db;
+    db.addSubrow(db.addRow(0.0, 10.0, 1.0, 1.0), 0.0, 30.0);
+    db.addSubrow(db.addRow(10.0, 10.0, 1.0, 1.0), 0.0, 30.0);
+    const auto add = [&db](const char *name, double x, double y) {
+        db.setCellPosition(db.addCell(name, 2.0, 10.0), Point(x, y));
+        return static_cast<std::uint32_t>(db.getCellId(name));
+    };
+    db.setCellFixed(add("fixed", 10.0, 0.0), true);
+    const std::uint32_t right = add("right", 20.0, 0.0);
+    const std::uint32_t left = add("left", 14.0, 0.0);
+    (void)add("offRow", 4.0, 5.0);
+    const std::vector<RowSegment> segments = db.getRowSegments();
+    BOOST_REQUIRE(segments.size() == 5);
+    BOOST_TEST((segments[1].x == Interval(6.0, 10.0)));
+    BOOST_TEST((segments[2].x == Interval(12.0, 30.0)));
+    BOOST_TEST((segments[2].cells == std::vector{left, right}));
+    BOOST_TEST(segments[3].y == 10.0);
+    BOOST_TEST(segments[3].cells.empty());
 }
 
 BOOST_AUTO_TEST_CASE(cells_and_nets_are_found_by_name_and_by_pattern) {

@@ -356,6 +356,7 @@ BOOST_AUTO_TEST_CASE(a_script_with_steps_is_the_flow) {
                           << "set gp [report_hpwl]\n"
                           << "legalize_placement\n"
                           << "detail_place\n"
+                          << "detail_place abcdplace\n"
                           << "write_placement {" << dir.getStr() << "/mine.pl}\n";
     kt_option opt = getOptionsFor(dir, "");
     opt.tclFile = script.string();
