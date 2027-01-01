@@ -28,13 +28,14 @@ enum class Component : std::uint8_t {
     Tetris,
     RippleLg,
     FastDp,
+    Abcdplace,
     Visualizer,
     Flow
 };
 
-inline constexpr std::array<std::string_view, 11> componentNames{
-    "cluster", "simpl",    "ntuplace1", "kraftwerk2", "eplace", "abacus",
-    "tetris",  "ripplelg", "fastdp",    "visualizer", "flow"};
+inline constexpr std::array<std::string_view, 12> componentNames{
+    "cluster", "simpl",    "ntuplace1", "kraftwerk2", "eplace",     "abacus",
+    "tetris",  "ripplelg", "fastdp",    "abcdplace",  "visualizer", "flow"};
 
 static_assert(componentNames.size() == std::to_underlying(Component::Flow) + 1);
 
@@ -223,14 +224,19 @@ struct FlowOptions {
                                                                    "kraftwerk2"};
     static constexpr std::array<std::string_view, 3> legalizers{"abacus", "tetris", "ripplelg"};
 
+    static constexpr std::array<std::string_view, 2> detailedPlacers{"fastdp", "abcdplace"};
+
     std::string algorithm = "eplace";
     std::string legalizer = "abacus";
+    std::string detailedPlacer = "fastdp";
     std::size_t macroRows = 3;
 
     static constexpr auto getConfigurableOptions() {
         return std::tuple{
             option("algorithm", &FlowOptions::algorithm, "the global placer", globalPlacers),
             option("legalizer", &FlowOptions::legalizer, "the legalizer", legalizers),
+            option("detailed_placer", &FlowOptions::detailedPlacer, "the detailed placer",
+                   detailedPlacers),
             option("macro_rows", &FlowOptions::macroRows,
                    "movable cells of more rows are macros: they are legalized first, and the "
                    "other cells are placed again around them"),

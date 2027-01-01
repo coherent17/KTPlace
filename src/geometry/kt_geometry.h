@@ -103,6 +103,11 @@ struct BBox {
             Point(std::min(upperRight.x, o.upperRight.x), std::min(upperRight.y, o.upperRight.y)));
     }
 
+    [[nodiscard]] constexpr BBox getShifted(const Point &by) const noexcept {
+        return BBox(Point(lowerLeft.x + by.x, lowerLeft.y + by.y),
+                    Point(upperRight.x + by.x, upperRight.y + by.y));
+    }
+
     constexpr void extend(double x, double y) noexcept {
         lowerLeft.x = std::min(lowerLeft.x, x);
         lowerLeft.y = std::min(lowerLeft.y, y);
