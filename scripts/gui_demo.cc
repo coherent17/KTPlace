@@ -264,12 +264,14 @@ void play(MainWindow &main, Recorder &recorder) {
     recorder.press(ImGuiKey_F);
     recorder.hidePointer();
 
-    recorder.caption = "Ctrl+K finds every command: the routing demand";
+    recorder.caption = "Ctrl+K finds every command: cell density, pin density, routing demand";
     recorder.press(ImGuiMod_Ctrl | ImGuiKey_K);
     recorder.play(1.0);
-    recorder.type("demand");
-    recorder.play(2.2);
-    recorder.press(ImGuiKey_D);
+    recorder.type("heat");
+    while (view.getStyle().heat != Heat::None) {
+        recorder.play(1.4);
+        recorder.press(ImGuiKey_D);
+    }
 
     recorder.caption = "Every step is a Tcl command; Tab completes it";
     recorder.press(ImGuiMod_Ctrl | ImGuiKey_T);

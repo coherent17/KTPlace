@@ -286,16 +286,6 @@ private:
     }
 };
 
-void measureStatistics(RoutingDemand &map) {
-    std::vector<float> sorted = map.demand;
-    const auto rank = sorted.begin() + static_cast<std::ptrdiff_t>((sorted.size() - 1) * 99 / 100);
-    std::ranges::nth_element(sorted, rank);
-    map.p99 = *rank;
-    map.peak = std::ranges::max(map.demand);
-    map.mean = static_cast<float>(std::accumulate(map.demand.begin(), map.demand.end(), 0.0) /
-                                  static_cast<double>(map.demand.size()));
-}
-
 }  // namespace
 
 std::size_t ktDM::addCell(std::string_view name, double width, double height, bool isTerminal) {
@@ -733,10 +723,8 @@ BBox NetlistPins::getNetBox(std::size_t net, std::span<const float> x,
     return box;
 }
 
-RoutingDemand getRoutingDemand(const NetlistPins &pins, std::span<const float> x,
-                               std::span<const float> y, const BBox &die, std::size_t binsAcross) {
-    constexpr std::size_t numParts = 16;
-    RoutingDemand map;
+HeatMap HeatMap::of(const BBox &die, std::size_t binsAcross) {
+    HeatMap map;
     map.origin = die.lowerLeft;
     map.binSize = std::max({die.getWidth(), die.getHeight(), 1e-9}) /
                   static_cast<double>(std::max<std::size_t>(binsAcross, 1));
@@ -745,11 +733,24 @@ RoutingDemand getRoutingDemand(const NetlistPins &pins, std::span<const float> x
     };
     map.nx = getNumBins(die.getWidth());
     map.ny = getNumBins(die.getHeight());
+    map.values.resize(map.nx * map.ny);
+    return map;
+}
 
-    const auto getBin = [&map](const Point &place) {
-        return Point((place.x - map.origin.x) / map.binSize,
-                     (place.y - map.origin.y) / map.binSize);
-    };
+void HeatMap::measure() {
+    std::vector<float> sorted = values;
+    const auto rank = sorted.begin() + static_cast<std::ptrdiff_t>((sorted.size() - 1) * 99 / 100);
+    std::ranges::nth_element(sorted, rank);
+    p99 = *rank;
+    peak = std::ranges::max(values);
+    mean = static_cast<float>(std::accumulate(values.begin(), values.end(), 0.0) /
+                              static_cast<double>(values.size()));
+}
+
+HeatMap getRoutingDemand(const NetlistPins &pins, std::span<const float> x,
+                         std::span<const float> y, const BBox &die, std::size_t binsAcross) {
+    constexpr std::size_t numParts = 16;
+    HeatMap map = HeatMap::of(die, binsAcross);
     std::vector<DemandSteps> parts(numParts, DemandSteps(map.nx, map.ny));
     parallelFor(
         numParts,
@@ -758,7 +759,7 @@ RoutingDemand getRoutingDemand(const NetlistPins &pins, std::span<const float> x
             for (std::size_t net = part * pins.getNumNets() / numParts; net < end; ++net) {
                 if (pins.getPinsOf(net).size() > 1) {
                     const BBox box = pins.getNetBox(net, x, y);
-                    parts[part].addNet(BBox(getBin(box.lowerLeft), getBin(box.upperRight)));
+                    parts[part].addNet(BBox(map.getBin(box.lowerLeft), map.getBin(box.upperRight)));
                 }
             }
         },
@@ -766,8 +767,8 @@ RoutingDemand getRoutingDemand(const NetlistPins &pins, std::span<const float> x
     for (const DemandSteps &part : std::span(parts).subspan(1)) {
         parts.front().add(part);
     }
-    map.demand = parts.front().getDemand();
-    measureStatistics(map);
+    map.values = parts.front().getDemand();
+    map.measure();
     return map;
 }
 

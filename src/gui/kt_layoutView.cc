@@ -41,12 +41,13 @@ constexpr double slowDraw = 18.0;
 constexpr double fastDraw = 7.0;
 constexpr std::size_t maxNetStride = 64;
 constexpr std::size_t maxNetsShownByPicking = 20000;
-constexpr std::size_t demandBins = 256;
 constexpr float minLabelHeight = 13.0F;
 constexpr float scaleBarWidth = 130.0F;
 constexpr float footerInset = 20.0F;
 constexpr float footerHeight = 54.0F;
 constexpr float leastForNotes = 700.0F;
+constexpr float legendWidth = 210.0F;
+constexpr float legendBarHeight = 8.0F;
 
 class CanvasTexture {
 public:
@@ -123,6 +124,24 @@ void drawNote(ImDrawList &canvas, const ImVec2 &start, const ImVec2 &end) {
                          inset);
 }
 
+std::string getHeatText(Heat heat, double value) {
+    switch (heat) {
+        case Heat::CellDensity:
+            return std::format("{:.0f}%", 100.0 * value);
+        case Heat::PinDensity:
+            return std::format("{:.0f} pins", value);
+        case Heat::RoutingDemand:
+            return std::format("{:.1f} nets", value);
+        case Heat::None:
+            break;
+    }
+    return {};
+}
+
+ImU32 getPaintOf(const Color &color) {
+    return getPaint(ImVec4(color.red, color.green, color.blue, color.alpha));
+}
+
 double getRoundLength(double length) {
     const double power = std::pow(10.0, std::floor(std::log10(length)));
     const double lead = length / power;
@@ -179,9 +198,10 @@ private:
     void handleMouse();
     void handleClick(const ImVec2 &mouse);
     void redraw();
-    void markSelection();
+    void updateRenderer();
     void drawLabels(ImDrawList &canvas) const;
     void drawLabel(ImDrawList &canvas, std::uint32_t cell) const;
+    void drawLegend(ImDrawList &canvas) const;
     void drawScaleBar(ImDrawList &canvas) const;
     void drawCursorPlace(ImDrawList &canvas) const;
 
@@ -200,7 +220,10 @@ private:
     std::optional<ImVec2> boxStart;
     Shown shown;
     CanvasTexture texture;
-    std::shared_ptr<const LayoutFrame> demandFrame;
+    std::shared_ptr<const HeatMap> heatMap;
+    std::shared_ptr<const LayoutFrame> heatFrame;
+    Heat heatShown = Heat::None;
+    double hottest = 0.0;
     std::size_t markedVersion = 0;
 };
 
@@ -229,7 +252,7 @@ void LayoutView::Impl::show(std::shared_ptr<const LayoutFrame> next, bool isSmoo
         renderer = next->isDrawable() ? std::make_unique<LayoutRenderer>(next->geometry) : nullptr;
         selection.clear();
         largeCells.clear();
-        demandFrame.reset();
+        heatFrame.reset();
         moveTime = 0.0;
         zoomFit();
         if (next->isDrawable()) {
@@ -397,14 +420,17 @@ std::size_t LayoutView::Impl::chooseNetStride() const {
                                        : shown.netStride;
 }
 
-void LayoutView::Impl::markSelection() {
+void LayoutView::Impl::updateRenderer() {
     if (markedVersion != selection.getVersion()) {
         renderer->setMarked(selection.getCells(), selection.getNets());
         markedVersion = selection.getVersion();
     }
-    if (style[Layer::RoutingDemand].isShown && demandFrame != frame) {
-        renderer->setDemand(std::make_shared<RoutingDemand>(frame->getDemand(demandBins)));
-        demandFrame = frame;
+    if (style.heat != Heat::None && (heatFrame != frame || heatShown != style.heat)) {
+        heatFrame = frame;
+        heatShown = style.heat;
+        heatMap = std::make_shared<HeatMap>(frame->getHeatMap(style.heat));
+        hottest = style.heat == Heat::CellDensity ? 1.0 : heatMap->p99;
+        renderer->setHeatMap(heatMap, hottest);
     }
 }
 
@@ -424,7 +450,7 @@ void LayoutView::Impl::redraw() {
     if (next == shown) {
         return;
     }
-    markSelection();
+    updateRenderer();
     shown = next;
     const ImageView image = texture.getImage(shown.width, shown.height);
     const auto start = std::chrono::steady_clock::now();
@@ -468,6 +494,38 @@ void LayoutView::Impl::drawLabels(ImDrawList &canvas) const {
             drawLabel(canvas, c);
         }
     }
+}
+
+void LayoutView::Impl::drawLegend(ImDrawList &canvas) const {
+    const float line = ImGui::GetFontSize() + getPixels(5.0F);
+    const float barHeight = getPixels(legendBarHeight);
+    const ImVec2 start(corner.x + getPixels(footerInset), corner.y + getPixels(footerInset));
+    const ImVec2 end(start.x + getPixels(legendWidth), start.y + 2.0F * line + barHeight);
+    drawNote(canvas, start, end);
+    const auto drawWords = [&](float top, const std::string &left, const std::string &right,
+                               const ImVec4 &color) {
+        canvas.AddText(ImVec2(start.x, top), getPaint(color), left.c_str());
+        canvas.AddText(ImVec2(end.x - getTextWidth(right), top), getPaint(color), right.c_str());
+    };
+    std::string here;
+    if (cursorPlace && frame->geometry->die.contains(*cursorPlace)) {
+        const Point bin = heatMap->getBin(*cursorPlace);
+        here = getHeatText(heatShown,
+                           heatMap->at(std::min(static_cast<std::size_t>(bin.x), heatMap->nx - 1),
+                                       std::min(static_cast<std::size_t>(bin.y), heatMap->ny - 1)));
+    }
+    drawWords(start.y, std::string(getTitle(heatShown)), here, Theme::text);
+    const float step = (end.x - start.x) / static_cast<float>(heatColors.size() - 1);
+    for (std::size_t k = 0; k + 1 < heatColors.size(); ++k) {
+        const float left = start.x + static_cast<float>(k) * step;
+        const ImU32 from = getPaintOf(heatColors[k]);
+        const ImU32 to = getPaintOf(heatColors[k + 1]);
+        canvas.AddRectFilledMultiColor(ImVec2(left, start.y + line),
+                                       ImVec2(left + step, start.y + line + barHeight), from, to,
+                                       to, from);
+    }
+    drawWords(end.y - ImGui::GetFontSize(), getHeatText(heatShown, 0.0),
+              getHeatText(heatShown, hottest), Theme::muted);
 }
 
 void LayoutView::Impl::drawScaleBar(ImDrawList &canvas) const {
@@ -523,6 +581,9 @@ void LayoutView::Impl::draw() {
     if (moveTime <= 0.0) {
         drawLabels(canvas);
     }
+    if (style.heat != Heat::None) {
+        drawLegend(canvas);
+    }
     if (size.x > getPixels(leastForNotes)) {
         drawScaleBar(canvas);
         if (cursorPlace) {
@@ -540,7 +601,7 @@ bool LayoutView::Impl::saveImage(const std::string &file) {
     if (!renderer || shown.width == 0) {
         return false;
     }
-    markSelection();
+    updateRenderer();
     const auto width = static_cast<std::size_t>(shown.width);
     const auto height = static_cast<std::size_t>(shown.height);
     std::vector<std::uint32_t> pixels(width * height);

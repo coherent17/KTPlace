@@ -297,7 +297,7 @@ public:
         canvas.paint(layer, fill);
     }
 
-    void drawDemand(const RoutingDemand &demand) {
+    void drawDemand(const HeatMap &demand) {
         const float top = demand.p99 > 0.0F ? demand.p99 : std::max(demand.peak, 1e-9F);
         for (std::size_t iy = 0; iy < demand.ny; ++iy) {
             for (std::size_t ix = 0; ix < demand.nx; ++ix) {
@@ -431,7 +431,7 @@ Image drawPlacement(const FrameScene &scene, const CellPositions &cells, const S
     return frame.takeImage();
 }
 
-Image drawDemand(const FrameScene &scene, const RoutingDemand &demand, const Snapshot &snapshot,
+Image drawDemand(const FrameScene &scene, const HeatMap &demand, const Snapshot &snapshot,
                  double zoom) {
     Frame frame(scene, zoom);
     frame.drawDemand(demand);

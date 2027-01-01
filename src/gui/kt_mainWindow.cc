@@ -64,11 +64,11 @@ constexpr std::array canvasTools{"Zoom to the whole chip",
                                  "Zoom out",
                                  "Locate cells and nets",
                                  "Show or hide the nets",
-                                 "Show or hide the routing demand"};
+                                 "Show the next heat map"};
 
 constexpr std::array canvasMenu{"Show connectivity",        "Hide connectivity",
                                 "Zoom to the selection",    "Zoom to the whole chip",
-                                "Show or hide the nets",    "Show or hide the routing demand",
+                                "Show or hide the nets",    "Show the next heat map",
                                 "Save the view as an image"};
 
 std::string getName(const std::string &design) {
@@ -165,15 +165,15 @@ private:
     [[nodiscard]] bool showsNets() {
         return view.getStyle().showsNets();
     }
-    [[nodiscard]] bool showsDemand() {
-        return view.getStyle()[Layer::RoutingDemand].isShown;
+    [[nodiscard]] bool showsHeat() {
+        return view.getStyle().heat != Heat::None;
     }
 
     void chooseDesign();
     void chooseScript();
     void chooseImage();
     void toggleNets();
-    void toggleDemand();
+    void showNextHeat();
     void showLog();
     void showConsole();
     void finish(const RunResult &result);
@@ -274,8 +274,8 @@ std::vector<Command> MainWindow::Impl::getCommands() {
          whenShown},
         {"Show or hide the nets", ImGuiKey_N, Icon::Nets, call(&Impl::toggleNets), whenShown,
          call(&Impl::showsNets)},
-        {"Show or hide the routing demand", ImGuiKey_D, Icon::Demand, call(&Impl::toggleDemand),
-         whenShown, call(&Impl::showsDemand)},
+        {"Show the next heat map", ImGuiKey_D, Icon::Demand, call(&Impl::showNextHeat), whenShown,
+         call(&Impl::showsHeat)},
         {"Replay or pause", ImGuiKey_Space, Icon::Play, onFlow(&FlowPanel::togglePlaying),
          whenShown},
         {"Step back", ImGuiKey_LeftArrow, Icon::StepBack, onFlow(&FlowPanel::step, -1), whenShown},
@@ -325,9 +325,9 @@ void MainWindow::Impl::toggleNets() {
     style[Layer::ShortNets].isShown = style[Layer::LongNets].isShown = !style.showsNets();
 }
 
-void MainWindow::Impl::toggleDemand() {
-    bool &isShown = view.getStyle()[Layer::RoutingDemand].isShown;
-    isShown = !isShown;
+void MainWindow::Impl::showNextHeat() {
+    Heat &heat = view.getStyle().heat;
+    heat = heats[(static_cast<std::size_t>(heat) + 1) % heats.size()];
 }
 
 RunRequest MainWindow::Impl::getRequest() const {

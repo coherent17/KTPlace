@@ -28,9 +28,9 @@
 #include <functional>
 #include <imgui_internal.h>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <thread>
 #include <unistd.h>
 #include <utility>
@@ -341,6 +341,18 @@ BOOST_AUTO_TEST_CASE(the_layout_knows_its_cells_nets_and_rows) {
     BOOST_TEST(frame.getCellsBounds(Ids{0, block}).upperRight.x == 38.0);
 }
 
+BOOST_AUTO_TEST_CASE(heat_maps_show_the_room_cells_take_and_where_the_pins_are) {
+    const LayoutFrame frame = ScratchDir("heat").readFrame();
+    const HeatMap cells = frame.getHeatMap(Heat::CellDensity);
+    BOOST_TEST(cells.binSize == 2.5);
+    BOOST_TEST(std::abs(cells.at(0, 0) - 0.48F) < 1e-5F);
+    BOOST_TEST(std::abs(cells.at(5, 1) - 1.0F) < 1e-5F);
+    BOOST_TEST(cells.at(12, 0) == 0.0F);
+    const HeatMap pins = frame.getHeatMap(Heat::PinDensity);
+    BOOST_TEST(std::accumulate(pins.values.begin(), pins.values.end(), 0.0F) == 10.0F);
+    BOOST_TEST(pins.at(0, 0) == 2.0F);
+}
+
 BOOST_AUTO_TEST_CASE(a_selection_stays_sorted_and_counts_its_changes) {
     SelectionSet selection;
     selection.selectCells({5, 1, 5});
@@ -358,13 +370,6 @@ BOOST_AUTO_TEST_CASE(a_selection_stays_sorted_and_counts_its_changes) {
     BOOST_TEST(selection.getVersion() != version);
 }
 
-BOOST_AUTO_TEST_CASE(every_layer_has_a_key_that_finds_it) {
-    for (const Layer layer : layers) {
-        BOOST_TEST((getLayerNamed(getKey(layer)) == layer));
-    }
-    BOOST_TEST(!getLayerNamed("bogus").has_value());
-}
-
 BOOST_AUTO_TEST_CASE(the_picture_shows_each_layer_until_it_is_hidden) {
     Picture picture(ScratchDir("picture").readFrame());
     const Color die = picture.getColorAt(Point(25.1, 4.9));
@@ -379,7 +384,7 @@ BOOST_AUTO_TEST_CASE(the_picture_shows_each_layer_until_it_is_hidden) {
     }
 }
 
-BOOST_AUTO_TEST_CASE(nets_demand_and_the_selection_are_drawn_on_top) {
+BOOST_AUTO_TEST_CASE(nets_heat_and_the_selection_are_drawn_on_top) {
     Picture picture(ScratchDir("overlays").readFrame());
     const Point onNet(19.0, 1.01);
     const Color plain = picture.getColorAt(onNet);
@@ -395,11 +400,13 @@ BOOST_AUTO_TEST_CASE(nets_demand_and_the_selection_are_drawn_on_top) {
     const Color edge = picture.getColorAt(Point(30.01, 3.0));
     BOOST_TEST(std::abs(edge.red - picture.style[Layer::Selection].color.red) < 0.02F);
 
-    const Point empty(25.1, 4.9);
-    const Color before = picture.getColorAt(empty);
-    picture.renderer.setDemand(std::make_shared<RoutingDemand>(picture.frame.getDemand(64)));
-    picture.style[Layer::RoutingDemand].isShown = true;
-    BOOST_TEST((picture.getColorAt(empty) != before));
+    const Point full(13.9, 3.3);
+    const Color before = picture.getColorAt(full);
+    picture.renderer.setHeatMap(
+        std::make_shared<HeatMap>(picture.frame.getHeatMap(Heat::CellDensity)), 1.0);
+    BOOST_TEST((picture.getColorAt(full) == before));
+    picture.style.heat = Heat::CellDensity;
+    BOOST_TEST(picture.getColorAt(full).red > before.red + 0.2F);
 }
 
 BOOST_AUTO_TEST_CASE(a_run_streams_frames_and_writes_the_placement) {
@@ -544,7 +551,7 @@ BOOST_AUTO_TEST_CASE(single_keys_work_except_while_typing) {
     session.press(ImGuiKey_N);
     session.press(ImGuiKey_D);
     BOOST_TEST(!style.showsNets());
-    BOOST_TEST(!style[Layer::RoutingDemand].isShown);
+    BOOST_TEST((style.heat == Heat::None));
 }
 
 BOOST_AUTO_TEST_CASE(the_command_search_runs_what_it_finds) {
@@ -638,7 +645,11 @@ BOOST_AUTO_TEST_CASE(layout_commands_drive_the_view_from_the_console) {
     BOOST_TEST(session.evaluate("layout_layer macros off") == "0\n");
     BOOST_TEST(!view.getStyle()[Layer::FixedMacros].isShown);
     BOOST_TEST(session.evaluate("layout_layer").contains("macros off"));
-    BOOST_TEST(session.evaluate("layout_layer bogus on").contains("unknown layer"));
+    BOOST_TEST(session.evaluate("layout_layer bogus on").contains("unknown name"));
+    BOOST_TEST(session.evaluate("layout_heat_map") == "off\n");
+    BOOST_TEST(session.evaluate("layout_heat_map pins") == "pins\n");
+    session.press(ImGuiKey_D);
+    BOOST_TEST((view.getStyle().heat == Heat::RoutingDemand));
 
     session.evaluate("layout_view_all");
     const ImVec2 middle = view.getOnWindow(Point(20.0, 4.0));

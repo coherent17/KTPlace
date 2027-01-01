@@ -19,6 +19,11 @@ enum class CellKind : std::uint8_t { Movable, Macro, Pad, MovableMacro };
 inline constexpr std::array cellKinds{CellKind::Movable, CellKind::Macro, CellKind::Pad,
                                       CellKind::MovableMacro};
 
+enum class Heat : std::uint8_t { None, CellDensity, PinDensity, RoutingDemand };
+
+inline constexpr std::array heats{Heat::None, Heat::CellDensity, Heat::PinDensity,
+                                  Heat::RoutingDemand};
+
 struct LayoutGeometry {
     std::vector<std::string> name;
     std::vector<float> width;
@@ -63,7 +68,7 @@ struct LayoutFrame {
     [[nodiscard]] BBox getCellsBounds(std::span<const std::uint32_t> cells) const;
     [[nodiscard]] BBox getNetBounds(std::uint32_t net) const;
     [[nodiscard]] BBox getNetsBounds(std::span<const std::uint32_t> nets) const;
-    [[nodiscard]] RoutingDemand getDemand(std::size_t binsAcross) const;
+    [[nodiscard]] HeatMap getHeatMap(Heat heat) const;
 };
 
 [[nodiscard]] std::vector<std::uint32_t> matchNames(const std::vector<std::string> &names,

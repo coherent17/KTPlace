@@ -42,8 +42,8 @@ constexpr double pinsAtFullLight = 4.0;
 constexpr double cellOpacityUnderNets = 0.25;
 constexpr std::size_t hatchSpacing = 8;
 constexpr std::array fenceHues{0x4fb3a5U, 0xb57edcU, 0xd98c5fU, 0x6f9fe8U, 0xa3b859U, 0xd9708fU};
-constexpr std::array demandHeat{Color::of(0x1b2a49), Color::of(0x2f7f8f), Color::of(0xf2c14e),
-                                Color::of(0xe4572e)};
+constexpr double heatOpacity = 0.85;
+constexpr double coolestOpaque = 0.25;
 
 constexpr Color outside = Color::of(0x0d0f14);
 constexpr Color dieColor = Color::of(0x161922);
@@ -313,7 +313,8 @@ public:
 
     std::vector<std::uint32_t> markedCells;
     std::vector<std::uint32_t> markedNets;
-    std::shared_ptr<const RoutingDemand> demand;
+    std::shared_ptr<const HeatMap> heatMap;
+    double hottest = 0.0;
 
 private:
     [[nodiscard]] Point getPixel(const Point &place) const {
@@ -356,7 +357,7 @@ private:
     void paintBoxes(const PixelRow &row, std::span<const std::uint32_t> boxes) const;
     void paintCells(const PixelRow &row, std::span<const std::uint32_t> cover,
                     std::span<const std::uint32_t> outline) const;
-    void paintDemand(const PixelRow &row) const;
+    void paintHeat(const PixelRow &row) const;
     void paintNets(const PixelRow &row, std::span<const std::uint32_t> shortLight,
                    std::span<const std::uint32_t> longLight) const;
     void paintMarked(const PixelRow &row, std::span<const std::uint32_t> amount, double full) const;
@@ -612,10 +613,10 @@ void LayoutRenderer::Impl::paintCells(const PixelRow &row, std::span<const std::
     }
 }
 
-void LayoutRenderer::Impl::paintDemand(const PixelRow &row) const {
+void LayoutRenderer::Impl::paintHeat(const PixelRow &row) const {
     const BBox die = getPixels(geometry->die);
-    const double opacity = 0.85 * getOverlap(die.getY(), row.y);
-    if (!style[Layer::RoutingDemand].isShown || !demand || demand->p99 <= 0.0F || opacity <= 0.0) {
+    const double opacity = heatOpacity * getOverlap(die.getY(), row.y);
+    if (style.heat == Heat::None || !heatMap || hottest <= 0.0 || opacity <= 0.0) {
         return;
     }
     const auto getBin = [](double at, std::size_t size) {
@@ -628,25 +629,24 @@ void LayoutRenderer::Impl::paintDemand(const PixelRow &row) const {
             Point(static_cast<double>(column) + 0.5, static_cast<double>(row.y) + 0.5),
             screen.getCenter());
     };
-    const auto [lower, upward] =
-        getBin((getPlace(0).y - demand->origin.y) / demand->binSize, demand->ny);
+    const auto [lower, upward] = getBin(heatMap->getBin(getPlace(0)).y, heatMap->ny);
     for (std::size_t column = 0; column < row.pixels.size(); ++column) {
         const double share = opacity * getOverlap(die.getX(), column);
         if (share <= 0.0) {
             continue;
         }
-        const auto [left, rightward] =
-            getBin((getPlace(column).x - demand->origin.x) / demand->binSize, demand->nx);
+        const auto [left, rightward] = getBin(heatMap->getBin(getPlace(column)).x, heatMap->nx);
         const auto getAt = [&, left = left, rightward = rightward](std::size_t iy) {
-            return std::lerp(static_cast<double>(demand->at(left, iy)),
-                             static_cast<double>(demand->at(left + 1, iy)), rightward);
+            return std::lerp(static_cast<double>(heatMap->at(left, iy)),
+                             static_cast<double>(heatMap->at(left + 1, iy)), rightward);
         };
-        const double value = std::lerp(getAt(lower), getAt(lower + 1), upward) / demand->p99;
-        const double level = std::min(0.999, value) * static_cast<double>(demandHeat.size() - 1);
+        const double heat =
+            std::min(0.999, std::lerp(getAt(lower), getAt(lower + 1), upward) / hottest);
+        const double level = heat * static_cast<double>(heatColors.size() - 1);
         const auto step = static_cast<std::size_t>(level);
         blend(row.pixels[column],
-              getMix(demandHeat[step], demandHeat[step + 1], level - static_cast<double>(step)),
-              share);
+              getMix(heatColors[step], heatColors[step + 1], level - static_cast<double>(step)),
+              share * std::min(1.0, heat / coolestOpaque));
     }
 }
 
@@ -704,7 +704,7 @@ void LayoutRenderer::Impl::paintBand(std::size_t b, const ImageView &image) {
             paintCells(row, band.cells.getRow(line), band.outlines.getRow(line));
         }
         paintBoxes(row, above);
-        paintDemand(row);
+        paintHeat(row);
         if (style.showsNets()) {
             paintNets(row, band.shortNets.getRow(line), band.longNets.getRow(line));
         }
@@ -759,8 +759,9 @@ void LayoutRenderer::setMarked(std::span<const std::uint32_t> cells,
     pImpl->markedNets.assign(nets.begin(), nets.end());
 }
 
-void LayoutRenderer::setDemand(std::shared_ptr<const RoutingDemand> demand) {
-    pImpl->demand = std::move(demand);
+void LayoutRenderer::setHeatMap(std::shared_ptr<const HeatMap> map, double hottest) {
+    pImpl->heatMap = std::move(map);
+    pImpl->hottest = hottest;
 }
 
 void LayoutRenderer::draw(const Motion &motion, const Camera &camera, const LayoutStyle &style,

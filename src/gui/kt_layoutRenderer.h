@@ -10,7 +10,7 @@
 #include <span>
 
 namespace ktplace {
-struct RoutingDemand;
+struct HeatMap;
 }
 
 namespace ktplace::gui {
@@ -54,7 +54,7 @@ public:
     LayoutRenderer &operator=(const LayoutRenderer &) = delete;
 
     void setMarked(std::span<const std::uint32_t> cells, std::span<const std::uint32_t> nets);
-    void setDemand(std::shared_ptr<const RoutingDemand> demand);
+    void setHeatMap(std::shared_ptr<const HeatMap> map, double hottest);
     void draw(const Motion &motion, const Camera &camera, const LayoutStyle &style,
               const ImageView &image, std::size_t netStride = 1);
 

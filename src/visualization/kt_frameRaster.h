@@ -11,7 +11,7 @@ namespace ktplace {
 [[nodiscard]] Image drawPlacement(const FrameScene &scene, const CellPositions &cells,
                                   const Snapshot &snapshot, double zoom, bool withRows = false);
 
-[[nodiscard]] Image drawDemand(const FrameScene &scene, const RoutingDemand &demand,
+[[nodiscard]] Image drawDemand(const FrameScene &scene, const HeatMap &demand,
                                const Snapshot &snapshot, double zoom);
 
 [[nodiscard]] Image drawBounds(std::span<const BoundsPoint> curve);

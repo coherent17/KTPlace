@@ -5,7 +5,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <string_view>
 
 namespace ktplace::gui {
@@ -36,14 +35,16 @@ enum class Layer : std::uint8_t {
     Pads,
     ShortNets,
     LongNets,
-    RoutingDemand,
     Selection,
 };
 
 inline constexpr std::array layers{
     Layer::Rows, Layer::Fences,    Layer::FixedMacros, Layer::StandardCells, Layer::MovableMacros,
-    Layer::Pads, Layer::ShortNets, Layer::LongNets,    Layer::RoutingDemand, Layer::Selection,
+    Layer::Pads, Layer::ShortNets, Layer::LongNets,    Layer::Selection,
 };
+
+inline constexpr std::array heatColors{Color::of(0x1b2a49), Color::of(0x2f7f8f),
+                                       Color::of(0xf2c14e), Color::of(0xe4572e)};
 
 struct LayerLook {
     Color color;
@@ -54,8 +55,10 @@ struct LayerLook {
 
 [[nodiscard]] std::string_view getTitle(Layer layer);
 [[nodiscard]] std::string_view getKey(Layer layer);
-[[nodiscard]] std::optional<Layer> getLayerNamed(std::string_view key);
 [[nodiscard]] Layer getLayerOf(CellKind kind);
+
+[[nodiscard]] std::string_view getTitle(Heat heat);
+[[nodiscard]] std::string_view getKey(Heat heat);
 
 class LayoutStyle {
 public:
@@ -72,6 +75,8 @@ public:
     }
 
     friend bool operator==(const LayoutStyle &, const LayoutStyle &) = default;
+
+    Heat heat = Heat::None;
 
 private:
     std::array<LayerLook, layers.size()> looks;
