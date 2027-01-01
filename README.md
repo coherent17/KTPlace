@@ -292,24 +292,27 @@ starting from where they are.
 ## Benchmarks
 
 Wirelength (HPWL, in millions) of the default flow on the ISPD 2005 contest designs, next to the
-numbers published in the SimPL paper (CACM 2013, Table 1). Lower is better. Every KTPlace result
-passes the contest's own evaluator.
+results other placers published. Lower is better. Every KTPlace result passes the contest's own
+evaluator.
 
-| design | KTPlace | SimPL | mPL6 | NTUplace3 | FastPlace3 | Capo10.5 |
+| design | KTPlace | RePlAce | DREAMPlace + ABCDPlace | ePlace | POLAR | SimPL |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| adaptec1 | **76.23** | 77.42 | 77.93 | 81.82 | 78.67 | 88.14 |
-| adaptec2 | **86.95** | 91.01 | 92.04 | 88.79 | 94.06 | 100.25 |
-| adaptec3 | **202.47** | 203.84 | 214.16 | 214.83 | 214.13 | 276.80 |
-| adaptec4 | **179.65** | 184.70 | 193.89 | 195.93 | 197.50 | 231.30 |
-| bigblue1 | 95.23 | **94.66** | 96.80 | 98.41 | 96.65 | 110.92 |
-| bigblue2 | **141.26** | 145.87 | 152.34 | 151.55 | 155.75 | 162.81 |
-| bigblue3 | **317.83** | 351.55 | 344.10 | 360.66 | 365.16 | 405.40 |
-| bigblue4 | **781.18** | 790.28 | 829.44 | 866.43 | 836.20 | 1016.19 |
-| geometric mean | 1.00× | 1.03× | 1.06× | 1.07× | 1.08× | 1.23× |
+| adaptec1 | **71.90** | 73.01 | 73.21 | 74.63 | 77.21 | 77.42 |
+| adaptec2 | **80.70** | 81.45 | 82.03 | 84.84 | 86.16 | 91.01 |
+| adaptec3 | **188.10** | 190.45 | 193.21 | 194.57 | 201.30 | 203.84 |
+| adaptec4 | **170.73** | 172.22 | 174.41 | 179.02 | 182.37 | 184.70 |
+| bigblue1 | 89.08 | **89.05** | 89.45 | 90.99 | 94.67 | 94.66 |
+| bigblue2 | **134.25** | 136.67 | 136.92 | 141.83 | 143.85 | 145.87 |
+| bigblue3 | **296.50** | 298.61 | 304.17 | 308.77 | 324.53 | 351.55 |
+| bigblue4 | **735.85** | 740.57 | 744.42 | 753.20 | 781.06 | 790.28 |
+| geometric mean | 1.00× | 1.010× | 1.018× | 1.039× | 1.071× | 1.097× |
+
+Sources: RePlAce (Cheng et al., IEEE TCAD 2019), DREAMPlace with ABCDPlace (Lin et al., IEEE TCAD 2020),
+ePlace and POLAR (Lu et al., ACM TODAES 2015, Table II), SimPL (Kim, Lee, Markov, CACM 2013, Table 1).
 
 [`benchmark/bm_status.md`](benchmark/bm_status.md) lists every design: the fenced ISPD 2015 designs
 against DREAMPlace 3.0, and the ICCAD04 designs with movable macros, where the average wirelength is
-0.3% below Kraftwerk2's published results and 1.6% above NTUplace3's.
+12% below Kraftwerk2's published results and 11% below NTUplace3's.
 
 ISPD 2005, ICCAD04 and ISPD 2015 are committed, gzipped, under `benchmark/bookshelf/` and
 `benchmark/lefdef/`; the rest can be downloaded (see [benchmark/README.md](benchmark/README.md)).
