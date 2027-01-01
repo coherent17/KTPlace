@@ -16,13 +16,10 @@ struct FastdpOptions {
     std::size_t parallelBatch = 4096;
 
     bool globalSwap = true;
-    bool verticalSwap = true;
     bool localReorder = true;
     bool clustering = true;
-    std::size_t globalRows = 32;
-    std::size_t globalReach = 32;
-    std::size_t verticalReach = 3;
-    double verticalRange = 20.0;
+    std::size_t rowReach = 16;
+    std::size_t cellReach = 32;
     std::size_t verifiedCandidates = 3;
     std::size_t windowReach = 8;
 
