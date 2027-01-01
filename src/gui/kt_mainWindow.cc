@@ -59,15 +59,19 @@ constexpr auto stepButtons = std::to_array<std::pair<const char *, const char *>
     {"Detailed placement", "Detailed"},
 });
 
-constexpr std::array canvasTools{
-    "Zoom to the whole chip", "Zoom in",           "Zoom out",
-    "Locate cells and nets",  "Measure distances", "Show or hide the nets",
-    "Show the next heat map"};
+constexpr std::array canvasTools{"Zoom to the whole chip",
+                                 "Zoom in",
+                                 "Zoom out",
+                                 "Locate cells and nets",
+                                 "Measure distances",
+                                 "Show or hide the nets",
+                                 "Show or hide the connectivity",
+                                 "Show the next heat map"};
 
-constexpr std::array canvasMenu{"Show connectivity",        "Hide connectivity",
-                                "Zoom to the selection",    "Zoom to the whole chip",
-                                "Show or hide the nets",    "Show the next heat map",
-                                "Save the view as an image"};
+constexpr std::array canvasMenu{
+    "Show or hide the connectivity", "Zoom to the selection", "Select none",
+    "Zoom to the whole chip",        "Show or hide the nets", "Show the next heat map",
+    "Save the view as an image"};
 
 std::string getName(const std::string &design) {
     const std::filesystem::path path(design);
@@ -160,6 +164,9 @@ private:
     [[nodiscard]] bool hasSelection() {
         return !view.getSelection().empty();
     }
+    [[nodiscard]] bool showsConnectivity() {
+        return view.getStyle()[Layer::Connectivity].isShown;
+    }
     [[nodiscard]] bool showsNets() {
         return view.getStyle().showsNets();
     }
@@ -171,6 +178,7 @@ private:
     void chooseScript();
     void chooseImage();
     void toggleNets();
+    void toggleConnectivity();
     void showNextHeat();
     void showLog();
     void showConsole();
@@ -280,6 +288,8 @@ std::vector<Command> MainWindow::Impl::getCommands() {
          onView(&LayoutView::getNumRulers)},
         {"Show or hide the nets", ImGuiKey_N, Icon::Nets, call(&Impl::toggleNets), whenShown,
          call(&Impl::showsNets)},
+        {"Show or hide the connectivity", ctrl | ImGuiKey_E, Icon::Connectivity,
+         call(&Impl::toggleConnectivity), whenShown, call(&Impl::showsConnectivity)},
         {"Show the next heat map", ImGuiKey_D, Icon::Demand, call(&Impl::showNextHeat), whenShown,
          call(&Impl::showsHeat)},
         {"Replay or pause", ImGuiKey_Space, Icon::Play, onFlow(&FlowPanel::togglePlaying),
@@ -291,10 +301,6 @@ std::vector<Command> MainWindow::Impl::getCommands() {
          std::bind_front(&LocatePanel::open, &locate), whenShown},
         {"Select none", ctrl | shift | ImGuiKey_A, Icon::SelectNone,
          std::bind_front(&SelectionSet::clear, &view.getSelection()), whenSelected},
-        {"Show connectivity", ctrl | ImGuiKey_E, Icon::Connectivity,
-         onView(&LayoutView::showConnectivity), whenSelected},
-        {"Hide connectivity", ctrl | shift | ImGuiKey_E, Icon::Hidden,
-         onView(&LayoutView::hideConnectivity), whenSelected},
         {"Save the view as an image", ctrl | shift | ImGuiKey_S, Icon::Image,
          call(&Impl::chooseImage), whenShown},
         {"Go to the log", ctrl | ImGuiKey_L, Icon::Log, call(&Impl::showLog)},
@@ -329,6 +335,11 @@ void MainWindow::Impl::showConsole() {
 void MainWindow::Impl::toggleNets() {
     LayoutStyle &style = view.getStyle();
     style[Layer::ShortNets].isShown = style[Layer::LongNets].isShown = !style.showsNets();
+}
+
+void MainWindow::Impl::toggleConnectivity() {
+    bool &isShown = view.getStyle()[Layer::Connectivity].isShown;
+    isShown = !isShown;
 }
 
 void MainWindow::Impl::showNextHeat() {

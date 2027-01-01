@@ -35,12 +35,13 @@ enum class Layer : std::uint8_t {
     Pads,
     ShortNets,
     LongNets,
+    Connectivity,
     Selection,
 };
 
 inline constexpr std::array layers{
     Layer::Rows, Layer::Fences,    Layer::FixedMacros, Layer::StandardCells, Layer::MovableMacros,
-    Layer::Pads, Layer::ShortNets, Layer::LongNets,    Layer::Selection,
+    Layer::Pads, Layer::ShortNets, Layer::LongNets,    Layer::Connectivity,  Layer::Selection,
 };
 
 inline constexpr std::array heatColors{Color::of(0x1b2a49), Color::of(0x2f7f8f),

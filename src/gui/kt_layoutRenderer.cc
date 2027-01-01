@@ -29,13 +29,17 @@ constexpr double fullCover = 1024.0;
 constexpr double fullLight = 256.0 * 1024.0;
 constexpr double minBoxPixels = 2.0;
 constexpr double minMarkPixels = 3.0;
-constexpr double markedFill = 0.45;
+constexpr float selectedFill = 0.45F;
+constexpr float connectedFill = 0.2F;
 constexpr float macroOpacity = 0.34F;
 constexpr double denseCellOpacity = 0.9;
 constexpr double largeCellOpacity = 0.45;
 constexpr double minRowPixels = 4.0;
 constexpr double longNetShare = 0.1;
 constexpr double meanNetLight = 0.25;
+constexpr double meanMarkedLight = 0.5;
+constexpr std::size_t pinsAlwaysInFull = 32;
+constexpr std::array markedLayers{Layer::Connectivity, Layer::Selection};
 constexpr double halfBright = 1.3;
 constexpr double glow = 0.9;
 constexpr double pinsAtFullLight = 4.0;
@@ -232,35 +236,62 @@ private:
     std::vector<std::uint32_t> light;
 };
 
+struct MarkedCell {
+    std::uint32_t cell = 0;
+    float edge = 1.0F;
+    float fill = 0.0F;
+};
+
+struct MarkedNet {
+    std::uint32_t net = 0;
+    std::uint32_t startPin = 0;
+    float weight = 1.0F;
+};
+
+struct Marks {
+    std::vector<MarkedCell> cells;
+    std::vector<MarkedNet> nets;
+
+    [[nodiscard]] bool empty() const {
+        return cells.empty() && nets.empty();
+    }
+    void clear() {
+        cells.clear();
+        nets.clear();
+    }
+};
+
+struct MarkLayers {
+    BoxLayer cells;
+    LineLayer nets;
+};
+
 struct Band {
     BoxLayer cells;
     BoxLayer outlines;
-    BoxLayer markedCells;
     LineLayer shortNets;
     LineLayer longNets;
-    LineLayer markedNets;
+    std::array<MarkLayers, markedLayers.size()> marks;
     std::vector<Color> row;
 };
 
 struct BandContent {
     std::vector<BBox> cells;
-    std::vector<BBox> markedCells;
     std::vector<std::uint32_t> shortNets;
     std::vector<std::uint32_t> longNets;
-    std::vector<std::uint32_t> markedNets;
+    std::array<Marks, markedLayers.size()> marks;
 
     void clear() {
         cells.clear();
-        markedCells.clear();
         shortNets.clear();
         longNets.clear();
-        markedNets.clear();
+        std::ranges::for_each(marks, &Marks::clear);
     }
 };
 
 struct Visible {
     std::vector<BandContent> bands;
-    std::uint64_t netPixels = 0;
+    double netPixels = 0.0;
 };
 
 struct PixelRow {
@@ -308,11 +339,10 @@ class LayoutRenderer::Impl {
 public:
     explicit Impl(std::shared_ptr<const LayoutGeometry> layout);
 
+    void setMarked(std::span<const std::uint32_t> cells, std::span<const std::uint32_t> nets);
     void draw(const Motion &motion, const Camera &newCamera, const LayoutStyle &newStyle,
               const ImageView &image, std::size_t newNetStride);
 
-    std::vector<std::uint32_t> markedCells;
-    std::vector<std::uint32_t> markedNets;
     std::shared_ptr<const HeatMap> heatMap;
     double hottest = 0.0;
 
@@ -327,6 +357,9 @@ private:
         return BBox::of(corner[cell].x, corner[cell].y, geometry->width[cell] * camera.scale,
                         geometry->height[cell] * camera.scale);
     }
+    [[nodiscard]] BBox getMarkBox(std::size_t cell) const {
+        return getAtLeast(getCellBox(cell), minMarkPixels);
+    }
     [[nodiscard]] Point getPin(std::size_t pin) const {
         const NetlistPins &pins = geometry->pins;
         const Point &at = corner[pins.pinCell[pin]];
@@ -338,19 +371,27 @@ private:
     [[nodiscard]] bool isShown(CellKind kind) const {
         return style[getLayerOf(kind)].isShown;
     }
-
-    [[nodiscard]] bool showsMarked(std::span<const std::uint32_t> marked) const {
-        return style[Layer::Selection].isShown && !marked.empty();
+    [[nodiscard]] bool isDrawn(const BBox &net) const {
+        return net.getHalfPerimeter() >= 1.0 && net.isOverlapping(screen);
+    }
+    [[nodiscard]] bool hasMarksIn(std::size_t m) const {
+        return style[markedLayers[m]].isShown && !marks[m].empty();
     }
 
     template <typename Body>
     void forEachBand(const BBox &box, Body body) const;
     template <typename Body>
     void collect(std::size_t count, Body body);
+    template <typename AddNet>
+    double collectNets(std::size_t count, AddNet addNet);
     void findCells();
     void findNets();
+    void findMarks(std::size_t m);
+    [[nodiscard]] Marks getMarks(std::span<const std::uint32_t> nets,
+                                 const std::vector<bool> &isSelected) const;
 
-    void addNet(LineLayer &layer, std::uint32_t net, double weight, double bottom) const;
+    void addNet(LineLayer &layer, std::uint32_t net, const Point &start, double weight,
+                double bottom) const;
     void fill(Band &band, std::size_t b) const;
     void paintBand(std::size_t b, const ImageView &image);
     void paintBackground(const PixelRow &row) const;
@@ -360,7 +401,8 @@ private:
     void paintHeat(const PixelRow &row) const;
     void paintNets(const PixelRow &row, std::span<const std::uint32_t> shortLight,
                    std::span<const std::uint32_t> longLight) const;
-    void paintMarked(const PixelRow &row, std::span<const std::uint32_t> amount, double full) const;
+    void paintMarks(const PixelRow &row, const Color &color, std::span<const std::uint32_t> amount,
+                    double full) const;
 
     std::shared_ptr<const LayoutGeometry> geometry;
     std::vector<std::uint32_t> standardCells;
@@ -376,6 +418,8 @@ private:
     double outlineWeight = 0.0;
     double netWeight = 0.0;
     std::size_t netStride = 1;
+    std::array<Marks, markedLayers.size()> marks;
+    std::array<double, markedLayers.size()> markWeight{};
     std::vector<Point> corner;
     std::vector<Point> hub;
     tbb::enumerable_thread_specific<Visible> visible;
@@ -423,94 +467,109 @@ void LayoutRenderer::Impl::collect(std::size_t count, Body body) {
                       });
 }
 
+template <typename AddNet>
+double LayoutRenderer::Impl::collectNets(std::size_t count, AddNet addNet) {
+    for (Visible &part : visible) {
+        part.netPixels = 0.0;
+    }
+    collect(count, [&](std::size_t k, Visible &part) {
+        part.netPixels += addNet(k, part);
+    });
+    double netPixels = 1.0;
+    for (const Visible &part : visible) {
+        netPixels += part.netPixels;
+    }
+    return getPixels(geometry->die).getIntersection(screen).getArea() / netPixels;
+}
+
 void LayoutRenderer::Impl::findCells() {
-    const auto add = [this](const BBox &box, Visible &part, std::vector<BBox> BandContent::*list) {
-        if (box.isOverlapping(screen)) {
-            forEachBand(box, [&](std::size_t b) {
-                (part.bands[b].*list).push_back(box);
-            });
-        }
-    };
     if (isShown(CellKind::Movable)) {
         collect(standardCells.size(), [&](std::size_t k, Visible &part) {
-            add(getCellBox(standardCells[k]), part, &BandContent::cells);
+            const BBox box = getCellBox(standardCells[k]);
+            if (box.isOverlapping(screen)) {
+                forEachBand(box, [&](std::size_t b) {
+                    part.bands[b].cells.push_back(box);
+                });
+            }
         });
     }
-    collect(markedCells.size(), [&](std::size_t k, Visible &part) {
-        add(getAtLeast(getCellBox(markedCells[k]), minMarkPixels), part, &BandContent::markedCells);
-    });
 }
 
 void LayoutRenderer::Impl::findNets() {
+    if (!style.showsNets()) {
+        return;
+    }
     const double longNet = longNetShare * camera.scale * geometry->die.getHalfPerimeter();
-    const auto add = [&](std::uint32_t net, Visible &part,
-                         std::vector<std::uint32_t> BandContent::*list) {
+    const double room = collectNets(hub.size() / netStride, [&](std::size_t k, Visible &part) {
+        const auto net = static_cast<std::uint32_t>(k * netStride);
+        const auto pins = geometry->pins.getPinsOf(net);
         BBox box = BBox::getEmpty();
         Point sum;
-        const auto pins = geometry->pins.getPinsOf(net);
         for (const std::uint32_t pin : pins) {
             const Point at = getPin(pin);
             box.extend(at);
             sum = Point(sum.x + at.x, sum.y + at.y);
         }
+        const bool isLong = box.getHalfPerimeter() > longNet;
+        if (!isDrawn(box) || !style[isLong ? Layer::LongNets : Layer::ShortNets].isShown) {
+            return 0.0;
+        }
         const auto count = static_cast<double>(pins.size());
-        if (count < 2.0 || box.getHalfPerimeter() < 1.0 || !box.isOverlapping(screen)) {
-            return;
-        }
-        hub[net] = Point(sum.x / count, sum.y / count);
-        if (list == nullptr) {
-            const bool isLong = box.getHalfPerimeter() > longNet;
-            if (!style[isLong ? Layer::LongNets : Layer::ShortNets].isShown) {
-                return;
-            }
-            list = isLong ? &BandContent::longNets : &BandContent::shortNets;
-        }
-        part.netPixels +=
-            static_cast<std::uint64_t>(box.getIntersection(screen).getHalfPerimeter());
+        hub[net] = pins.size() == 2 ? getPin(pins.front()) : Point(sum.x / count, sum.y / count);
         forEachBand(box, [&](std::size_t b) {
-            (part.bands[b].*list).push_back(net);
+            (isLong ? part.bands[b].longNets : part.bands[b].shortNets).push_back(net);
         });
-    };
-    if (style.showsNets()) {
-        collect(hub.size() / netStride, [&](std::size_t k, Visible &part) {
-            add(static_cast<std::uint32_t>(k * netStride), part, nullptr);
-        });
-        std::uint64_t netPixels = 1;
-        for (const Visible &part : visible) {
-            netPixels += part.netPixels;
-        }
-        const double area = getPixels(geometry->die).getIntersection(screen).getArea();
-        netWeight = std::min(1.0, meanNetLight * area / static_cast<double>(netPixels));
-    }
-    collect(markedNets.size(), [&](std::size_t k, Visible &part) {
-        add(markedNets[k], part, &BandContent::markedNets);
+        return box.getIntersection(screen).getHalfPerimeter();
     });
+    netWeight = std::min(1.0, meanNetLight * room);
 }
 
-void LayoutRenderer::Impl::addNet(LineLayer &layer, std::uint32_t net, double weight,
-                                  double bottom) const {
-    const auto getInBand = [bottom](const Point &at) {
-        return Point(at.x, at.y - bottom);
-    };
-    const auto pins = geometry->pins.getPinsOf(net);
-    if (pins.size() == 2) {
-        layer.addLine(getInBand(getPin(pins.front())), getInBand(getPin(pins.back())), weight);
+void LayoutRenderer::Impl::findMarks(std::size_t m) {
+    if (!hasMarksIn(m)) {
         return;
     }
-    const Point center = getInBand(hub[net]);
-    for (const std::uint32_t pin : pins) {
-        layer.addLine(getInBand(getPin(pin)), center, weight);
+    const auto &[cells, nets] = marks[m];
+    collect(cells.size(), [&, &cells = cells](std::size_t k, Visible &part) {
+        const BBox box = getMarkBox(cells[k].cell);
+        if (box.isOverlapping(screen)) {
+            forEachBand(box, [&](std::size_t b) {
+                part.bands[b].marks[m].cells.push_back(cells[k]);
+            });
+        }
+    });
+    const double room = collectNets(nets.size(), [&, &nets = nets](std::size_t k, Visible &part) {
+        const auto pins = geometry->pins.getPinsOf(nets[k].net);
+        BBox box = BBox::getEmpty();
+        for (const std::uint32_t pin : pins) {
+            box.extend(getPin(pin));
+        }
+        if (!isDrawn(box)) {
+            return 0.0;
+        }
+        forEachBand(box, [&](std::size_t b) {
+            part.bands[b].marks[m].nets.push_back(nets[k]);
+        });
+        return 0.5 * nets[k].weight * static_cast<double>(pins.size() - 1) *
+               box.getIntersection(screen).getHalfPerimeter();
+    });
+    markWeight[m] = std::min(1.0, meanMarkedLight * room);
+}
+
+void LayoutRenderer::Impl::addNet(LineLayer &layer, std::uint32_t net, const Point &start,
+                                  double weight, double bottom) const {
+    const Point from(start.x, start.y - bottom);
+    for (const std::uint32_t pin : geometry->pins.getPinsOf(net)) {
+        const Point to = getPin(pin);
+        layer.addLine(from, Point(to.x, to.y - bottom), weight);
     }
 }
 
 void LayoutRenderer::Impl::fill(Band &band, std::size_t b) const {
     const auto width = static_cast<std::size_t>(screen.getWidth());
     const auto bottom = static_cast<double>(b * bandHeight);
-    const auto addBoxes = [bottom](std::span<const BBox> boxes, auto add) {
-        for (const BBox &box : boxes) {
-            add(BBox(Point(box.lowerLeft.x, box.lowerLeft.y - bottom),
-                     Point(box.upperRight.x, box.upperRight.y - bottom)));
-        }
+    const auto getInBand = [bottom](const BBox &box) {
+        return BBox(Point(box.lowerLeft.x, box.lowerLeft.y - bottom),
+                    Point(box.upperRight.x, box.upperRight.y - bottom));
     };
     band.row.resize(width);
     band.cells.clear(width);
@@ -519,36 +578,41 @@ void LayoutRenderer::Impl::fill(Band &band, std::size_t b) const {
         band.shortNets.clear(width);
         band.longNets.clear(width);
     }
-    if (showsMarked(markedCells)) {
-        band.markedCells.clear(width);
-    }
-    if (showsMarked(markedNets)) {
-        band.markedNets.clear(width);
+    for (std::size_t m = 0; m < marks.size(); ++m) {
+        if (hasMarksIn(m)) {
+            band.marks[m].cells.clear(width);
+            band.marks[m].nets.clear(width);
+        }
     }
     for (const Visible &part : visible) {
         const BandContent &content = part.bands[b];
-        addBoxes(content.cells, [&](const BBox &box) {
+        for (const BBox &cell : content.cells) {
+            const BBox box = getInBand(cell);
             band.cells.addBox(box, 1.0);
             if (outlineWeight > 0.0) {
                 band.outlines.addOutline(box, outlineWeight);
             }
-        });
-        addBoxes(content.markedCells, [&](const BBox &box) {
-            band.markedCells.addBox(box, markedFill);
-            band.markedCells.addOutline(box, 1.0);
-        });
+        }
         const auto getWeight = [this](std::uint32_t net) {
             const auto numPins = static_cast<double>(geometry->pins.getPinsOf(net).size());
             return netWeight * std::min(1.0, pinsAtFullLight / numPins);
         };
         for (const std::uint32_t net : content.shortNets) {
-            addNet(band.shortNets, net, getWeight(net), bottom);
+            addNet(band.shortNets, net, hub[net], getWeight(net), bottom);
         }
         for (const std::uint32_t net : content.longNets) {
-            addNet(band.longNets, net, getWeight(net), bottom);
+            addNet(band.longNets, net, hub[net], getWeight(net), bottom);
         }
-        for (const std::uint32_t net : content.markedNets) {
-            addNet(band.markedNets, net, 1.0, bottom);
+        for (std::size_t m = 0; m < marks.size(); ++m) {
+            for (const MarkedCell &marked : content.marks[m].cells) {
+                const BBox box = getInBand(getMarkBox(marked.cell));
+                band.marks[m].cells.addBox(box, marked.fill);
+                band.marks[m].cells.addOutline(box, marked.edge);
+            }
+            for (const MarkedNet &marked : content.marks[m].nets) {
+                addNet(band.marks[m].nets, marked.net, getPin(marked.startPin),
+                       markWeight[m] * marked.weight, bottom);
+            }
         }
     }
 }
@@ -667,12 +731,11 @@ void LayoutRenderer::Impl::paintNets(const PixelRow &row, std::span<const std::u
     }
 }
 
-void LayoutRenderer::Impl::paintMarked(const PixelRow &row, std::span<const std::uint32_t> amount,
-                                       double full) const {
+void LayoutRenderer::Impl::paintMarks(const PixelRow &row, const Color &color,
+                                      std::span<const std::uint32_t> amount, double full) const {
     for (std::size_t column = 0; column < row.pixels.size(); ++column) {
         if (amount[column] != 0) {
-            blend(row.pixels[column], style[Layer::Selection].color,
-                  std::min(1.0, amount[column] / full));
+            blend(row.pixels[column], color, std::min(1.0, amount[column] / full));
         }
     }
 }
@@ -708,15 +771,68 @@ void LayoutRenderer::Impl::paintBand(std::size_t b, const ImageView &image) {
         if (style.showsNets()) {
             paintNets(row, band.shortNets.getRow(line), band.longNets.getRow(line));
         }
-        if (showsMarked(markedCells)) {
-            paintMarked(row, band.markedCells.getRow(line), fullCover);
-        }
-        if (showsMarked(markedNets)) {
-            paintMarked(row, band.markedNets.getRow(line), fullLight);
+        for (std::size_t m = 0; m < marks.size(); ++m) {
+            if (hasMarksIn(m)) {
+                const Color &color = style[markedLayers[m]].color;
+                paintMarks(row, color, band.marks[m].cells.getRow(line), fullCover);
+                paintMarks(row, color, band.marks[m].nets.getRow(line), fullLight);
+            }
         }
         std::ranges::transform(band.row, image.pixels.subspan(row.y * image.width).begin(),
                                getPacked);
     }
+}
+
+void LayoutRenderer::Impl::setMarked(std::span<const std::uint32_t> cells,
+                                     std::span<const std::uint32_t> nets) {
+    std::vector<bool> isSelected(geometry->width.size());
+    for (const std::uint32_t c : cells) {
+        isSelected[c] = true;
+    }
+    auto &[connectivity, selection] = marks;
+    connectivity = getMarks(geometry->getNetsOf(cells), isSelected);
+    selection = getMarks(nets, isSelected);
+    for (const std::uint32_t c : cells) {
+        selection.cells.push_back({.cell = c, .fill = selectedFill});
+    }
+}
+
+Marks LayoutRenderer::Impl::getMarks(std::span<const std::uint32_t> nets,
+                                     const std::vector<bool> &isSelected) const {
+    if (nets.empty()) {
+        return {};
+    }
+    const NetlistPins &pins = geometry->pins;
+    std::vector<std::size_t> numPins;
+    for (const std::uint32_t net : nets) {
+        numPins.push_back(pins.getPinsOf(net).size());
+    }
+    const auto middle = numPins.begin() + std::ssize(numPins) / 2;
+    std::ranges::nth_element(numPins, middle);
+    const auto pinsInFull = static_cast<float>(std::max(pinsAlwaysInFull, *middle));
+
+    Marks found;
+    std::vector<float> strongest(isSelected.size());
+    for (const std::uint32_t net : nets) {
+        const auto all = pins.getPinsOf(net);
+        const auto start = std::ranges::find_if(all, [&](std::uint32_t pin) {
+            return isSelected[pins.pinCell[pin]];
+        });
+        const float weight = std::min(1.0F, pinsInFull / static_cast<float>(all.size()));
+        found.nets.push_back({.net = net,
+                              .startPin = start == all.end() ? pins.netPinStart[net] : *start,
+                              .weight = weight});
+        for (const std::uint32_t pin : all) {
+            float &strength = strongest[pins.pinCell[pin]];
+            strength = std::max(strength, weight);
+        }
+    }
+    for (std::uint32_t c = 0; c < strongest.size(); ++c) {
+        if (const float strength = strongest[c]; strength > 0.0F && !isSelected[c]) {
+            found.cells.push_back({.cell = c, .edge = strength, .fill = connectedFill * strength});
+        }
+    }
+    return found;
 }
 
 void LayoutRenderer::Impl::draw(const Motion &motion, const Camera &newCamera,
@@ -735,7 +851,6 @@ void LayoutRenderer::Impl::draw(const Motion &motion, const Camera &newCamera,
     for (Visible &part : visible) {
         part.bands.resize(numBands);
         std::ranges::for_each(part.bands, &BandContent::clear);
-        part.netPixels = 0;
     }
     parallelFor(corner.size(), [&](std::size_t c) {
         corner[c] = getPixel(Point(std::lerp(motion.fromX[c], motion.toX[c], motion.progress),
@@ -743,6 +858,9 @@ void LayoutRenderer::Impl::draw(const Motion &motion, const Camera &newCamera,
     });
     findCells();
     findNets();
+    for (std::size_t m = 0; m < marks.size(); ++m) {
+        findMarks(m);
+    }
     tbb::parallel_for(std::size_t{0}, numBands, [&](std::size_t b) {
         paintBand(b, image);
     });
@@ -755,8 +873,7 @@ LayoutRenderer::~LayoutRenderer() = default;
 
 void LayoutRenderer::setMarked(std::span<const std::uint32_t> cells,
                                std::span<const std::uint32_t> nets) {
-    pImpl->markedCells.assign(cells.begin(), cells.end());
-    pImpl->markedNets.assign(nets.begin(), nets.end());
+    pImpl->setMarked(cells, nets);
 }
 
 void LayoutRenderer::setHeatMap(std::shared_ptr<const HeatMap> map, double hottest) {

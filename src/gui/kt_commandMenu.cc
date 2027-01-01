@@ -36,7 +36,7 @@ constexpr std::array<std::pair<const char *, const char *>, 9> mouseHelp{{
     {"Shift+drag", "Zoom to the box"},
     {"Wheel", "Zoom at the cursor"},
     {"M, then drag", "Measure; Shift keeps the ruler straight"},
-    {"Right-click", "Connectivity, nets and heat maps"},
+    {"Right-click", "Select a cell and open the menu"},
     {"Double-click a net", "Zoom to it"},
 }};
 

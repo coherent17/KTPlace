@@ -190,6 +190,22 @@ std::shared_ptr<const LayoutGeometry> LayoutGeometry::of(const ktDM &db) {
     return geometry;
 }
 
+std::vector<std::uint32_t> LayoutGeometry::getNetsOf(std::span<const std::uint32_t> cells) const {
+    std::vector<bool> isReached(netName.size());
+    for (const std::uint32_t cell : cells) {
+        for (const std::uint32_t net : getNetsOf(cell)) {
+            isReached[net] = true;
+        }
+    }
+    std::vector<std::uint32_t> nets;
+    for (std::uint32_t net = 0; net < isReached.size(); ++net) {
+        if (isReached[net]) {
+            nets.push_back(net);
+        }
+    }
+    return nets;
+}
+
 LayoutFrame LayoutFrame::getCommitted(std::shared_ptr<const LayoutGeometry> geometry,
                                       const ktDM &db, std::string stage) {
     LayoutFrame frame;

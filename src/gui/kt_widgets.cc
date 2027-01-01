@@ -82,6 +82,12 @@ struct ButtonColors {
 };
 
 ButtonColors getColorsOf(const Button &button) {
+    if (button.isOn) {
+        return {.fill = Theme::accent,
+                .content = Theme::accent,
+                .fillAtRest = 0.18F,
+                .fillHovered = 0.28F};
+    }
     switch (button.look) {
         case ButtonLook::Primary:
             return {.fill = Theme::accent, .content = white, .fillAtRest = 0.88F};
@@ -95,12 +101,6 @@ ButtonColors getColorsOf(const Button &button) {
                 .fill = white, .content = Theme::text, .fillAtRest = 0.07F, .fillHovered = 0.13F};
         case ButtonLook::Plain:
             break;
-    }
-    if (button.isOn) {
-        return {.fill = Theme::accent,
-                .content = Theme::accent,
-                .fillAtRest = 0.18F,
-                .fillHovered = 0.28F};
     }
     return {.fill = white,
             .content = button.label[0] == '\0' ? Theme::muted : Theme::text,

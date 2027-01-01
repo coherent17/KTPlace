@@ -23,7 +23,6 @@ enum class Icon : ImWchar {
     Fit = 0xe112,
     Focus = 0xe29e,
     Folder = 0xe247,
-    Hidden = 0xe0bb,
     Image = 0xe53c,
     Keyboard = 0xe284,
     LaterView = 0xe2a0,
