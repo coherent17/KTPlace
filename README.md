@@ -332,7 +332,7 @@ source ktplace.sh   # written by the build: puts ktplace on PATH
 | `datamodel/` | `ktDM`, the shared design: netlist, rows, fences, wirelength and the legality check |
 | `io/` | the Bookshelf and LEF/DEF readers and the `.pl` writer |
 | `globalPlacer/`, `legalizer/`, `detailPlacer/` | one folder per algorithm |
-| `solver/` | conjugate gradient, Poisson, network simplex and assignment solvers |
+| `solver/` | one folder per solver: gradient descent, Poisson, conjugate gradient, network simplex, assignment |
 | `visualization/`, `gui/` | the pictures; the window |
 | `tcl/`, `geometry/`, `util/` | the Tcl interpreter; points, boxes and intervals; options, logging and timers |
 
