@@ -2,34 +2,18 @@
 
 # FastDP
 
-A guided reading of **"An Efficient and Effective Detailed Placement Algorithm"**, Min
-Pan, Natarajan Viswanathan and Chris Chu, *ICCAD* 2005, pages 48–55. The placer it
-describes is known as **FastDP** (FastPlace-DP). See [references](../../references.md)
-for links.
+A guided reading of **"An Efficient and Effective Detailed Placement Algorithm"**, Min Pan, Natarajan
+Viswanathan and Chris Chu, *ICCAD* 2005, pages 48–55 ([link](../../references.md)). The placer is known as
+FastDP, for FastPlace-DP.
 
-**In one paragraph.** FastDP is a detailed placer: it takes a *legal* placement and
-moves cells to shorten the wires, keeping the placement legal. It combines four
-techniques. **Global Swap** computes, for each cell, the region where its wires would
-be shortest (from the medians of its nets' bounding boxes) and swaps the cell with a
-cell or a gap there. **Vertical Swap** moves a cell one row towards that region.
-**Local Re-ordering** tries every order of three neighbouring cells. **Single-Segment
-Clustering** slides the cells of a row segment, without changing their order, to their
-exact best positions. The first three run in a loop until the wirelength stops
-improving, and clustering runs before and after the loop.
+FastDP is a detailed placer: it shortens the wires of a *legal* placement and keeps it legal, with four
+techniques. **Global Swap** moves a cell to the region where its wires are shortest, in exchange for a cell or
+a gap there. **Vertical Swap** moves it one row towards that region. **Local Re-ordering** tries every order of
+three neighbouring cells. **Single-Segment Clustering** slides the cells of a row, in their order, to their
+best positions. The first three repeat until the wirelength stops improving; clustering runs before and after.
 
-**Where it sits in the flow.** FastDP is the last placement stage in KTPlace. It runs
-after legalization (by default [Abacus](../../legalization/abacus/README.md)) and its
-result is the placement that gets written out.
-
-## Read first
-
-[Foundations](../../foundations/README.md) chapter 1 (the placement problem and HPWL)
-and chapter 2 (slopes and the minimum of a function). The [Abacus](../../legalization/abacus/README.md)
-guide is not required, but its [chapter 3](../../legalization/abacus/03-clusters-and-dynamic-programming.md)
-uses the same clustering idea with a different objective, and reading both makes each
-one clearer.
-
-## Chapters
+**Read first:** [Foundations](../../foundations/README.md) chapters 1 and 2. Clustering is the idea of
+[Abacus, chapter 3](../../legalization/abacus/03-clusters-and-dynamic-programming.md), with another goal.
 
 | # | Chapter | What you learn | Paper |
 | --- | --- | --- | --- |
@@ -39,20 +23,4 @@ one clearer.
 | 4 | [Single-Segment Clustering](04-single-segment-clustering.md) | the fixed-order segment problem, bounds, the clustering algorithm and its proof | §III-D, Figures 4–5, Table II |
 | 5 | [Results](05-results.md) | the IBM and ISPD 2005 comparisons with Fengshui, rowIroning and Domino | §IV, Tables III–VI |
 
-```mermaid
-flowchart LR
-    f["Foundations 1, 2"]:::found --> d1["1 · The flow"]:::simpl
-    d1 --> d2["2 · Global Swap"]:::simpl
-    d2 --> d3["3 · Vertical Swap, Re-ordering"]:::simpl
-    d3 --> d4["4 · Single-Segment Clustering"]:::simpl
-    d4 --> d5["5 · Results"]:::simpl
-    classDef io fill:#fef3c7,stroke:#d97706,color:#451a03
-    classDef stage fill:#ccfbf1,stroke:#0f766e,color:#042f2e
-    classDef found fill:#e0e7ff,stroke:#4f46e5,color:#1e1b4b
-    classDef simpl fill:#fce7f3,stroke:#db2777,color:#500724
-    classDef mov fill:#dbeafe,stroke:#2563eb,color:#172554
-    classDef fixed fill:#e5e7eb,stroke:#374151,color:#111827
-```
-
-The [glossary](../../glossary.md) lists every symbol used here and has the whole
-algorithm in a few lines.
+The [glossary](../../glossary.md#fastdp) has every symbol, and the algorithm in a few lines.

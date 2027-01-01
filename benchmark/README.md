@@ -1,138 +1,47 @@
-# KTPlace benchmarks
+# Benchmarks
 
-The benchmark suites are committed here, gzipped (about 245 MB), grouped by
-input format: Bookshelf designs under `bookshelf/`, LEF/DEF designs under
-`lefdef/`. ktplace reads `.gz` files directly. The ISPD 2006 designs are the
-exception: only their evaluator is committed, and `fetch_benchmarks.py`
-downloads the designs. The script fetches any suite from its original publisher,
-into the same layout and also gzipped, and the contest suites' own evaluators
-into `<suite>/evaluator/`. The committed files are compressed with `pigz -11`
-(zopfli), which reads exactly as fast as ordinary gzip; the fetcher, which uses
-only the Python standard library, compresses at level 9.
+| suite | designs | published by |
+| --- | --- | --- |
+| `bookshelf/ISPD_2005` | `adaptec1`–`adaptec4`, `bigblue1`–`bigblue4` | [ISPD 2005 contest](https://www.ispd.cc/contests/05/contest.htm) |
+| `bookshelf/ISPD06` | `adaptec5`, `newblue1`–`newblue7` | [ISPD 2006 contest](https://www.ispd.cc/contests/06/contest.html) |
+| `bookshelf/ICCAD04` | `ibm01`–`ibm18` | [ICCAD04, IBM-MSwPins](https://vlsicad.eecs.umich.edu/BK/ICCAD04bench/ibmMSWpinsICCAD04Bench_BOOKSHELF.tar.gz) |
+| `bookshelf/ICCAD04` | `dma`, `dsp1`, `dsp2`, `risc1`, `risc2` | [ICCAD04, Faraday](https://vlsicad.eecs.umich.edu/BK/ICCAD04bench/FARADAY_ICCAD04Bench.tar.gz) |
+| `lefdef/ISPD_2015` | 16 designs `mgc_*` | [ISPD 2015 contest](https://www.ispd.cc/contests/15/web/benchmarks/ispd_2015_contest_benchmark.tgz) |
 
-```sh
-python3 benchmark/fetch_benchmarks.py            # fetch everything missing
-python3 benchmark/fetch_benchmarks.py --list     # show the sources
-python3 benchmark/fetch_benchmarks.py --suite ICCAD04 --design ibm01
-```
-
-The script only needs the Python standard library. It skips designs and
-evaluator files that are already present, so it is safe to re-run.
-
-## The CI designs: `adaptec1` and `ibm01`
-
-`bookshelf/ISPD_2005/adaptec1` is the CI smoke design.
-`bookshelf/ICCAD04/ibm01` is the CI design with movable macros:
-
-* 246 of its 12,506 movable cells are **macros**, so the flow places and legalizes them
-  before the small cells. Every `ibm` design but `ibm05` has such macros; most of the
-  ISPD 2005 designs have none.
-* It is small: the whole flow takes a few seconds.
-
-CI places both designs twice. The first runs must be legal and match the contest's
-HPWL, and the second runs must write byte-identical files.
-
-## Sources
-
-| suite | format | designs | source |
-|-------|--------|---------|--------|
-| `lefdef/ISPD_2015` | LEF/DEF | `mgc_*` (16) | [ispd.cc contest site](https://www.ispd.cc/contests/15/web/benchmarks/ispd_2015_contest_benchmark.tgz) |
-| `bookshelf/ICCAD04` | Bookshelf | `ibm01`–`ibm18` | [UMich ICCAD04bench](https://vlsicad.eecs.umich.edu/BK/ICCAD04bench/ibmMSWpinsICCAD04Bench_BOOKSHELF.tar.gz) (IBM-MSwPins) |
-| `bookshelf/ICCAD04` | Bookshelf | `dma`, `dsp1`, `dsp2`, `risc1`, `risc2` | [UMich ICCAD04bench](https://vlsicad.eecs.umich.edu/BK/ICCAD04bench/FARADAY_ICCAD04Bench.tar.gz) (Faraday) |
-| `bookshelf/ISPD_2005` | Bookshelf | `adaptec1`–`adaptec4`, `bigblue1`–`bigblue4` | [ISPD 2005 contest site](https://www.ispd.cc/contests/05/contest.htm), one archive per design |
-| `bookshelf/ISPD06` | Bookshelf | `adaptec5`, `newblue1`–`newblue7` | [ISPD 2006 contest site](https://www.ispd.cc/contests/06/contest.html), one archive per design; fetched, not committed |
-
-## Layout
-
-One directory per design, holding gzipped files named after the design:
-
-```
-benchmark/lefdef/ISPD_2015/mgc_des_perf_a/{floorplan.def.gz, cells.lef.gz, tech.lef.gz, ...}
-benchmark/bookshelf/ICCAD04/ibm01/{ibm01.nodes.gz, ibm01.nets.gz, ibm01.pl.gz, ...}
-benchmark/bookshelf/ISPD_2005/adaptec1/{adaptec1.nodes.gz, adaptec1.nets.gz, ...}
-benchmark/bookshelf/ISPD06/newblue1/{newblue1.nodes.gz, newblue1.nets.gz, ...}
-```
-
-The upstream archives are inconsistent — the Faraday archive nests its files in
-`DMA/BOOKSHELF/dma_BS.*` with a `_BS` suffix, and some members are gzipped — so
-the script normalises all of that away. You do not need to do it by hand.
-
-## Running
+Each design has its own folder of gzipped files, which ktplace reads as they are. Everything but ISPD 2006
+is committed (about 245 MB). To download what is missing from its publisher, evaluators included:
 
 ```sh
-./build/bin/ktplace ./benchmark/lefdef/ISPD_2015/mgc_des_perf_a -w ./output/mgc_des_perf_a
-./build/bin/ktplace ./benchmark/bookshelf/ICCAD04/ibm01 -w ./output/ibm01
+python3 benchmark/fetch_benchmarks.py                                  # everything
+python3 benchmark/fetch_benchmarks.py --suite ICCAD04 --design ibm01   # one design
+python3 benchmark/fetch_benchmarks.py --list                           # what there is
 ```
 
-The input format is auto-detected: a directory containing a `.def`/`.def.gz`
-is read as LEF/DEF, anything else as Bookshelf. The placement is written to
-`<work-dir>/placed.pl`, and the animation, the final image and the convergence plot
-to `<work-dir>/plots/`.
+[`bm_status.md`](bm_status.md) has our wirelength, legality and run time for every design, next to published
+results. CI places `adaptec1` and `ibm01`, which has 246 movable macros, twice each: the results must be
+legal, and both runs must write the same bytes.
 
-## File formats
+## Evaluators
 
-Bookshelf circuits ship as `.nodes` (cells), `.nets` (connectivity), `.pl`
-(initial placement), `.scl` (row structure), `.wts` (net weights) and `.aux`
-(manifest). Terminals in `.nodes` are the die I/O pads; they are fixed and are
-marked `/FIXED` in `.pl`. Gzipped (`.gz`) inputs are read transparently.
-
-## Benchmark status
-
-[`bm_status.md`](bm_status.md) lists our HPWL, legality verdict and runtime per
-design next to published results: SimPL (IEEE TCAD 2012) on ISPD 2005;
-Eh?Placer, NTUplace4dr and DREAMPlace 3.0 (ICCAD 2020) on the fenced ISPD 2015
-designs; and Kraftwerk2 and NTUplace3 (IEEE TCAD 2008) on ICCAD04.
-
-## ISPD 2005 contest evaluator
-
-`bookshelf/ISPD_2005/evaluator/` holds the contest's own scripts, unchanged, from the
-[ISPD 2005 contest page](https://www.ispd.cc/contests/05/contest.htm), written by
-the organizer, Gi-Joon Nam (IBM):
-
-- `hpwl.pl`: HPWL with pin offsets, the contest's metric.
-- `legal2.pl`: the contest's final legality check (March 2005). It checks that
-  terminals did not move, that every movable cell is inside the rows it covers
-  and aligned to them, and that nothing overlaps.
-- `legal.pl`: the earlier legality check (January 2005), kept for reference.
-  `legal2.pl` adds the check against each row's own x-range and reports overlaps
-  as `ERROR Type3` rather than `ErrorType3`; `evaluate.sh` uses `legal2.pl`.
-
-They read plain Bookshelf files, so `evaluate.sh` unpacks a design and runs both:
+**ISPD 2005.** `evaluate.sh` runs the contest's own scripts: `hpwl.pl` for the wirelength and `legal2.pl`
+for legality (`legal.pl` is an older version). It fails if the placement has a legality error.
 
 ```sh
 benchmark/bookshelf/ISPD_2005/evaluator/evaluate.sh benchmark/bookshelf/ISPD_2005/adaptec1 output/adaptec1/placed.pl
-#          Total HPWL: 79443114
-# Legality: 0 error(s)
 ```
 
-It exits non-zero if the placement has any legality error. The contest did not
-allow cells to be rotated or mirrored (organizer's announcement of 21 January
-2005), and `hpwl.pl` ignores the orientation column, scoring every cell as `N`.
-
-## ISPD 2006 contest scripts
-
-ISPD 2006 is not committed. `fetch_benchmarks.py --suite ISPD06` downloads its
-designs and the contest's scripts into `bookshelf/ISPD06/evaluator/`: `hpwl.pl`,
-`check_legality.pl`, `check_density_target.pl`, and the variant newblue1 needs
-with its `transformed.list`. The 2006 score is not plain HPWL. Each design has a
-target density (adaptec5 0.5, newblue1 0.8, newblue2 0.9, newblue3 0.8,
-newblue4 0.5, newblue5 0.5, newblue6 0.8, newblue7 0.8), and the score is
+**ISPD 2006.** The scripts are downloaded with the designs. The score is the wirelength, raised where a
+120 × 120 bin grid is fuller than the design's target density:
 
     scaled HPWL = HPWL * (1 + scaled overflow per bin / 100)
 
-with the overflow measured on a 120 x 120 bin grid; the placement must also be
-legal, and the contest scaled the score by run time too (up to 10%).
+| target density | designs |
+| --- | --- |
+| 0.5 | `adaptec5`, `newblue4`, `newblue5` |
+| 0.8 | `newblue1`, `newblue3`, `newblue6`, `newblue7` |
+| 0.9 | `newblue2` |
 
-## ISPD 2015 placement checker
+**ISPD 2015.** The contest scored a routed design with a tool that was never released. The
+`placement_checker` it did publish only tells whether a placement DEF is well formed and legal.
 
-The ISPD 2015 contest scored placements by routing them with Mentor's
-Olympus-SoC, which was never released. The only tool it published is
-`placement_checker`, which checks that a placement DEF is well formed and legal;
-it is in `lefdef/ISPD_2015/evaluator/`.
-
-## Fetching the evaluators
-
-`fetch_benchmarks.py` also downloads each contest's scripts into
-`<suite>/evaluator/`, skipping files that are already there, so the committed
-ISPD 2005 and 2015 copies are left alone. ICCAD04 is an academic release with
-no contest evaluator.
+**ICCAD04** has no evaluator.

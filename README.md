@@ -2,8 +2,8 @@
 
 <p align="center">
   <b>An open-source know thyself placement engine.</b><br>
-  ePlace global placement, Abacus legalization and FastDP detailed placement in modern C++,<br>
-  driven from the command line, a Tcl shell or a desktop GUI.
+  Global placement, legalization and detailed placement in modern C++,<br>
+  from the command line, a Tcl shell or a desktop window.
 </p>
 
 <p align="center">
@@ -15,268 +15,52 @@
 </p>
 
 <p align="center">
-  <a href="#why-know-thyself">Why "know thyself"</a> ·
   <a href="#quick-start">Quick start</a> ·
-  <a href="#tcl-flows-and-the-console">Tcl flows</a> ·
-  <a href="#desktop-gui">GUI</a> ·
-  <a href="#configuration">Configuration</a> ·
-  <a href="#benchmarks">Benchmarks</a> ·
-  <a href="#install-a-release">Install a release</a> ·
-  <a href="docs/README.md">Documentation</a>
+  <a href="#results">Results</a> ·
+  <a href="#command-line">Command line</a> ·
+  <a href="#tcl">Tcl</a> ·
+  <a href="#window">Window</a> ·
+  <a href="#options">Options</a> ·
+  <a href="#algorithms">Algorithms</a> ·
+  <a href="docs/README.md">Guides</a>
 </p>
 
 <p align="center">
-  <img src="assets/adaptec1.gif" width="49%" alt="ePlace global placement, legalization and detailed placement of adaptec1">
-  <img src="assets/adaptec1_routing_demand.gif" width="49%" alt="Routing demand of the same adaptec1 run, frame by frame">
+  <img src="assets/adaptec1.gif" width="49%" alt="adaptec1 from global placement to the final placement">
+  <img src="assets/adaptec1_routing_demand.gif" width="49%" alt="Routing demand during the same run">
 </p>
 
-<p align="center"><sub>
-adaptec1 (ISPD 2005) with the default flow. Right: the same run's routing
-demand, frame for frame; each net spreads one unit over its pins' bounding box (1/(w·h) per unit area).
-Drawn with <code>anim_zoom 1</code> and <code>anim_max_frames 160</code>.
-</sub></p>
+<p align="center"><sub>adaptec1 (211,447 cells) with the default flow, and the routing demand of the same run.</sub></p>
 
-<p align="center">
-  <img src="assets/gui_demo.gif" width="100%" alt="Using the KTPlace GUI on adaptec1: opening the design, global placement with every net drawn, legalization and detailed placement, the nets of one cell, the routing demand, the Tcl console and the replay">
-</p>
+KTPlace reads a chip design, finds a place for every cell so that the wires are short, and writes the
+placement. KT stands for *know thyself*: nothing in it is a black box.
 
-<p align="center"><sub>
-The desktop GUI on adaptec1 (211,447 cells, 221,142 nets): open the design, place it stage by stage,
-draw every net or only those of one cell, map the routing demand, and replay the run.
-</sub></p>
-
-## Why "know thyself"
-
-The KT in KTPlace stands for *know thyself*, and it is the project's goal: a placer
-with no black boxes. Whoever uses or works on KTPlace should be able to know
-everything it does, and why.
-
-- **Every algorithm is built from its paper.** Each stage is implemented here, in
-  readable modern C++, from the publication it follows, and the
-  [references](docs/references.md) list them all.
-- **Every algorithm is explained from first principles.** The
-  [documentation](docs/README.md) walks through each one, from the basic math up to
-  the paper's last section, and assumes only basic calculus. The shared background
-  (the placement problem, the linear algebra, solving large systems, net models) is
-  written once in [Foundations](docs/foundations/README.md), and there are guides to
-  [ePlace](docs/global-placement/eplace/README.md),
-  [SimPL](docs/global-placement/simpl/README.md),
-  [Kraftwerk2](docs/global-placement/kraftwerk2/README.md),
-  [Abacus](docs/legalization/abacus/README.md) and
-  [FastDP](docs/detailed-placement/fastdp/README.md).
-- **Every run can be watched.** Animations, convergence plots, routing-demand maps and
-  the GUI show what each stage does to the placement, step by step.
-- **Every result is reproducible.** The same input gives a byte-identical placement on
-  every run.
-
-## Highlights
-
-- **A complete flow.** ePlace, SimPL, Kraftwerk2 or NTUplace for global placement; Abacus, Tetris or RippleLG for
-  legalization; FastDP for detailed placement; and an independent legality check (overlaps, die, rows, sites, fences).
-- **Macros, multi-row cells and fences.** Movable macros are placed together with the small cells, moved apart as
-  little as possible, and the small cells are placed again around them; cells taller than a row and the fence
-  regions of ISPD 2015 are supported.
-- **Bookshelf and LEF/DEF.** The format is detected from the directory; gzipped files are read directly.
-- **Scriptable.** Every step is a Tcl command: run a script, type into `ktplace --shell`, or use the GUI's console.
-- **Deterministic.** The same input gives a byte-identical placement with any number of threads, and CI
-  compares two runs on every change.
-- **Pictures built in.** An animated GIF of the run, a routing-demand GIF in step with it and a
-  high-resolution final image, all rendered in C++ with no external tools.
-- **Explained from first principles.** A step-by-step guide to each algorithm in [`docs/`](docs/README.md).
-- **Self-contained.** oneTBB, zlib and CImg are submodules linked into the binary; a release runs on any x86-64 Linux.
+- **Explained.** Every algorithm is written from its paper, in readable C++, and the
+  [guides](docs/README.md) explain each one from basic calculus up.
+- **Visible.** Watch a run in the window, or afterwards as a GIF.
+- **Reproducible.** The same input gives a byte-identical placement with any number of threads.
+- **Complete.** Movable macros, cells of several rows, fence regions, Bookshelf and LEF/DEF input, and a
+  legality check that is independent of the placers.
 
 ## Quick start
+
+With g++ 13 or newer and GNU make (nothing else has to be installed):
 
 ```sh
 git clone --recurse-submodules https://github.com/coherent17/KTPlace.git
 cd KTPlace
-make -j"$(nproc)"
-source ktplace.sh
+make -j"$(nproc)"            # add GUI=1 for the window
+source ktplace.sh            # puts ktplace on the PATH
 ktplace benchmark/bookshelf/ICCAD04/ibm01 -w output/ibm01
 ```
 
-`output/ibm01` then holds `placed.pl`, `plots/placement.gif`, `plots/routing_demand.gif`, the final
-`plots/placement.png` and the logs.
+`output/ibm01` then holds `placed.pl`, the pictures in `plots/` and the logs. Ready-made programs are
+under [Releases](#releases).
 
-## Usage
+## Results
 
-```sh
-ktplace <input_dir> [options]
-ktplace benchmark/bookshelf/ICCAD04/ibm01 -w output/ibm01
-```
-
-A directory with a `.def`/`.def.gz` is read as LEF/DEF, anything else as Bookshelf.
-
-| option | meaning |
-| --- | --- |
-| `-w, --work-dir <dir>` | where everything is written (default: cwd) |
-| `-tcl, --tcl <file>` | Tcl script that configures the run, or is the run (below) |
-| `--shell` | interactive Tcl console (prompt on stderr) |
-| `--gui` | the desktop window (needs `make GUI=1`) |
-| `-v, --verbose` | also echo the trace log to the console |
-
-Everything a run writes goes under `-w`: `placed.pl`, `plots/` (`placement.gif`, the matching
-`routing_demand.gif`, the final `placement.png` and, with SimPL, `simpl_convergence.png`), `ktplace.log`
-and `ktplace_trace.log`. stdout is never written.
-
-## Tcl flows and the console
-
-The flow is also a set of Tcl commands, so a script can be the run itself:
-
-```tcl
-# flow.tcl:  ktplace -w output/ibm01 -tcl flow.tcl
-add_option eplace overflow 0.1
-read_design benchmark/bookshelf/ICCAD04/ibm01
-gplace_design                  ;# or: gplace_design simpl
-puts "after global placement: [report_hpwl]"
-legalize_placement
-detail_place
-check_placement
-write_placement                ;# <work-dir>/placed.pl, or write_placement <file>
-```
-
-| command | does |
-| --- | --- |
-| `read_design [dir]` | load a Bookshelf or LEF/DEF design (default: the opened or given design) |
-| `gplace_design [eplace\|simpl\|ntuplace1\|kraftwerk2]` | global placement (default: `flow algorithm`) |
-| `legalize_placement [abacus\|tetris\|ripplelg]` | legalization (default: `flow legalizer`) |
-| `detail_place` | FastDP |
-| `place_design` | the three above, in order |
-| `write_placement [file]` | write the `.pl` |
-| `write_plots` | draw the GIFs and the final image now (otherwise at the end) |
-| `report_hpwl` | log the HPWL and return it |
-| `report_design`, `check_placement` | the design report; the legality check (returns 1 if legal) |
-| `add_option <component> <key> <value>`, `report_options [component]` | set an option; list them all (see [Configuration](#configuration)) |
-| `help [command]`, `<command> -h` | list the ktplace commands, or show one command's usage |
-| `ls`, `cd`, `pwd`, `exec <command>` | file system and shell commands; `exec` returns the output |
-
-The language is a small Tcl subset: `set`, `unset`, `incr`, `expr`, `if`, `while`, `foreach`, `list`,
-`lindex`, `llength`, `lappend`, `string`, `info`, `puts`, `error` and `source`. `help` lists every command.
-
-A script with only `add_option` lines still configures the default flow, and a design directory on
-the command line is read before the script runs. The same commands work in three places:
-
-- **Script:** `ktplace -tcl flow.tcl`.
-- **Shell:** `ktplace --shell [<dir>]`, with line editing (Left/Right, Home/End, Ctrl-A/E/U/K).
-- **GUI:** the Tcl console tab next to the log (Ctrl+T). It works on the design in the window: open one
-  and go on with `gplace_design`, or look around after a run.
-
-`source <file>` works in all three, and the shell and the console share a history in
-`~/.ktplace_history` (Up/Down recall earlier commands).
-
-## Desktop GUI
-
-`ktplace --gui` runs the same flow in a window: open a design, press Run or go stage by stage, and
-watch the cells move while the log streams below.
-
-- **Layout.** Every cell is drawn and, with N, every net, all 2.2 million of each for bigblue4. No
-  graphics card is needed. Where cells are smaller than a pixel, the brightness shows how full the
-  spot is, and orange marks cells on top of each other; where many nets cross, they glow.
-- **Flow** panel: the wirelength and time of each stage, and a chart of the wirelength through the run.
-  Click a stage or a point of the chart to go back to it; Space replays the run.
-- **Design** and **Layers** panels: the design's size and utilisation; show, hide or recolour the rows,
-  fences, fixed macros (hatched), movable macros (over 16 typical cells in area), standard cells, pads,
-  short nets, long nets (their box spans over a tenth of the die) and connectivity.
-- **Heat maps** (D goes through them): how full each spot is, where the pins crowd, and how many nets
-  want to pass. The legend shows the scale and the value under the cursor.
-- **Selection** panel: the longest nets, until something is selected. Click a cell to see its size,
-  place, fence and nets; click a net to mark it, double-click it to zoom to it. Ctrl+click adds or
-  removes cells, and Ctrl+drag adds those in a box.
-- **Connectivity** (Ctrl+E, or right-click a cell) draws lines from the selected cells to every cell
-  they share a net with, and follows the selection. A net with far more pins than the others is drawn
-  fainter, so that a clock does not hide the rest.
-- **Settings** (Ctrl+,) is a form with every option of every algorithm, what it means and its default.
-  What you change holds for the next runs, and Copy as Tcl gives the same settings as a script.
-- **Locate** (Ctrl+F) finds cells or nets by name or pattern (`a12*`, `*clk*`, `n?7`), selects them and
-  zooms to them.
-- Drag moves the view, the wheel zooms at the cursor, Shift+drag zooms to a box, F fits the chip, and
-  Alt+Left and Alt+Right go back and forth between views. Zoomed in, a small map of the chip shows
-  where you are and takes you elsewhere; M measures distances.
-  **Ctrl+K** searches all commands, and F1 lists the keys. Drag the edge of a panel to resize it, or
-  hide it with the buttons at the top right; the window remembers both.
-- The **Tcl console** next to the log runs every command of the flow, and these for the view:
-
-| command | does |
-| --- | --- |
-| `layout_select ?-add? pattern ...` | select the cells whose names match; returns how many |
-| `layout_mark_nets pattern ...` | mark the nets whose names match; returns how many |
-| `layout_connectivity ?on\|off?` | show or hide what the selected cells connect to; returns how many nets |
-| `layout_clear` | drop the selected cells and the marked nets |
-| `layout_view_all`, `layout_view_selection` | show the whole die; show the selection |
-| `layout_view_area x1 y1 x2 y2` | show an area, in design units |
-| `layout_layer ?layer? ?on\|off?` | list the layers, or show or hide one: `rows`, `fences`, `macros`, `cells`, `blocks` (movable macros), `pads`, `short_nets`, `long_nets`, `connectivity`, `selection` |
-| `layout_heat_map ?off\|cells\|pins\|routing?` | draw the cell density, pin density or routing demand over the layout |
-| `layout_capture file.png` | save the view as an image |
-
-To try it without building anything, download the release's AppImage (see
-[Install a release](#install-a-release)). From source, `make GUI=1` links the window in and needs
-nothing more than a plain `make`, whose `--gui` only says how to get the window.
-
-```sh
-make GUI=1      # build/bin/ktplace, with --gui
-make gui-test   # the GUI suite; it needs no display
-ktplace --gui [<input_dir>] [-w <dir>] [-tcl <file>]   # given a design, it starts placing it
-```
-
-`scripts/gui_demo.sh` records the demo above: `scripts/gui_demo.cc` works the real window off screen
-with mouse and key events, and ffmpeg encodes what it shows.
-
-## Configuration
-
-A Tcl script passed with `-tcl` sets options with `add_option <component> <key> <value>`; anything
-not set keeps its default, and a misspelled key stops the run with the list of valid ones:
-
-```tcl
-add_option flow algorithm simpl       # eplace is the default
-add_option simpl grid 64
-add_option visualizer anim 0
-```
-
-`report_options` lists every option with its value, its default and what it means, and
-`report_options simpl` those of one component. Try `echo report_options | ktplace --shell`, or open
-the window's Settings (Ctrl+,), which show the same list as a form. The ones you are most likely to
-change:
-
-| component | key | effect (default) |
-| --- | --- | --- |
-| `flow` | `algorithm` | global placer: `eplace`, `simpl`, `ntuplace1` or `kraftwerk2` (`eplace`) |
-| `flow` | `legalizer` | `abacus`, `tetris` or `ripplelg` (`abacus`); before `abacus` or `tetris`, the cells taller than a row are placed, largest first, each at the nearest free place |
-| `flow` | `macro_rows` | movable cells spanning more rows than this are macros: they are legalized right after global placement, and ePlace and SimPL place the other cells again around them (`3`) |
-| `eplace` | `overflow` | stop when this share of the cell area is still in overfull bins; less takes longer (`0.07`) |
-| `eplace` | `density` | most a bin may be filled (`0.97`) |
-| `eplace` | `growth` | how fast the push apart grows, as a factor per iteration: closer to `1` is slower and a little shorter (`1.015`) |
-| `kraftwerk2` | `movement` | target movement per iteration in average cell sizes, the paper's knob between quality and run time (`8`) |
-| `fastdp` | `max_iterations` | most passes of detailed placement (`20`) |
-| `visualizer` | `plot` | draw pictures at all; `0` saves all of the drawing time, which counts on a large design (`1`) |
-| `visualizer` | `anim_max_frames` | most pictures in the GIF; a longer run is thinned out evenly (`360`) |
-| `eplace`, `simpl`, `kraftwerk2` | `trace_every` | a picture every so many iterations; `0` for none (`10` for `eplace`, `2` for the others) |
-
-## The algorithms
-
-Each stage follows a published paper, or a patent; the guides explain them from the ground up.
-
-| stage | algorithm | follows | guide |
-| --- | --- | --- | --- |
-| Global placement | ePlace (default) | Lu, Chen, Chang, Sha, Huang, Teng, Cheng, ACM TODAES 2015 | [ePlace](docs/global-placement/eplace/README.md) |
-| | SimPL | Kim, Lee, Markov, IEEE TCAD 2012 and CACM 2013 | [SimPL](docs/global-placement/simpl/README.md) |
-| | Kraftwerk2 | Spindler, Schlichtmann, Johannes, IEEE TCAD 2008 | [Kraftwerk2](docs/global-placement/kraftwerk2/README.md) |
-| | NTUplace | Chen, Hsu, Jiang, Chang, ISPD 2005 | planned |
-| Legalization | Abacus (default) | Spindler, Schlichtmann, Johannes, ISPD 2008 | [Abacus](docs/legalization/abacus/README.md) |
-| | Tetris | D. Hill, US patent 6,370,673, 2002 | |
-| | RippleLG, for mixed cell heights | Li, Chow, Chen, Young, Yu, DAC 2018 | |
-| | least movement in order, for macros | Cong, Xie, ASP-DAC 2006 (XDP) | |
-| Detailed placement | FastDP | Pan, Viswanathan, Chu, ICCAD 2005 | [FastDP](docs/detailed-placement/fastdp/README.md) |
-
-A design with movable macros is placed in steps. First everything is placed together. Then the macros
-alone are legalized: macros that overlap keep their order, left to right or bottom to top, and move apart
-by the least total distance. ePlace and SimPL hold them there and place the other cells again around them,
-starting from where they are.
-
-## Benchmarks
-
-Wirelength (HPWL, in millions) of the default flow on the ISPD 2005 contest designs, next to the
-results other placers published. Lower is better. Every KTPlace result passes the contest's own
-evaluator.
+Wirelength (HPWL, in millions) of the default flow on the ISPD 2005 contest designs, next to published
+results. Lower is better. Every KTPlace result passes the contest's own evaluator.
 
 | design | KTPlace | RePlAce | DREAMPlace + ABCDPlace | ePlace | POLAR | SimPL |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -293,91 +77,144 @@ evaluator.
 Sources: RePlAce (Cheng et al., IEEE TCAD 2019), DREAMPlace with ABCDPlace (Lin et al., IEEE TCAD 2020),
 ePlace and POLAR (Lu et al., ACM TODAES 2015, Table II), SimPL (Kim, Lee, Markov, CACM 2013, Table 1).
 
-[`benchmark/bm_status.md`](benchmark/bm_status.md) lists every design: the fenced ISPD 2015 designs
-against DREAMPlace 3.0, and the ICCAD04 designs with movable macros, where the average wirelength is
-12% below Kraftwerk2's published results and 11% below NTUplace3's.
+On the ICCAD04 designs, which have movable macros, the wirelength is on average 12% below Kraftwerk2's
+published results and 11% below NTUplace3's. [`benchmark/bm_status.md`](benchmark/bm_status.md) lists
+every design, the fenced ISPD 2015 ones included; [`benchmark/README.md`](benchmark/README.md) says where
+the designs come from.
 
-ISPD 2005, ICCAD04 and ISPD 2015 are committed, gzipped, under `benchmark/bookshelf/` and
-`benchmark/lefdef/`; the rest can be downloaded (see [benchmark/README.md](benchmark/README.md)).
-CI places `adaptec1` and `ibm01`.
-
-```sh
-python3 benchmark/fetch_benchmarks.py            # fetch what is missing, e.g. ISPD 2006
-```
-
-## Building from source
-
-All you need installed is a C++23 compiler (g++ 13 or newer) and GNU make, with or without the window.
-The libraries (oneTBB, zlib and CImg; Dear ImGui and GLFW for the window) are git submodules under
-`third_party/` and are built into the binary, so clone with `--recurse-submodules`. The first
-`make GUI=1` also fetches X.Org's repositories with the X11 headers that GLFW needs.
-Only the tests and the formatter need one package each, `libboost-test-dev` and `clang-format`.
+## Command line
 
 ```sh
-make            # builds build/bin/ktplace
-make test       # build and run every unit suite
-make format     # clang-format the sources
-make STATIC=1   # build-static/bin/ktplace, with glibc and libstdc++ linked in too
-make docs       # preview the documentation at http://127.0.0.1:8000/KTPlace/
-source ktplace.sh   # written by the build: puts ktplace on PATH
+ktplace <input_dir> [options]
 ```
 
-### Where things are
-
-| folder in `src/` | holds |
+| option | meaning |
 | --- | --- |
-| `kt_*.cc` | the program: command line, batch run, shell, Tcl flow commands and the flow manager |
-| `datamodel/` | `ktDM`, the shared design: netlist, rows, fences, wirelength and the legality check |
-| `io/` | the Bookshelf and LEF/DEF readers and the `.pl` writer |
-| `globalPlacer/`, `legalizer/`, `detailPlacer/` | one folder per algorithm |
-| `solver/` | one folder per solver: gradient descent, Poisson, conjugate gradient, network simplex, assignment |
-| `visualization/`, `gui/` | the pictures; the window |
-| `tcl/`, `geometry/`, `util/` | the Tcl interpreter; points, boxes and intervals; options, logging and timers |
+| `-w, --work-dir <dir>` | where everything is written (default: the current directory) |
+| `-tcl, --tcl <file>` | a Tcl script that sets options, or is the run itself |
+| `--shell` | interactive Tcl shell |
+| `--gui` | the window (needs `make GUI=1`) |
+| `-v, --verbose` | show the trace log too |
 
-## Install a release
+A directory with a `.def` file is read as LEF/DEF, any other as Bookshelf; gzipped files are read directly.
+Messages go to stderr and the log files, never to stdout.
 
-Each [release](https://github.com/coherent17/KTPlace/releases) ships three Linux x86-64 builds of the
-same engine:
+## Tcl
 
-| archive | runs on | needs |
+Every step is a command, so a script can be the whole run:
+
+```tcl
+# ktplace -w output/ibm01 -tcl flow.tcl
+add_option eplace overflow 0.1
+read_design benchmark/bookshelf/ICCAD04/ibm01
+gplace_design                  ;# or: gplace_design simpl
+legalize_placement
+detail_place
+check_placement
+write_placement                ;# output/ibm01/placed.pl
+```
+
+| command | does |
+| --- | --- |
+| `read_design <dir>` | load a design |
+| `gplace_design [eplace\|simpl\|ntuplace1\|kraftwerk2]` | global placement |
+| `legalize_placement [abacus\|tetris\|ripplelg]` | legalization |
+| `detail_place` | detailed placement |
+| `place_design` | all three |
+| `write_placement [file]`, `write_plots` | write the placement; draw the pictures |
+| `report_hpwl`, `report_design`, `check_placement` | wirelength; size; legality (1 if legal) |
+| `add_option`, `report_options` | see [Options](#options) |
+
+A script with only `add_option` lines runs the default flow with those options. The same commands work in
+`ktplace --shell` and in the window's console, where `help` lists all of them and the supported Tcl.
+
+## Window
+
+<p align="center">
+  <img src="assets/gui_demo.gif" width="100%" alt="The KTPlace window placing adaptec1">
+</p>
+
+```sh
+make GUI=1 && build/bin/ktplace --gui [<input_dir>]
+```
+
+Press Run, or go stage by stage, and watch the cells move. All 2.2 million cells and nets of `bigblue4`
+are drawn, without a graphics card.
+
+- Click a stage, or a point of the wirelength chart, to go back to it. Space replays the run.
+- Click a cell for its size, place and nets. Ctrl+E draws what it connects to; N draws every net.
+- D goes through the heat maps: cell density, pin density, routing demand.
+- Ctrl+, opens a form with every option; Copy as Tcl turns it into a script.
+- Ctrl+F finds cells and nets by name, **Ctrl+K** finds every command, and **F1** lists the keys.
+
+The console also has `layout_*` commands that select cells, move the view and save pictures
+(`help layout_select`).
+
+## Options
+
+```tcl
+add_option flow algorithm simpl
+add_option visualizer plot 0
+```
+
+`echo report_options | ktplace --shell` lists every option with its value, default and meaning. The most
+useful ones:
+
+| component | key | effect (default) |
 | --- | --- | --- |
-| `ktplace-vX.Y.Z-linux-x86_64-static.tar.gz` | any x86-64 Linux | nothing: everything, the C/C++ runtimes included, is linked in |
-| `ktplace-vX.Y.Z-linux-x86_64.tar.gz` | Ubuntu 24.04 or newer | nothing beyond the base system (glibc 2.38+, libstdc++ from GCC 13.2+) |
-| `ktplace-vX.Y.Z-x86_64.AppImage` | Ubuntu 24.04, Debian 13, Fedora 39 or newer | nothing beyond the desktop itself: the build with the window |
+| `flow` | `algorithm` | global placer: `eplace`, `simpl`, `ntuplace1`, `kraftwerk2` (`eplace`) |
+| `flow` | `legalizer` | `abacus`, `tetris`, `ripplelg` (`abacus`) |
+| `flow` | `macro_rows` | movable cells of more rows than this are macros (`3`) |
+| `eplace` | `overflow` | stop when this share of the cell area is in overfull bins; less is slower (`0.07`) |
+| `eplace` | `density` | how full a bin may be (`0.97`) |
+| `eplace` | `growth` | how fast the spreading force grows; closer to `1` is slower and a little better (`1.015`) |
+| `visualizer` | `plot` | `0` draws no pictures, which saves time on large designs (`1`) |
+| `visualizer` | `anim_max_frames` | most frames in a GIF (`360`) |
 
-The AppImage is the one with the desktop GUI. Started without arguments it opens the window; with
-arguments it is the same command line:
+## Algorithms
 
-```sh
-chmod +x ktplace-v1.1.0-x86_64.AppImage
-./ktplace-v1.1.0-x86_64.AppImage                                   # the GUI
-./ktplace-v1.1.0-x86_64.AppImage benchmark/bookshelf/ICCAD04/ibm01 -w output/ibm01
-```
+| stage | algorithm | follows | guide |
+| --- | --- | --- | --- |
+| Global placement | ePlace (default) | Lu et al., ACM TODAES 2015 | [ePlace](docs/global-placement/eplace/README.md) |
+| | SimPL | Kim, Lee, Markov, IEEE TCAD 2012 | [SimPL](docs/global-placement/simpl/README.md) |
+| | Kraftwerk2 | Spindler, Schlichtmann, Johannes, IEEE TCAD 2008 | [Kraftwerk2](docs/global-placement/kraftwerk2/README.md) |
+| | NTUplace | Chen, Hsu, Jiang, Chang, ISPD 2005 | |
+| Legalization | Abacus (default) | Spindler, Schlichtmann, Johannes, ISPD 2008 | [Abacus](docs/legalization/abacus/README.md) |
+| | Tetris | Hill, US patent 6,370,673, 2002 | |
+| | RippleLG, for mixed cell heights | Li et al., DAC 2018 | |
+| | least movement, for macros | Cong, Xie, ASP-DAC 2006 | |
+| Detailed placement | FastDP | Pan, Viswanathan, Chu, ICCAD 2005 | [FastDP](docs/detailed-placement/fastdp/README.md) |
 
-On a system without FUSE, set `APPIMAGE_EXTRACT_AND_RUN=1` first. The tarballs are command-line
-only:
+Movable macros are placed together with all other cells, then moved apart as little as possible; ePlace and
+SimPL then place the other cells again around them.
 
-```sh
-sha256sum -c ktplace-v1.1.0-linux-x86_64-static.tar.gz.sha256
-tar -xzf ktplace-v1.1.0-linux-x86_64-static.tar.gz
-source ktplace-v1.1.0-linux-x86_64-static/ktplace.sh
-ktplace --version
-```
+## Releases
+
+Each [release](https://github.com/coherent17/KTPlace/releases) has three programs for x86-64 Linux:
+
+| file | runs on | has the window |
+| --- | --- | --- |
+| `…-linux-x86_64-static.tar.gz` | any Linux | no |
+| `…-linux-x86_64.tar.gz` | Ubuntu 24.04 or newer (glibc 2.38) | no |
+| `….AppImage` | Ubuntu 24.04, Debian 13, Fedora 39 or newer | yes; opens it when started without arguments |
+
+Unpack a tarball and `source` its `ktplace.sh`. Make the AppImage executable and start it; on a system
+without FUSE, set `APPIMAGE_EXTRACT_AND_RUN=1`.
 
 ## Contributing
 
-Tests and formatting need Boost.Test and clang-format (`libboost-test-dev clang-format` on Ubuntu). Work on a branch and open a PR; CI must pass. Enable the
-pre-commit hook once (format check and unit tests; skip with `KTPLACE_SKIP_HOOKS=1`):
-
 ```sh
-make hooks
+make test       # unit tests; needs libboost-test-dev
+make format     # needs clang-format
+make hooks      # checks both before every commit
+make docs       # the guides at http://127.0.0.1:8000/KTPlace/
 ```
 
-Placements are deterministic, so a change that should not move results must leave `placed.pl`
-byte-identical on adaptec1 and ibm01 against main. A change that does should say by how much in
-[`benchmark/bm_status.md`](benchmark/bm_status.md). Conventions are in [CLAUDE.md](CLAUDE.md).
+Work on a branch and open a pull request; CI must pass. A change that should not move results must leave
+`placed.pl` byte-identical; one that does says by how much in
+[`benchmark/bm_status.md`](benchmark/bm_status.md). The code conventions and a tour of the source are in
+[CLAUDE.md](CLAUDE.md).
 
 ## License
 
-KTPlace is released under the [MIT License](LICENSE). The window's fonts (Inter, JetBrains Mono and
-the Lucide icons) are in `src/gui/fonts/` with their own licences.
+[MIT](LICENSE). The window's fonts in `src/gui/fonts/` have their own licences.
