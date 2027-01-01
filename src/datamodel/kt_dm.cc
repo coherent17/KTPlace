@@ -421,8 +421,19 @@ BBox ktDM::getPlacementDieBox() const {
     return ktplace::getPlacementDieBox(dieInfo, graph);
 }
 
-void ktDM::setConstraints(ConstraintMgr regions) {
-    fences = std::move(regions);
+int ktDM::addFence(std::string name, std::vector<BBox> boxes) {
+    return fences.addRegion(std::move(name), std::move(boxes));
+}
+
+std::size_t ktDM::addCellsToFence(int fence, std::span<const std::uint32_t> cells) {
+    std::size_t numAdded = 0;
+    for (const std::uint32_t c : cells) {
+        if (Vertex &cell = graph.getCell(c); cell.isMovable()) {
+            cell.regionId = fence;
+            ++numAdded;
+        }
+    }
+    return numAdded;
 }
 
 bool ktDM::hasFences() const {
@@ -445,6 +456,35 @@ void ktDM::reportUtilisation() const {
             "legal placement exists for this input, however the placer is retried.",
             movableArea, freeArea);
     }
+}
+
+void ktDM::reportFences() const {
+    const std::vector<double> freeAreas = getFreeRowAreaByRegion();
+    std::vector<std::size_t> numCells(freeAreas.size());
+    std::vector<double> cellAreas(freeAreas.size());
+    for (const Vertex &cell : graph.getCells()) {
+        if (cell.isMovable()) {
+            const auto region = static_cast<std::size_t>(cell.regionId - noRegion);
+            ++numCells[region];
+            cellAreas[region] += cell.getArea();
+        }
+    }
+    ReportTable table("Fences");
+    table.setHeaders({"fence", "boxes", "cells", "cell area", "free row area", "filled"});
+    for (std::size_t id = 0; id < fences.getNumRegions(); ++id) {
+        const Region &fence = fences.getRegions()[id];
+        const double cellArea = cellAreas[id + 1];
+        const double freeArea = freeAreas[id + 1];
+        table.addRow({fence.name, std::to_string(fence.rects.size()),
+                      std::to_string(numCells[id + 1]), std::format("{:.6e}", cellArea),
+                      std::format("{:.6e}", freeArea),
+                      std::format("{:.2f}%", freeArea > 0.0 ? 100.0 * cellArea / freeArea : 0.0)});
+        if (cellArea > freeArea) {
+            ktlog.warning("the cells of fence {} need an area of {:.6e}, but its rows have {:.6e}",
+                          fence.name, cellArea, freeArea);
+        }
+    }
+    table.emit();
 }
 
 void ktDM::report() const {
@@ -633,14 +673,20 @@ double ktDM::getMovableArea() const {
 }
 
 double ktDM::getFreeRowArea() const {
+    const std::vector<double> areas = getFreeRowAreaByRegion();
+    return std::accumulate(areas.begin(), areas.end(), 0.0);
+}
+
+std::vector<double> ktDM::getFreeRowAreaByRegion() const {
     const std::vector<BBox> blockages = getFixedCellBoxes();
-    double area = 0.0;
+    std::vector<double> areas(fences.getNumRegions() + 1);
     for (const Row &row : getFencedRows()) {
         for (const Subrow &open : getFreeSubrows(row, blockages, 0.0)) {
-            area += row.height * open.x.getLength();
+            areas[static_cast<std::size_t>(open.region - noRegion)] +=
+                row.height * open.x.getLength();
         }
     }
-    return area;
+    return areas;
 }
 
 std::vector<BBox> ktDM::getFixedCellBoxes() const {

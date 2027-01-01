@@ -390,6 +390,57 @@ BOOST_AUTO_TEST_CASE(report_hpwl_returns_the_hpwl_to_the_script) {
     BOOST_TEST(std::stod(flow.evaluate("report_hpwl")) > 0.0);
 }
 
+BOOST_AUTO_TEST_CASE(cells_and_nets_are_listed_by_name_and_by_connection) {
+    const ScratchDir dir("queries");
+    writeBookshelfDesign(dir);
+    FlowMgr flow;
+    flow.begin(getOptionsFor(dir, ""));
+    (void)flow.evaluate("read_design {" + getDesignDir(dir).string() + "}");
+    BOOST_TEST(flow.evaluate("get_cells c? padA") == "c0 c1 c2 c3 padA");
+    BOOST_TEST(flow.evaluate("get_nets n*") == "n0 n1");
+    BOOST_TEST(flow.evaluate("get_cells -of_objects [get_nets n1]") == "c0 c1 c3 padB");
+    BOOST_TEST(flow.evaluate("get_nets -of_objects {c3 padB}") == "n1");
+    BOOST_TEST(flow.evaluate("llength [get_cells nothing*]") == "0");
+}
+
+BOOST_AUTO_TEST_CASE(a_script_keeps_cells_in_a_fence) {
+    const ScratchDir dir("fence");
+    writeBookshelfDesign(dir);
+    const fs::path script = dir.getFile("fence.tcl");
+    std::ofstream(script) << "create_fence right {10 0 14 2}\n"
+                             "add_cells_to_fence right c2 [get_cells *3]\n";
+    kt_option options = getOptionsFor(dir, getDesignDir(dir).string());
+    options.tclFile = script.string();
+    std::vector<std::string> stages;
+    FlowMgr flow;
+    flow.setCommitHook([&stages](std::string_view stage, const ktDM &) {
+        stages.emplace_back(stage);
+    });
+    flow.run(options);
+    BOOST_TEST(stages.at(1) == "fences");
+    BOOST_TEST(flow.isPlacementLegal());
+    for (const char *name : {"c2", "c3"}) {
+        const double x = flow.getDesign().getCellPosition(name).x;
+        BOOST_TEST((x >= 10.0 && x <= 13.0), name);
+    }
+}
+
+BOOST_AUTO_TEST_CASE(a_fence_command_that_cannot_work_is_an_error) {
+    const ScratchDir dir("badfence");
+    writeBookshelfDesign(dir);
+    FlowMgr flow;
+    flow.begin(getOptionsFor(dir, ""));
+    (void)flow.evaluate("read_design {" + getDesignDir(dir).string() + "}");
+    (void)flow.evaluate("create_fence taken {0 0 4 2} {6 0 100 2}");
+    BOOST_TEST(flow.getDesign().getConstraints().getRegion(0)->bounds.upperRight.x == 20.0);
+    for (const char *command :
+         {"create_fence taken {0 0 4 2}", "create_fence odd {0 0 4}",
+          "create_fence outside {50 50 60 60}", "add_cells_to_fence missing c0",
+          "add_cells_to_fence taken nothing*"}) {
+        BOOST_CHECK_THROW((void)flow.evaluate(command), tcl::Error);
+    }
+}
+
 BOOST_AUTO_TEST_CASE(help_lists_every_command_and_explains_one) {
     const ScratchDir dir("help");
     FlowMgr flow;

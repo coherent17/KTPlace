@@ -3,7 +3,6 @@
 #define BOOST_TEST_MODULE ktplace_eplace
 #define BOOST_TEST_DYN_LINK
 
-#include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
 #include "datamodel/kt_solution.h"
 #include "geometry/kt_geometry.h"
@@ -182,10 +181,8 @@ BOOST_AUTO_TEST_CASE(the_thread_count_does_not_change_the_placement) {
 BOOST_AUTO_TEST_CASE(fenced_cells_stay_inside_and_the_others_keep_out) {
     ktDM db;
     addMesh(db);
-    ConstraintMgr fences;
-    const int region = fences.addRegion("fence", {fence.lowerLeft, fence.upperRight});
-    fences.assignByPrefix(region, "c1", db.getGraph());
-    db.setConstraints(std::move(fences));
+    const int region = db.addFence("fence", {fence});
+    db.addCellsToFence(region, db.getGraph().getCellsNamed({"c1*"}));
     const Solution solution = runEplace(db, {});
     double outsiders = 0.0;
     double intruders = 0.0;

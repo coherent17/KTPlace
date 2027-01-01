@@ -112,7 +112,7 @@ UNITS DISTANCE MICRONS 1000 ;
 DIEAREA ( 0 0 ) ( 10000 20000 ) ;
 ROW row0 core 100 900 N DO 10 BY 1 STEP 100 0 ;
 REGIONS 1 ;
-	- fence ( 0 0 ) ( 3000 4000 ) + TYPE FENCE ;
+	- fence ( 3000 4000 ) ( 0 0 ) ( 9 9 ) + TYPE FENCE ;
 END REGIONS
 COMPONENTS 3 ;
 	- top/u[1] NSTD + PLACED ( 1000 2000 ) N ;
@@ -246,7 +246,7 @@ BOOST_AUTO_TEST_CASE(reads_components_pins_nets_rows_and_fences) {
 
     BOOST_TEST(db->getConstraints().getNumRegions() == 1);
     BOOST_TEST(getCell(*db, "top/u[2]").regionId == 0);
-    BOOST_TEST(getCell(*db, "m1").regionId == 0);
+    BOOST_TEST(getCell(*db, "m1").regionId == noRegion);
     BOOST_TEST(getCell(*db, "east").regionId == noRegion);
 
     const Graph &graph = db->getGraph();

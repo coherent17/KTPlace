@@ -53,6 +53,7 @@ public:
     LayoutRenderer(const LayoutRenderer &) = delete;
     LayoutRenderer &operator=(const LayoutRenderer &) = delete;
 
+    void setFences(std::shared_ptr<const LayoutFences> fences);
     void setMarked(std::span<const std::uint32_t> cells, std::span<const std::uint32_t> nets);
     void setHeatMap(std::shared_ptr<const HeatMap> map, double hottest);
     void draw(const Motion &motion, const Camera &camera, const LayoutStyle &style,

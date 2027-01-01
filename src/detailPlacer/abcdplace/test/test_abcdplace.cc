@@ -3,16 +3,15 @@
 #define BOOST_TEST_MODULE ktplace_abcdplace
 #define BOOST_TEST_DYN_LINK
 
-#include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
 #include "detailPlacer/abcdplace/abcdplace.h"
+#include "geometry/kt_geometry.h"
 
 #include <boost/test/unit_test.hpp>
 #include <cstddef>
 #include <oneapi/tbb/global_control.h>
 #include <random>
 #include <string>
-#include <utility>
 
 using namespace ktplace;
 
@@ -126,10 +125,8 @@ BOOST_AUTO_TEST_CASE(cells_stay_on_their_side_of_a_fence) {
     addRows(db, 4, 40.0);
     addPulledCell(db, "member", 21.0, 0, 2.0, Point(2.0, 30.0));
     addPulledCell(db, "other", 2.0, 3, 2.0, Point(21.0, 0.0));
-    ConstraintMgr fences;
-    const int region = fences.addRegion("fence", {Point(20.0, 0.0), Point(40.0, 40.0)});
-    fences.assignByPrefix(region, "member", db.getGraph());
-    db.setConstraints(std::move(fences));
+    db.addCellsToFence(db.addFence("fence", {BBox::of(20.0, 0.0, 20.0, 40.0)}),
+                       db.getGraph().getCellsNamed({"member"}));
     place(db);
     BOOST_TEST(db.getDefects().empty());
     BOOST_TEST(db.getCellPosition("member").x == 20.0);

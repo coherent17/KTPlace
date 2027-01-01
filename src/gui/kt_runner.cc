@@ -49,6 +49,7 @@ public:
     Clock::time_point stageStart = Clock::now();
     std::unique_ptr<FlowMgr> session;
     std::shared_ptr<const LayoutGeometry> geometry;
+    std::shared_ptr<const LayoutFences> fences;
     std::jthread thread;
 
     void openSession();
@@ -79,8 +80,11 @@ void Runner::Impl::openSession() {
         const Clock::time_point stageEnd = Clock::now();
         if (!geometry || stage == "load") {
             geometry = LayoutGeometry::of(db);
+            fences = LayoutFences::of(db);
+        } else if (stage == "fences") {
+            fences = LayoutFences::of(db);
         }
-        LayoutFrame frame = LayoutFrame::getCommitted(geometry, db, std::string(stage));
+        LayoutFrame frame = LayoutFrame::getCommitted(geometry, fences, db, std::string(stage));
         frame.stageSeconds = std::chrono::duration<double>(stageEnd - stageStart).count();
         deliver(std::move(frame));
         stageStart = Clock::now();
@@ -93,7 +97,12 @@ void Runner::Impl::openSession() {
         if (stopRequested) {
             throw StopRequested{};
         }
-        deliver({.geometry = geometry, .x = x, .y = y, .hpwl = hpwl, .stage = std::string(stage)});
+        deliver({.geometry = geometry,
+                 .fences = fences,
+                 .x = x,
+                 .y = y,
+                 .hpwl = hpwl,
+                 .stage = std::string(stage)});
     });
 }
 
