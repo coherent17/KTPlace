@@ -36,10 +36,18 @@ def main():
     parser.add_argument("--every", type=int, default=10, help="convert every Nth movable cell")
     args = parser.parse_args()
 
+    def renamed(text):
+        return text.replace(args.design.name, args.output.name)
+
     args.output.mkdir(parents=True, exist_ok=True)
     for path in args.design.iterdir():
         if path.is_file():
-            shutil.copy(path, args.output / path.name)
+            shutil.copy(path, args.output / renamed(path.name))
+    aux = find(args.design, ".aux")
+    with open_text(aux, "r") as source:
+        files = renamed(source.read())
+    with open_text(args.output / renamed(aux.name), "w") as target:
+        target.write(files)
 
     scale = {}
     nodes = find(args.design, ".nodes")
@@ -61,7 +69,7 @@ def main():
                     line = f"\t{fields[0]}\t{narrow:g}\t{height * 2:g}\n"
                 movable += 1
             lines.append(line)
-    with open_text(args.output / nodes.name, "w") as target:
+    with open_text(args.output / renamed(nodes.name), "w") as target:
         target.writelines(lines)
 
     nets = find(args.design, ".nets")
@@ -73,7 +81,7 @@ def main():
                 sx, sy = scale[fields[0]]
                 line = f"\t{fields[0]}\t{fields[1]} : {float(fields[3]) * sx:g}\t{float(fields[4]) * sy:g}\n"
             lines.append(line)
-    with open_text(args.output / nets.name, "w") as target:
+    with open_text(args.output / renamed(nets.name), "w") as target:
         target.writelines(lines)
     print(f"{len(scale)} of {movable} movable cells made double height in {args.output}")
 
