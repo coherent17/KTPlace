@@ -32,7 +32,6 @@ struct KeyedPiece {
 struct Window {
     BinRect bins;
     BinRect reach;
-    std::uint32_t id = 0;
 };
 
 double getPositionAt(const AxisProfile &room, const Interval &span, double area, double totalArea) {
@@ -51,15 +50,14 @@ public:
     void writeTo(Solution &placement) const;
 
 private:
-    [[nodiscard]] std::size_t getBin(std::uint32_t piece) const;
-    void addToBin(std::uint32_t piece);
+    void addToBin(std::uint32_t id);
 
     [[nodiscard]] bool isOverfilled(std::size_t bin) const;
     [[nodiscard]] std::vector<std::size_t> getOverfilledBins() const;
     [[nodiscard]] BinRect getGrownWindow(std::size_t bin) const;
     [[nodiscard]] BinRect getReach(const BinRect &window) const;
     void legalizeBatch();
-    void legalizeWindow(const Window &window);
+    void legalizeWindow(const BinRect &window);
 
     void legalizeBlock(const Block &block);
     [[nodiscard]] std::optional<std::pair<Block, Block>> split(const Block &block);
@@ -75,8 +73,6 @@ private:
 
     std::vector<double> pieceX;
     std::vector<double> pieceY;
-    std::vector<std::uint32_t> binOf;
-    std::vector<std::uint32_t> windowOf;
 
     std::vector<double> occupied;
     std::vector<Point> largestSize;
@@ -169,8 +165,6 @@ LookAheadLegalizer::Pass::Pass(const LookAheadLegalizer &owner, const Solution &
     : legalizer(owner),
       pieceX(pieces.size()),
       pieceY(pieces.size()),
-      binOf(pieces.size()),
-      windowOf(pieces.size(), 0),
       occupied(grid.size(), 0.0),
       largestSize(grid.size()),
       piecesInBin(grid.size()) {
@@ -200,23 +194,18 @@ void LookAheadLegalizer::Pass::writeTo(Solution &placement) const {
     }
 }
 
-std::size_t LookAheadLegalizer::Pass::getBin(std::uint32_t piece) const {
-    return grid.getBinOf(Point(pieceX[piece] + 0.5 * pieces[piece].width,
-                               pieceY[piece] + 0.5 * pieces[piece].height));
-}
-
-void LookAheadLegalizer::Pass::addToBin(std::uint32_t piece) {
-    const std::size_t bin = getBin(piece);
+void LookAheadLegalizer::Pass::addToBin(std::uint32_t id) {
+    const Piece &piece = pieces[id];
+    const std::size_t bin =
+        grid.getBinOf(Point(pieceX[id] + 0.5 * piece.width, pieceY[id] + 0.5 * piece.height));
     Point &largest = largestSize[bin];
-    largest.x = std::max(largest.x, pieces[piece].width);
-    largest.y = std::max(largest.y, pieces[piece].height);
-    occupied[bin] += pieces[piece].getArea();
-    piecesInBin[bin].push_back(piece);
-    binOf[piece] = static_cast<std::uint32_t>(bin);
+    largest.x = std::max(largest.x, piece.width);
+    largest.y = std::max(largest.y, piece.height);
+    occupied[bin] += piece.getArea();
+    piecesInBin[bin].push_back(id);
 }
 
 void LookAheadLegalizer::Pass::run() {
-    std::uint32_t numWindows = 0;
     for (const std::size_t bin : getOverfilledBins()) {
         for (bool isPlanned = false; !isPlanned && isOverfilled(bin);) {
             const BinRect bins = getGrownWindow(bin);
@@ -225,7 +214,7 @@ void LookAheadLegalizer::Pass::run() {
                 return reach.isOverlapping(planned.reach);
             });
             if (isPlanned) {
-                batch.push_back({.bins = bins, .reach = reach, .id = ++numWindows});
+                batch.push_back({.bins = bins, .reach = reach});
             } else {
                 legalizeBatch();
             }
@@ -294,27 +283,23 @@ BinRect LookAheadLegalizer::Pass::getReach(const BinRect &window) const {
 
 void LookAheadLegalizer::Pass::legalizeBatch() {
     tbb::parallel_for(std::size_t{0}, batch.size(), [this](std::size_t w) {
-        legalizeWindow(batch[w]);
+        legalizeWindow(batch[w].bins);
     });
     batch.clear();
 }
 
-void LookAheadLegalizer::Pass::legalizeWindow(const Window &window) {
-    Block block{.box = grid.getBox(window.bins), .level = 1, .pieces = {}};
-    grid.visitBins(window.bins, [&](std::size_t bin) {
-        for (const std::uint32_t piece : piecesInBin[bin]) {
-            if (binOf[piece] == bin && windowOf[piece] != window.id) {
-                windowOf[piece] = window.id;
-                block.pieces.push_back(piece);
-            }
-        }
+void LookAheadLegalizer::Pass::legalizeWindow(const BinRect &window) {
+    Block block{.box = grid.getBox(window), .level = 1, .pieces = {}};
+    grid.visitBins(window, [&](std::size_t bin) {
+        std::vector<std::uint32_t> &inBin = piecesInBin[bin];
+        block.pieces.insert(block.pieces.end(), inBin.begin(), inBin.end());
+        inBin.clear();
+        largestSize[bin] = Point();
+        occupied[bin] = 0.0;
     });
     legalizeBlock(block);
-    for (const std::uint32_t piece : block.pieces) {
-        if (getBin(piece) != binOf[piece]) {
-            occupied[binOf[piece]] -= pieces[piece].getArea();
-            addToBin(piece);
-        }
+    for (const std::uint32_t id : block.pieces) {
+        addToBin(id);
     }
 }
 
