@@ -291,19 +291,19 @@ passes the contest's own evaluator.
 
 | design | KTPlace | SimPL | mPL6 | NTUplace3 | FastPlace3 | Capo10.5 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| adaptec1 | **76.72** | 77.42 | 77.93 | 81.82 | 78.67 | 88.14 |
-| adaptec2 | **87.19** | 91.01 | 92.04 | 88.79 | 94.06 | 100.25 |
-| adaptec3 | **203.30** | 203.84 | 214.16 | 214.83 | 214.13 | 276.80 |
-| adaptec4 | **180.19** | 184.70 | 193.89 | 195.93 | 197.50 | 231.30 |
-| bigblue1 | 95.46 | **94.66** | 96.80 | 98.41 | 96.65 | 110.92 |
-| bigblue2 | **142.14** | 145.87 | 152.34 | 151.55 | 155.75 | 162.81 |
-| bigblue3 | **318.93** | 351.55 | 344.10 | 360.66 | 365.16 | 405.40 |
-| bigblue4 | **783.61** | 790.28 | 829.44 | 866.43 | 836.20 | 1016.19 |
-| geometric mean | 1.00× | 1.03× | 1.05× | 1.07× | 1.07× | 1.22× |
+| adaptec1 | **76.23** | 77.42 | 77.93 | 81.82 | 78.67 | 88.14 |
+| adaptec2 | **86.95** | 91.01 | 92.04 | 88.79 | 94.06 | 100.25 |
+| adaptec3 | **202.47** | 203.84 | 214.16 | 214.83 | 214.13 | 276.80 |
+| adaptec4 | **179.65** | 184.70 | 193.89 | 195.93 | 197.50 | 231.30 |
+| bigblue1 | 95.23 | **94.66** | 96.80 | 98.41 | 96.65 | 110.92 |
+| bigblue2 | **141.26** | 145.87 | 152.34 | 151.55 | 155.75 | 162.81 |
+| bigblue3 | **317.62** | 351.55 | 344.10 | 360.66 | 365.16 | 405.40 |
+| bigblue4 | **781.18** | 790.28 | 829.44 | 866.43 | 836.20 | 1016.19 |
+| geometric mean | 1.00× | 1.03× | 1.06× | 1.07× | 1.08× | 1.23× |
 
 [`benchmark/bm_status.md`](benchmark/bm_status.md) lists every design: the fenced ISPD 2015 designs
 against DREAMPlace 3.0, and the ICCAD04 designs with movable macros, where the average wirelength is
-within 0.3% of Kraftwerk2's published results and 2.2% above NTUplace3's.
+0.3% below Kraftwerk2's published results and 1.6% above NTUplace3's.
 
 ISPD 2005, ICCAD04 and ISPD 2015 are committed, gzipped, under `benchmark/bookshelf/` and
 `benchmark/lefdef/`; the rest can be downloaded (see [benchmark/README.md](benchmark/README.md)).
