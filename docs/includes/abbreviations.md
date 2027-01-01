@@ -3,6 +3,8 @@
 *[PCG]: Preconditioned conjugate gradient
 *[B2B]: Bound2Bound net model: every pin is joined to the net's two extreme pins, with weights that make the squared cost equal HPWL
 *[Bound2Bound]: A net model that joins every pin to the net's two extreme pins, with weights that make the squared cost equal HPWL at the current placement
+*[WA]: Weighted average: a smooth stand-in for a net's half perimeter, with the weights e^(x/γ) and e^(-x/γ)
+*[FFT]: Fast Fourier transform: writes a signal as a sum of waves in n log n steps instead of n²
 *[LAL]: Look-ahead legalization: SimPL's step that spreads the lower-bound placement into a nearly legal upper-bound placement
 *[LSS]: Linear system solver: the CG solve that produces SimPL's lower-bound placement
 *[SPD]: Symmetric positive definite: the cost is a bowl with exactly one bottom

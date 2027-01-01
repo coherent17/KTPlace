@@ -108,6 +108,13 @@ nav:
       - 5. Net models: foundations/05-net-models.md
       - 6. Density and potentials: foundations/06-density-and-potentials.md
   - Global placement:
+      - ePlace:
+          - Overview: global-placement/eplace/README.md
+          - 1. A wirelength with a slope: global-placement/eplace/01-smooth-wirelength.md
+          - 2. Cells as electric charges: global-placement/eplace/02-cells-as-charges.md
+          - 3. The field from cosine waves: global-placement/eplace/03-the-field.md
+          - 4. Nesterov's method: global-placement/eplace/04-nesterov.md
+          - 5. The loop and the results: global-placement/eplace/05-the-loop-and-results.md
       - SimPL:
           - Overview: global-placement/simpl/README.md
           - 1. The SimPL idea: global-placement/simpl/01-the-simpl-idea.md

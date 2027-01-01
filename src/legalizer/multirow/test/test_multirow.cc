@@ -35,6 +35,10 @@ void placeTallCells(ktDM &db) {
     db.setSolution(multirow::placeTallCells(db, db.getCellsTallerThan(1)));
 }
 
+void placeMacros(ktDM &db) {
+    db.setSolution(multirow::placeMacros(db, db.getCellsTallerThan(1)));
+}
+
 }  // namespace
 
 BOOST_AUTO_TEST_SUITE(ktplace_multirow)
@@ -92,6 +96,34 @@ BOOST_AUTO_TEST_CASE(a_cell_that_fits_nowhere_keeps_its_position) {
     const std::size_t cell = addCell(db, "m", 120.0, 2, Point(3.0, 4.0));
     placeTallCells(db);
     BOOST_TEST((db.getCellPosition(cell) == Point(3.0, 4.0)));
+    placeMacros(db);
+    BOOST_TEST((db.getCellPosition(cell) == Point(3.0, 4.0)));
+}
+
+BOOST_AUTO_TEST_CASE(overlapping_macros_move_apart_where_they_overlap_least) {
+    ktDM db;
+    addRows(db);
+    const std::size_t left = addCell(db, "left", 30.0, 4, Point(20.0, 20.0));
+    const std::size_t right = addCell(db, "right", 40.0, 4, Point(46.0, 30.0));
+    const std::size_t top = addCell(db, "top", 40.0, 3, Point(46.0, 60.0));
+    placeMacros(db);
+    BOOST_TEST((db.getCellPosition(left) == Point(16.0, 20.0)));
+    BOOST_TEST((db.getCellPosition(right) == Point(46.0, 30.0)));
+    BOOST_TEST((db.getCellPosition(top) == Point(46.0, 70.0)));
+    BOOST_TEST(db.getDefects().empty());
+}
+
+BOOST_AUTO_TEST_CASE(macros_that_do_not_fit_in_one_line_are_stacked) {
+    ktDM db;
+    addRows(db);
+    const std::size_t block = addCell(db, "block", 20.0, 10, Point(80.0, 0.0));
+    db.setCellFixed(block, true);
+    for (int i = 0; i < 4; ++i) {
+        addCell(db, "m" + std::to_string(i), 30.0, 4, Point(20.0 * i, 30.0 + 2.0 * i));
+    }
+    placeMacros(db);
+    BOOST_TEST((db.getCellPosition(block) == Point(80.0, 0.0)));
+    BOOST_TEST(db.getDefects().empty());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

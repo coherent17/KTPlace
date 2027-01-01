@@ -22,6 +22,7 @@ enum class Component : std::uint8_t {
     Simpl,
     NtuPlace1,
     Kraftwerk2,
+    Eplace,
     Abacus,
     Tetris,
     RippleLg,
@@ -30,9 +31,9 @@ enum class Component : std::uint8_t {
     Flow
 };
 
-inline constexpr std::array<std::string_view, 9> componentNames{
-    "simpl",    "ntuplace1", "kraftwerk2", "abacus", "tetris",
-    "ripplelg", "fastdp",    "visualizer", "flow"};
+inline constexpr std::array<std::string_view, 10> componentNames{
+    "simpl",  "ntuplace1", "kraftwerk2", "eplace",     "abacus",
+    "tetris", "ripplelg",  "fastdp",     "visualizer", "flow"};
 
 static_assert(componentNames.size() == std::to_underlying(Component::Flow) + 1);
 
@@ -217,22 +218,21 @@ void reportOptions(const Options &options) {
 
 struct FlowOptions {
     static constexpr Component component = Component::Flow;
-    static constexpr std::array<std::string_view, 3> globalPlacers{"simpl", "ntuplace1",
+    static constexpr std::array<std::string_view, 4> globalPlacers{"eplace", "simpl", "ntuplace1",
                                                                    "kraftwerk2"};
     static constexpr std::array<std::string_view, 3> legalizers{"abacus", "tetris", "ripplelg"};
 
-    std::string algorithm = "simpl";
+    std::string algorithm = "eplace";
     std::string legalizer = "abacus";
     std::size_t macroRows = 3;
-    double mixedSizeShare = 0.05;
 
     static constexpr auto getConfigurableOptions() {
         return std::tuple{
             option("algorithm", &FlowOptions::algorithm, "the global placer", globalPlacers),
             option("legalizer", &FlowOptions::legalizer, "the legalizer", legalizers),
             option("macro_rows", &FlowOptions::macroRows,
-                   "movable cells of more rows are macros, and the other cells are placed again "
-                   "around them"),
+                   "movable cells of more rows are macros: they are legalized first, and the "
+                   "other cells are placed again around them"),
         };
     }
 };

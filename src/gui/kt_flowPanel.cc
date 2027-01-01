@@ -321,10 +321,14 @@ void FlowPanel::drawPlayer() {
     ImGui::AlignTextToFramePadding();
     const std::string count = std::format("{} / {}", position + 1, frames.size());
     const float countWidth = ImGui::CalcTextSize(count.c_str()).x + getPixels(18.0F);
-    const float nameWidth = std::min(getPixels(168.0F), 0.42F * ImGui::GetContentRegionAvail().x);
+    float nameWidth = 0.0F;
+    for (const Section &section : getSections()) {
+        nameWidth = std::max(nameWidth, getTextWidth(frames[section.start]->stage));
+    }
+    nameWidth = std::min(nameWidth, 0.5F * ImGui::GetContentRegionAvail().x);
     const float left = ImGui::GetCursorPosX();
-    drawFitting(frames[position]->stage, nameWidth - getPixels(12.0F));
-    ImGui::SameLine(left + nameWidth);
+    drawFitting(frames[position]->stage, nameWidth);
+    ImGui::SameLine(left + nameWidth + getPixels(12.0F));
     drawTrack(ImGui::GetContentRegionAvail().x - countWidth);
     ImGui::SameLine();
     drawMuted(count);

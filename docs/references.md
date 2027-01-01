@@ -7,6 +7,12 @@ papers themselves are not part of this repository; follow the links.
 
 ## Global placement
 
+- **ePlace.** J. Lu, P. Chen, C.-C. Chang, L. Sha, D. J.-H. Huang, C.-C. Teng,
+  C.-K. Cheng. "ePlace: Electrostatics-Based Placement Using Fast Fourier Transform
+  and Nesterov's Method." *ACM Transactions on Design Automation of Electronic
+  Systems* 20(2), article 17, February 2015.
+  [doi:10.1145/2699873](https://doi.org/10.1145/2699873). Guide:
+  [ePlace](global-placement/eplace/README.md).
 - **SimPL.** M.-C. Kim, D.-J. Lee, I. L. Markov. "SimPL: An Algorithm for Placing
   VLSI Circuits." *Communications of the ACM* 56(6), 105–113, June 2013.
   [doi:10.1145/2461256.2461279](https://doi.org/10.1145/2461256.2461279).
@@ -32,6 +38,9 @@ papers themselves are not part of this repository; follow the links.
   Legalization of Standard Cell Circuits with Minimal Movement." *ISPD* 2008, 47–53.
   [doi:10.1145/1353629.1353640](https://doi.org/10.1145/1353629.1353640). Guide:
   [Abacus](legalization/abacus/README.md).
+- **XDP** (macros moved apart with constraint graphs and a linear program). J. Cong,
+  M. Xie. "A Robust Detailed Placement for Mixed-Size IC Designs." *ASP-DAC* 2006,
+  188–194.
 - **Tetris.** D. Hill. "Method and System for High Speed Detailed Placement of Cells
   Within Integrated Circuit Designs." US Patent 6,370,673, 2002.
   [Google Patents](https://patents.google.com/patent/US6370673B1/en).

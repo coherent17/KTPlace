@@ -42,6 +42,38 @@ for iteration = 0, 1, 2, ...:                             # global placement
 return upper  → final legalization and detailed placement
 ```
 
+## ePlace
+
+| Symbol / term | Meaning |
+| --- | --- |
+| nonlinear placement | walk down the slope of a smooth cost, wirelength plus crowding, instead of solving linear systems |
+| weighted average (WA) | smooth stand-in for HPWL: maximum and minimum become averages with the weights $e^{\pm x/\gamma}$ (eq. 6) |
+| $\gamma$ | smoothness of the wirelength; $8 w_b \cdot 10^{k\tau + b}$, smaller as the overflow falls (eq. 38) |
+| $q_i$, $\psi$, $\xi$ | a cell's charge (its area); the potential of all charges; the electric field $-\nabla\psi$ |
+| $N$ | electric energy $\tfrac12\sum q_i\psi_i$, the crowding cost; its slope for cell $i$ is $-q_i\xi_i$ (eq. 14) |
+| $\lambda$ | penalty factor between wirelength and crowding; grows by up to 10% per step (eq. 36) |
+| filler | movable rectangle without wires that occupies spare room, so the cells can stay close together (eq. 13) |
+| dark node | fixed charge over a part of the grid that is not chip |
+| density scaling | the charge of fixed objects and large macros is multiplied by the target density $\rho_t$ |
+| $\tau$ | density overflow: share of the movable area above the target in its bin; stop at 10% (eq. 37) |
+| reference point $v_k$ | point ahead of the solution $u_k$ where Nesterov's method takes the slope |
+| Lipschitz constant $L$ | most the slope changes per unit of distance; the step length is $1/L$ (eq. 28, 29) |
+
+**ePlace in a few lines**
+
+```
+place the cells for minimal quadratic wirelength; scatter fillers over the free space
+λ = total wire pull / total electric push;  v = u = start;  a = 1
+while overflow τ > 10%:
+    ρ = charge per bin;  solve ∇²ψ = −ρ with the FFT;  ξ = −∇ψ
+    slope of each object = (∇W − λ q ξ) / (number of nets + λ q)
+    α = |v − v_old| / |slope − slope_old|
+    u_new = v − α · slope;  a_new = (1 + √(4a² + 1)) / 2
+    v_new = u_new + (a − 1) / a_new · (u_new − u)
+    λ ← λ · 1.1^(1 − ΔHPWL / 350000), factor between 0.75 and 1.1;  γ from τ
+drop the fillers → legalization and detailed placement
+```
+
 ## Kraftwerk2
 
 | Symbol / term | Meaning |

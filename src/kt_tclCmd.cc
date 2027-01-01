@@ -3,6 +3,7 @@
 #include "kt_flowMgr.h"
 
 #include "detailPlacer/fastdp/fastdp_options.h"
+#include "globalPlacer/eplace/eplace_options.h"
 #include "globalPlacer/kraftwerk2/kraftwerk2_options.h"
 #include "globalPlacer/ntuplace1/ntuplace1_options.h"
 #include "globalPlacer/simpl/simpl_options.h"
@@ -164,7 +165,7 @@ void registerCommands(tcl::Interpreter &interpreter) {
         });
     registerStep(interpreter,
                  {.name = "gplace_design",
-                  .usage = "gplace_design [simpl|ntuplace1|kraftwerk2]",
+                  .usage = "gplace_design [eplace|simpl|ntuplace1|kraftwerk2]",
                   .summary = "global placement (default: the flow algorithm option)",
                   .arity = {.min = 0, .max = 1}},
                  Needs::Design, [](FlowMgr &flow, Arguments args) {
@@ -248,6 +249,8 @@ std::vector<OptionRow> getOptionRowsOf(Component component) {
             return getOptionRows(loadOptions<Ntuplace1Options>());
         case Component::Kraftwerk2:
             return getOptionRows(loadOptions<Kraftwerk2Options>());
+        case Component::Eplace:
+            return getOptionRows(loadOptions<EplaceOptions>());
         case Component::Abacus:
             return getOptionRows(loadOptions<AbacusOptions>());
         case Component::Tetris:

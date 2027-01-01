@@ -2,15 +2,15 @@
 
 # 6. Density, potentials and Poisson's equation
 
-*Background for [Kraftwerk2](../global-placement/kraftwerk2/README.md), §V-A of its paper.*
+*Background for [Kraftwerk2](../global-placement/kraftwerk2/README.md), §V-A of its paper,
+and for [ePlace](../global-placement/eplace/README.md), §3 and §4 of its paper.*
 
 Quadratic placement pulls every cell toward its neighbours and so piles them up
 ([§3.8](03-quadratic-placement.md#38-the-catch-everything-collapses)). SimPL undoes
-the pile with a legalizer-like spreading step. Force-directed placers such as
-Kraftwerk2 do it with physics instead: they measure *where it is too crowded*, turn
-that into a smooth landscape, and push every cell downhill. This chapter builds that
-machinery from scratch: density on a grid, the idea of a potential, Poisson's
-equation, and how a computer solves it.
+the pile with a legalizer-like spreading step. Kraftwerk2 and ePlace do it with physics
+instead: they measure *where it is too crowded*, turn that into a smooth landscape, and
+push every cell downhill. This chapter builds that machinery from scratch: density on a
+grid, the idea of a potential, Poisson's equation, and how a computer solves it.
 
 ### 6.1 Density: demand minus supply
 
