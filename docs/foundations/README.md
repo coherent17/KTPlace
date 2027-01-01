@@ -2,10 +2,9 @@
 
 # Foundations
 
-The background that every algorithm guide relies on. It assumes basic calculus
-(derivatives, $\sum$ notation) and no linear algebra. Every equation is derived step
-by step, with small numerical examples. The worked examples follow the SimPL paper,
-so each chapter notes the section of that paper it covers.
+The background that the algorithm guides share. It assumes basic calculus (derivatives, $\sum$ notation) and no
+linear algebra, and derives every equation step by step with small examples. They follow the SimPL paper, and
+each chapter notes the section it covers.
 
 | # | Chapter | What you learn |
 | --- | --- | --- |
@@ -15,10 +14,6 @@ so each chapter notes the section of that paper it covers.
 | 4 | [Solving a million equations](04-solving-linear-systems.md) | Jacobi, conjugate gradient, condition number, preconditioning |
 | 5 | [Net models: clique, star and Bound2Bound](05-net-models.md) | turning a many-pin net into springs; Bound2Bound measures HPWL exactly |
 | 6 | [Density, potentials and Poisson's equation](06-density-and-potentials.md) | demand and supply on a grid, a potential landscape, Poisson's equation, solving it with cosine waves |
-
-Chapter 2 is the longest; read it slowly, and come back to its notation table
-(§2.1) whenever a formula looks unfamiliar. Readers who know linear algebra can skip
-chapter 2 and skim chapter 4.
 
 ```mermaid
 flowchart LR
@@ -35,5 +30,6 @@ flowchart LR
     classDef fixed fill:#e5e7eb,stroke:#374151,color:#111827
 ```
 
-After the foundations, continue with an algorithm guide, for example
-[SimPL](../global-placement/simpl/README.md).
+Chapter 2 is the longest. Skip it, and skim chapter 4, if you know linear algebra; otherwise its notation table
+(§2.1) is the place to look up a formula. Then go on with any guide, for example
+[ePlace](../global-placement/eplace/README.md).
