@@ -43,6 +43,28 @@ bool isHelpFlag(const std::string &word) {
 
 }  // namespace
 
+std::vector<std::string> getWords(Arguments args) {
+    const auto isSameKind = [](char a, char b) {
+        return isSpace(a) == isSpace(b);
+    };
+    std::vector<std::string> words;
+    for (const Value &arg : args) {
+        if (arg.isList()) {
+            for (const Value &item : arg.asList()) {
+                words.push_back(item.asString());
+            }
+            continue;
+        }
+        const std::string text = arg.asString();
+        for (const auto part : text | std::views::chunk_by(isSameKind)) {
+            if (!isSpace(part.front())) {
+                words.emplace_back(part.begin(), part.end());
+            }
+        }
+    }
+    return words;
+}
+
 Interpreter::Interpreter() {
     registerBuiltins(*this);
     for (CommandEntry &entry : commands | std::views::values) {

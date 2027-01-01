@@ -1,6 +1,5 @@
 #include "datamodel/kt_constraintMgr.h"
 
-#include "datamodel/kt_graph.h"
 #include "datamodel/kt_rows.h"
 #include "geometry/kt_geometry.h"
 
@@ -8,38 +7,23 @@
 #include <cstddef>
 #include <limits>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <vector>
 
 namespace ktplace {
 
-int ConstraintMgr::addRegion(std::string name, const std::vector<Point> &points) {
-    Region region;
-    region.name = std::move(name);
-
-    for (std::size_t i = 0; i + 1 < points.size(); i += 2) {
-        const BBox r(
-            Point(std::min(points[i].x, points[i + 1].x), std::min(points[i].y, points[i + 1].y)),
-            Point(std::max(points[i].x, points[i + 1].x), std::max(points[i].y, points[i + 1].y)));
-        if (!(r.getArea() > 0.0)) {
-            continue;
-        }
-        region.rects.push_back(r);
-    }
-    if (region.rects.empty()) {
+int ConstraintMgr::addRegion(std::string name, std::vector<BBox> boxes) {
+    std::erase_if(boxes, [](const BBox &box) {
+        return !(box.getWidth() > 0.0 && box.getHeight() > 0.0);
+    });
+    if (boxes.empty()) {
         return noRegion;
     }
-
-    region.area = 0.0;
-    for (const BBox &r : region.rects) {
-        region.area += r.getArea();
+    Region region{.name = std::move(name), .rects = std::move(boxes), .bounds = BBox::getEmpty()};
+    for (const BBox &box : region.rects) {
+        region.area += box.getArea();
+        region.bounds.extend(box);
     }
-    region.bounds = BBox::getEmpty();
-    for (const BBox &r : region.rects) {
-        region.bounds.extend(r);
-    }
-
     regionList.push_back(std::move(region));
     return static_cast<int>(regionList.size()) - 1;
 }
@@ -166,20 +150,6 @@ bool ConstraintMgr::pushOutOfRegions(Point &p, const BBox &die) const {
         p = exits[best];
     }
     return true;
-}
-
-std::size_t ConstraintMgr::assignByPrefix(int regionId, std::string_view prefix, Graph &graph) {
-    if (getRegion(regionId) == nullptr || prefix.empty()) {
-        return 0;
-    }
-    std::size_t assigned = 0;
-    for (Vertex &cell : graph.getCells()) {
-        if (cell.regionId == noRegion && cell.name.starts_with(prefix)) {
-            cell.regionId = regionId;
-            ++assigned;
-        }
-    }
-    return assigned;
 }
 
 }  // namespace ktplace

@@ -3,7 +3,6 @@
 #define BOOST_TEST_MODULE ktplace_simpl
 #define BOOST_TEST_DYN_LINK
 
-#include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
 #include "datamodel/kt_rows.h"
 #include "datamodel/kt_solution.h"
@@ -84,10 +83,8 @@ Built buildDesign(ktDM &db, bool withFence, bool pullOthersIn = false) {
     }
     addNet("m0", "o0");
     if (withFence) {
-        ConstraintMgr mgr;
-        const int id = mgr.addRegion("f0", {Point(fx0, fy0), Point(fx1, fy1)});
-        mgr.assignByPrefix(id, "m", db.getGraph());
-        db.setConstraints(std::move(mgr));
+        const int id = db.addFence("f0", {BBox(Point(fx0, fy0), Point(fx1, fy1))});
+        db.addCellsToFence(id, db.getGraph().getCellsNamed({"m*"}));
     }
     return b;
 }

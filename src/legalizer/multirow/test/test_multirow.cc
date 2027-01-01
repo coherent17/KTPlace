@@ -3,13 +3,11 @@
 #define BOOST_TEST_MODULE ktplace_multirow
 #define BOOST_TEST_DYN_LINK
 
-#include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
 #include "legalizer/multirow/multirow.h"
 
 #include <boost/test/unit_test.hpp>
 #include <string>
-#include <utility>
 
 using namespace ktplace;
 
@@ -73,10 +71,8 @@ BOOST_AUTO_TEST_CASE(tall_cells_end_on_their_side_of_a_fence) {
     addRows(db);
     const std::size_t member = addCell(db, "m", 20.0, 5, Point(70.0, 20.0));
     const std::size_t other = addCell(db, "o", 20.0, 5, Point(20.0, 20.0));
-    ConstraintMgr fences;
-    const int region = fences.addRegion("f0", {Point(0.0, 0.0), Point(50.0, 100.0)});
-    fences.assignByPrefix(region, "m", db.getGraph());
-    db.setConstraints(std::move(fences));
+    const int region = db.addFence("f0", {BBox(Point(0.0, 0.0), Point(50.0, 100.0))});
+    db.addCellsToFence(region, db.getGraph().getCellsNamed({"m*"}));
     placeTallCells(db);
     BOOST_TEST((db.getCellPosition(member) == Point(30.0, 20.0)));
     BOOST_TEST((db.getCellPosition(other) == Point(50.0, 20.0)));

@@ -29,12 +29,10 @@ struct LayoutGeometry {
     std::vector<float> width;
     std::vector<float> height;
     std::vector<CellKind> kind;
-    std::vector<std::int32_t> fenceOf;
     std::vector<std::uint32_t> cellNetStart;
     std::vector<std::uint32_t> cellNet;
     std::vector<std::string> netName;
     NetlistPins pins;
-    std::vector<Region> fences;
     std::vector<BBox> rows;
     BBox die;
     float typicalWidth = 1.0F;
@@ -53,8 +51,16 @@ struct LayoutGeometry {
     }
 };
 
+struct LayoutFences {
+    std::vector<Region> regions;
+    std::vector<std::int32_t> regionOfCell;
+
+    [[nodiscard]] static std::shared_ptr<const LayoutFences> of(const ktDM &db);
+};
+
 struct LayoutFrame {
     std::shared_ptr<const LayoutGeometry> geometry;
+    std::shared_ptr<const LayoutFences> fences;
     std::vector<float> x;
     std::vector<float> y;
     double hpwl = 0.0;
@@ -63,6 +69,7 @@ struct LayoutFrame {
     double stageSeconds = 0.0;
 
     [[nodiscard]] static LayoutFrame getCommitted(std::shared_ptr<const LayoutGeometry> geometry,
+                                                  std::shared_ptr<const LayoutFences> fences,
                                                   const ktDM &db, std::string stage);
     [[nodiscard]] bool isDrawable() const;
     [[nodiscard]] BBox getCellBounds(std::uint32_t cell) const;
@@ -71,8 +78,5 @@ struct LayoutFrame {
     [[nodiscard]] BBox getNetsBounds(std::span<const std::uint32_t> nets) const;
     [[nodiscard]] HeatMap getHeatMap(Heat heat) const;
 };
-
-[[nodiscard]] std::vector<std::uint32_t> matchNames(const std::vector<std::string> &names,
-                                                    std::span<const std::string> patterns);
 
 }  // namespace ktplace::gui

@@ -1,5 +1,7 @@
 #include "datamodel/kt_graph.h"
 
+#include "util/kt_glob.h"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -77,6 +79,10 @@ std::size_t Graph::getCellId(std::string_view name) const {
     throw std::runtime_error(std::format("there is no cell {}", name));
 }
 
+std::vector<std::uint32_t> Graph::getCellsNamed(const std::vector<std::string> &patterns) const {
+    return getMatches(cells | std::views::transform(&Vertex::name), patterns);
+}
+
 std::size_t Graph::addNet(std::string_view name, double weight) {
     nets.push_back({.name = std::string(name), .weight = weight});
     firstPinOfNet.push_back(pins.size());
@@ -90,6 +96,10 @@ std::size_t Graph::getNetId(std::string_view name) const {
         throw std::runtime_error(std::format("there is no net {}", name));
     }
     return static_cast<std::size_t>(std::distance(found, newestFirst.end())) - 1;
+}
+
+std::vector<std::uint32_t> Graph::getNetsNamed(const std::vector<std::string> &patterns) const {
+    return getMatches(nets | std::views::transform(&Net::name), patterns);
 }
 
 std::size_t Graph::addPin(std::size_t cellId, std::size_t netId, const Point &offset) {

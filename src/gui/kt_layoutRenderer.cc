@@ -343,6 +343,7 @@ public:
     void draw(const Motion &motion, const Camera &newCamera, const LayoutStyle &newStyle,
               const ImageView &image, std::size_t newNetStride);
 
+    std::shared_ptr<const LayoutFences> layoutFences;
     std::shared_ptr<const HeatMap> heatMap;
     double hottest = 0.0;
 
@@ -636,10 +637,10 @@ void LayoutRenderer::Impl::paintBackground(const PixelRow &row) const {
                       std::min(1.0, rowPixels / minRowPixels - 1.0));
         }
     }
-    if (style[Layer::Fences].isShown) {
-        for (std::size_t f = 0; f < geometry->fences.size(); ++f) {
+    if (style[Layer::Fences].isShown && layoutFences) {
+        for (std::size_t f = 0; f < layoutFences->regions.size(); ++f) {
             const std::uint32_t hue = fenceHues[f % fenceHues.size()];
-            for (const BBox &rect : geometry->fences[f].rects) {
+            for (const BBox &rect : layoutFences->regions[f].rects) {
                 paintBox(row, getPixels(rect),
                          {.fill = Color::of(hue, 0.14F), .edge = Color::of(hue, 0.8F)});
             }
@@ -870,6 +871,10 @@ LayoutRenderer::LayoutRenderer(std::shared_ptr<const LayoutGeometry> geometry)
     : pImpl(std::make_unique<Impl>(std::move(geometry))) {}
 
 LayoutRenderer::~LayoutRenderer() = default;
+
+void LayoutRenderer::setFences(std::shared_ptr<const LayoutFences> fences) {
+    pImpl->layoutFences = std::move(fences);
+}
 
 void LayoutRenderer::setMarked(std::span<const std::uint32_t> cells,
                                std::span<const std::uint32_t> nets) {

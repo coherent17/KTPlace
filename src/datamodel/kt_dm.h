@@ -39,7 +39,8 @@ public:
     [[nodiscard]] double getHpwl() const;
     [[nodiscard]] double getHpwl(const Solution &solution) const;
 
-    void setConstraints(ConstraintMgr fences);
+    int addFence(std::string name, std::vector<BBox> boxes);
+    std::size_t addCellsToFence(int fence, std::span<const std::uint32_t> cells);
 
     [[nodiscard]] Solution getSolution() const;
     void setSolution(const Solution &solution);
@@ -87,6 +88,7 @@ public:
     [[nodiscard]] std::vector<std::size_t> getCellsTallerThan(std::size_t rows) const;
     [[nodiscard]] std::vector<Row> getFencedRows() const;
     [[nodiscard]] double getFreeRowArea() const;
+    [[nodiscard]] std::vector<double> getFreeRowAreaByRegion() const;
     [[nodiscard]] int getRegionOf(std::size_t cellId) const;
 
     [[nodiscard]] Graph &getGraph() {
@@ -99,6 +101,7 @@ public:
     void report() const;
     void reportStatistics() const;
     void reportUtilisation() const;
+    void reportFences() const;
 
     [[nodiscard]] std::uint32_t getChecksum() const;
 
