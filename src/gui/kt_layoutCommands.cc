@@ -9,6 +9,7 @@
 #include "gui/kt_selectionSet.h"
 #include "gui/kt_taskQueue.h"
 #include "tcl/kt_tcl.h"
+#include "util/kt_glob.h"
 
 #include <array>
 #include <cstddef>
@@ -73,14 +74,6 @@ const LayoutFrame &getShownFrame(const LayoutView &view) {
     return view.getFrame();
 }
 
-std::vector<std::uint32_t> matchAll(const std::vector<std::string> &names, Arguments patterns) {
-    std::vector<std::string> globs;
-    for (const Value &pattern : patterns) {
-        globs.push_back(pattern.asString());
-    }
-    return matchNames(names, globs);
-}
-
 Value getCount(std::size_t count) {
     return Value::integer(static_cast<std::int64_t>(count));
 }
@@ -110,7 +103,8 @@ void registerCommands() {
             if (patterns.empty()) {
                 throw std::logic_error("give at least one pattern");
             }
-            std::vector<std::uint32_t> found = matchAll(frame.geometry->name, patterns);
+            std::vector<std::uint32_t> found =
+                getMatches(frame.geometry->name, tcl::getWords(patterns));
             const Value count = getCount(found.size());
             if (add) {
                 view.getSelection().addCells(found);
@@ -119,15 +113,16 @@ void registerCommands() {
             }
             return count;
         });
-    registerLayoutCommand({.name = "layout_mark_nets",
-                           .usage = "layout_mark_nets pattern ?pattern ...?",
-                           .summary = "mark the nets whose names match; returns how many matched",
-                           .arity = {.min = 1, .max = Arity::unlimited}},
-                          [](LayoutView &view, Arguments args) {
-                              const LayoutFrame &frame = getShownFrame(view);
-                              view.getSelection().markNets(matchAll(frame.geometry->netName, args));
-                              return getCount(view.getSelection().getNets().size());
-                          });
+    registerLayoutCommand(
+        {.name = "layout_mark_nets",
+         .usage = "layout_mark_nets pattern ?pattern ...?",
+         .summary = "mark the nets whose names match; returns how many matched",
+         .arity = {.min = 1, .max = Arity::unlimited}},
+        [](LayoutView &view, Arguments args) {
+            const LayoutFrame &frame = getShownFrame(view);
+            view.getSelection().markNets(getMatches(frame.geometry->netName, tcl::getWords(args)));
+            return getCount(view.getSelection().getNets().size());
+        });
     registerLayoutCommand(
         {.name = "layout_connectivity",
          .usage = "layout_connectivity ?on|off?",

@@ -17,16 +17,19 @@ namespace ktplace::gui {
 
 namespace {
 
-std::size_t getCount(const LayoutGeometry &geometry, Layer layer) {
+std::size_t getCount(const LayoutFrame &frame, Layer layer) {
+    if (frame.geometry == nullptr) {
+        return 0;
+    }
     if (layer == Layer::Rows) {
-        return geometry.rows.size();
+        return frame.geometry->rows.size();
     }
     if (layer == Layer::Fences) {
-        return geometry.fences.size();
+        return frame.fences->regions.size();
     }
     for (const CellKind kind : cellKinds) {
         if (getLayerOf(kind) == layer) {
-            return geometry.getCount(kind);
+            return frame.geometry->getCount(kind);
         }
     }
     return 0;
@@ -131,10 +134,9 @@ void drawLayers(LayoutView &view) {
         style = LayoutStyle();
     }
     ImGui::SetCursorPos(after);
-    const LayoutGeometry *design = view.getFrame().geometry.get();
     for (const Layer layer : layers) {
         ImGui::PushID(static_cast<int>(layer));
-        drawLayer(style[layer], getTitle(layer), design == nullptr ? 0 : getCount(*design, layer));
+        drawLayer(style[layer], getTitle(layer), getCount(view.getFrame(), layer));
         ImGui::PopID();
     }
     ImGui::Spacing();

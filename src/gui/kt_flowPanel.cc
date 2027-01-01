@@ -42,6 +42,11 @@ std::string getLength(double hpwl) {
                          : std::format("{:.4g}", hpwl);
 }
 
+bool isSameStepAgain(const LayoutFrame &last, const LayoutFrame &next) {
+    return last.isCommitted && next.isCommitted && last.stage == next.stage &&
+           last.hpwl == next.hpwl;
+}
+
 Interval getChartRange(const std::vector<std::shared_ptr<const LayoutFrame>> &frames) {
     std::vector<double> values;
     for (const std::shared_ptr<const LayoutFrame> &frame : frames) {
@@ -85,6 +90,9 @@ void FlowPanel::clear() {
 
 void FlowPanel::add(std::shared_ptr<const LayoutFrame> frame) {
     const bool isFollowing = frames.empty() || position + 1 == frames.size();
+    if (!frames.empty() && isSameStepAgain(*frames.back(), *frame)) {
+        frames.pop_back();
+    }
     frames.push_back(std::move(frame));
     thinOut();
     if (isFollowing && !playing) {

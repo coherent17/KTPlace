@@ -5,7 +5,6 @@
 #include "datamodel/kt_dm.h"
 #include "datamodel/kt_graph.h"
 #include "geometry/kt_geometry.h"
-#include "util/kt_glob.h"
 #include "util/kt_parallel.h"
 
 #include <algorithm>
@@ -44,7 +43,6 @@ void addCells(LayoutGeometry &geometry, const Graph &graph) {
         geometry.name.push_back(cell.name);
         geometry.width.push_back(static_cast<float>(cell.width));
         geometry.height.push_back(static_cast<float>(cell.height));
-        geometry.fenceOf.push_back(cell.regionId);
         if (!cell.isFixed) {
             movableWidths.push_back(geometry.width.back());
             movableHeights.push_back(geometry.height.back());
@@ -183,7 +181,6 @@ std::shared_ptr<const LayoutGeometry> LayoutGeometry::of(const ktDM &db) {
     addCells(*geometry, db.getGraph());
     addNets(*geometry, db.getGraph());
     addRows(*geometry, db.getRows());
-    geometry->fences = db.getConstraints().getRegions();
     geometry->die = db.getPlacementDieBox();
     const double freeArea = db.getFreeRowArea();
     geometry->utilisation = freeArea > 0.0 ? db.getMovableArea() / freeArea : 0.0;
@@ -206,14 +203,25 @@ std::vector<std::uint32_t> LayoutGeometry::getNetsOf(std::span<const std::uint32
     return nets;
 }
 
+std::shared_ptr<const LayoutFences> LayoutFences::of(const ktDM &db) {
+    auto fences = std::make_shared<LayoutFences>();
+    fences->regions = db.getConstraints().getRegions();
+    for (const Vertex &cell : db.getGraph().getCells()) {
+        fences->regionOfCell.push_back(cell.regionId);
+    }
+    return fences;
+}
+
 LayoutFrame LayoutFrame::getCommitted(std::shared_ptr<const LayoutGeometry> geometry,
-                                      const ktDM &db, std::string stage) {
+                                      std::shared_ptr<const LayoutFences> fences, const ktDM &db,
+                                      std::string stage) {
     LayoutFrame frame;
     for (const Vertex &cell : db.getGraph().getCells()) {
         frame.x.push_back(static_cast<float>(cell.position.x));
         frame.y.push_back(static_cast<float>(cell.position.y));
     }
     frame.geometry = std::move(geometry);
+    frame.fences = std::move(fences);
     frame.hpwl = db.getHpwl();
     frame.stage = std::move(stage);
     frame.isCommitted = true;
@@ -260,19 +268,6 @@ HeatMap LayoutFrame::getHeatMap(Heat heat) const {
             break;
     }
     return {};
-}
-
-std::vector<std::uint32_t> matchNames(const std::vector<std::string> &names,
-                                      std::span<const std::string> patterns) {
-    std::vector<std::uint32_t> found;
-    for (std::uint32_t id = 0; id < names.size(); ++id) {
-        if (std::ranges::any_of(patterns, [&name = names[id]](const std::string &pattern) {
-                return isGlobMatch(pattern, name);
-            })) {
-            found.push_back(id);
-        }
-    }
-    return found;
 }
 
 }  // namespace ktplace::gui

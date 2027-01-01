@@ -3,7 +3,6 @@
 #define BOOST_TEST_MODULE ktplace_fastdp
 #define BOOST_TEST_DYN_LINK
 
-#include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
 #include "detailPlacer/fastdp/fastdp.h"
 
@@ -11,7 +10,6 @@
 #include <cstddef>
 #include <oneapi/tbb/global_control.h>
 #include <string>
-#include <utility>
 
 using namespace ktplace;
 
@@ -52,10 +50,8 @@ void addChain(ktDM &db, int count, double firstX, double step) {
 }
 
 void fenceMembers(ktDM &db, const BBox &box) {
-    ConstraintMgr fences;
-    const int region = fences.addRegion("f0", {box.lowerLeft, box.upperRight});
-    fences.assignByPrefix(region, "m", db.getGraph());
-    db.setConstraints(std::move(fences));
+    const int region = db.addFence("f0", {box});
+    db.addCellsToFence(region, db.getGraph().getCellsNamed({"m*"}));
 }
 
 void buildCrowdedDesign(ktDM &db) {

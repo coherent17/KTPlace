@@ -55,6 +55,8 @@ public:
     std::size_t addCell(std::string_view name);
     [[nodiscard]] std::optional<std::size_t> getCellNamed(std::string_view name) const;
     [[nodiscard]] std::size_t getCellId(std::string_view name) const;
+    [[nodiscard]] std::vector<std::uint32_t> getCellsNamed(
+        const std::vector<std::string> &patterns) const;
     [[nodiscard]] Vertex &getCell(std::size_t id) {
         return cells.at(id);
     }
@@ -73,6 +75,8 @@ public:
 
     std::size_t addNet(std::string_view name, double weight = 1.0);
     [[nodiscard]] std::size_t getNetId(std::string_view name) const;
+    [[nodiscard]] std::vector<std::uint32_t> getNetsNamed(
+        const std::vector<std::string> &patterns) const;
     [[nodiscard]] const Net &getNet(std::size_t id) const {
         return nets.at(id);
     }

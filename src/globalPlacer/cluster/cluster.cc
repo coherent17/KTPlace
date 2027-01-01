@@ -1,5 +1,6 @@
 #include "globalPlacer/cluster/cluster.h"
 
+#include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_die.h"
 #include "datamodel/kt_dm.h"
 #include "datamodel/kt_graph.h"
@@ -115,7 +116,9 @@ void ClusteredDesign::addRows() {
             design.addSubrow(id, subrow.originX, subrow.numSites);
         }
     }
-    design.setConstraints(db.getConstraints());
+    for (const Region &region : db.getConstraints().getRegions()) {
+        design.addFence(region.name, region.rects);
+    }
 }
 
 void ClusteredDesign::addCells(std::span<const std::vector<std::uint32_t>> clusters) {

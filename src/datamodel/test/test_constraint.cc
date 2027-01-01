@@ -4,20 +4,18 @@
 #define BOOST_TEST_DYN_LINK
 
 #include "datamodel/kt_constraintMgr.h"
-#include "datamodel/kt_graph.h"
 #include "datamodel/kt_rows.h"
 #include "geometry/kt_geometry.h"
 
 #include <boost/test/unit_test.hpp>
-#include <string>
 #include <vector>
 
 using namespace ktplace;
 
 namespace {
 
-std::vector<Point> getRect(double loX, double loY, double hiX, double hiY) {
-    return {Point(loX, loY), Point(hiX, hiY)};
+std::vector<BBox> getRect(double loX, double loY, double hiX, double hiY) {
+    return {BBox(Point(loX, loY), Point(hiX, hiY))};
 }
 
 ConstraintMgr getSingleFence() {
@@ -48,34 +46,12 @@ BOOST_AUTO_TEST_CASE(a_fence_becomes_region_zero) {
     BOOST_TEST(r->bounds.upperRight.y == 200.0);
 }
 
-BOOST_AUTO_TEST_CASE(corners_are_normalised_whichever_way_round_they_arrive) {
-    ConstraintMgr mgr;
-    mgr.addRegion("er0", {Point(100.0, 200.0), Point(0.0, 0.0)});
-
-    const Region *r = mgr.getRegion(0);
-    BOOST_REQUIRE(r != nullptr);
-    BOOST_TEST(r->area == 20000.0);
-    BOOST_TEST(r->rects.front().lowerLeft.x == 0.0);
-    BOOST_TEST(r->rects.front().lowerLeft.y == 0.0);
-    BOOST_TEST(r->rects.front().upperRight.x == 100.0);
-    BOOST_TEST(r->rects.front().upperRight.y == 200.0);
-}
-
-BOOST_AUTO_TEST_CASE(an_odd_trailing_corner_is_dropped_not_misread) {
-    ConstraintMgr mgr;
-    mgr.addRegion("er0", {Point(0.0, 0.0), Point(10.0, 10.0), Point(20.0, 20.0)});
-
-    const Region *r = mgr.getRegion(0);
-    BOOST_REQUIRE(r != nullptr);
-    BOOST_TEST(r->rects.size() == 1u);
-    BOOST_TEST(r->area == 100.0);
-}
-
 BOOST_AUTO_TEST_CASE(a_region_with_no_usable_rectangle_is_rejected) {
     ConstraintMgr mgr;
     BOOST_TEST(mgr.addRegion("empty", {}) == noRegion);
     BOOST_TEST(mgr.addRegion("degenerate", getRect(5.0, 5.0, 5.0, 5.0)) == noRegion);
-    BOOST_TEST(mgr.addRegion("flat", {Point(0.0, 0.0), Point(10.0, 0.0)}) == noRegion);
+    BOOST_TEST(mgr.addRegion("flat", getRect(0.0, 0.0, 10.0, 0.0)) == noRegion);
+    BOOST_TEST(mgr.addRegion("inside out", getRect(5.0, 5.0, 1.0, 1.0)) == noRegion);
     BOOST_TEST(mgr.getNumRegions() == 0u);
 }
 
@@ -97,7 +73,7 @@ BOOST_AUTO_TEST_CASE(an_unconstrained_cell_is_always_legal) {
 
 BOOST_AUTO_TEST_CASE(a_region_is_the_union_of_its_rectangles_not_an_outline) {
     ConstraintMgr mgr;
-    mgr.addRegion("er0", {Point(0.0, 0.0), Point(10.0, 10.0), Point(20.0, 0.0), Point(30.0, 10.0)});
+    mgr.addRegion("er0", {BBox::of(0.0, 0.0, 10.0, 10.0), BBox::of(20.0, 0.0, 10.0, 10.0)});
 
     BOOST_TEST(mgr.contains(0, Point(5.0, 5.0)));
     BOOST_TEST(mgr.contains(0, Point(25.0, 5.0)));
@@ -134,8 +110,7 @@ BOOST_AUTO_TEST_CASE(clamping_pulls_a_position_inside) {
 
 BOOST_AUTO_TEST_CASE(clamping_chooses_the_nearest_rectangle_of_a_split_region) {
     ConstraintMgr mgr;
-    mgr.addRegion("er0",
-                  {Point(0.0, 0.0), Point(10.0, 10.0), Point(100.0, 0.0), Point(110.0, 10.0)});
+    mgr.addRegion("er0", {BBox::of(0.0, 0.0, 10.0, 10.0), BBox::of(100.0, 0.0, 10.0, 10.0)});
 
     Point p(99.0, 5.0);
     mgr.clampToRegion(0, p);
@@ -187,48 +162,6 @@ BOOST_AUTO_TEST_CASE(push_out_prefers_an_escape_that_stays_on_the_die) {
     BOOST_TEST(p.y == 50.0);
 }
 
-BOOST_AUTO_TEST_CASE(assign_by_prefix_stamps_matching_cells_only) {
-    Graph graph;
-    graph.addCell("eh0/a");
-    graph.addCell("eh0/b");
-    graph.addCell("eh1/a");
-    graph.addCell("other");
-
-    ConstraintMgr mgr = getSingleFence();
-    const std::size_t assigned = mgr.assignByPrefix(0, "eh0/", graph);
-    BOOST_TEST(assigned == 2u);
-
-    BOOST_TEST(graph.getCell(graph.getCellId("eh0/a")).regionId == 0);
-    BOOST_TEST(graph.getCell(graph.getCellId("eh0/b")).regionId == 0);
-    BOOST_TEST(graph.getCell(graph.getCellId("eh1/a")).regionId == noRegion);
-    BOOST_TEST(graph.getCell(graph.getCellId("other")).regionId == noRegion);
-}
-
-BOOST_AUTO_TEST_CASE(the_first_matching_group_wins) {
-    Graph graph;
-    graph.addCell("eh0/a");
-    graph.addCell("eh0/b");
-
-    ConstraintMgr mgr;
-    mgr.addRegion("er0", getRect(0.0, 0.0, 10.0, 10.0));
-    mgr.addRegion("er1", getRect(20.0, 0.0, 30.0, 10.0));
-
-    BOOST_TEST(mgr.assignByPrefix(0, "eh0/", graph) == 2u);
-    BOOST_TEST(mgr.assignByPrefix(1, "eh0/", graph) == 0u);
-    BOOST_TEST(graph.getCell(graph.getCellId("eh0/a")).regionId == 0);
-}
-
-BOOST_AUTO_TEST_CASE(assign_rejects_an_unusable_region_or_prefix) {
-    Graph graph;
-    graph.addCell("eh0/a");
-
-    ConstraintMgr mgr = getSingleFence();
-    BOOST_TEST(mgr.assignByPrefix(noRegion, "eh0/", graph) == 0u);
-    BOOST_TEST(mgr.assignByPrefix(9, "eh0/", graph) == 0u);
-    BOOST_TEST(mgr.assignByPrefix(0, "", graph) == 0u);
-    BOOST_TEST(graph.getCell(graph.getCellId("eh0/a")).regionId == noRegion);
-}
-
 BOOST_AUTO_TEST_CASE(a_footprint_must_lie_wholly_inside_its_fence) {
     const ConstraintMgr mgr = getSingleFence();
     BOOST_TEST(mgr.containsBox(0, BBox(Point(10.0, 10.0), Point(20.0, 20.0))));
@@ -238,10 +171,7 @@ BOOST_AUTO_TEST_CASE(a_footprint_must_lie_wholly_inside_its_fence) {
 
 BOOST_AUTO_TEST_CASE(a_footprint_may_span_abutting_rectangles_of_one_fence) {
     ConstraintMgr mgr;
-    std::vector<Point> corners = getRect(0.0, 0.0, 50.0, 100.0);
-    const std::vector<Point> right = getRect(50.0, 0.0, 100.0, 100.0);
-    corners.insert(corners.end(), right.begin(), right.end());
-    mgr.addRegion("er0", corners);
+    mgr.addRegion("er0", {BBox::of(0.0, 0.0, 50.0, 100.0), BBox::of(50.0, 0.0, 50.0, 100.0)});
     BOOST_TEST(mgr.containsBox(0, BBox(Point(40.0, 10.0), Point(60.0, 20.0))));
 }
 

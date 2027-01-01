@@ -3,14 +3,13 @@
 #define BOOST_TEST_MODULE ktplace_cluster
 #define BOOST_TEST_DYN_LINK
 
-#include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
+#include "geometry/kt_geometry.h"
 #include "globalPlacer/cluster/cluster.h"
 
 #include <boost/test/unit_test.hpp>
 #include <cstddef>
 #include <string>
-#include <utility>
 
 using namespace ktplace;
 using cluster::ClusteredDesign;
@@ -83,10 +82,8 @@ BOOST_AUTO_TEST_CASE(fixed_cells_and_cells_of_another_fence_stay_alone) {
     ktDM db;
     buildGroups(db, "ab");
     db.setCellFixed("a1", true);
-    ConstraintMgr fences;
-    const int region = fences.addRegion("fence", {Point(0.0, 0.0), Point(50.0, 40.0)});
-    fences.assignByPrefix(region, "b2", db.getGraph());
-    db.setConstraints(std::move(fences));
+    const int region = db.addFence("fence", {BBox::of(0.0, 0.0, 50.0, 40.0)});
+    db.addCellsToFence(region, db.getGraph().getCellsNamed({"b2"}));
     const ClusteredDesign clusters(db, getOptions("leiden"));
     const ktDM &design = clusters.getDesign();
     BOOST_TEST(design.getNumCells() == 4);

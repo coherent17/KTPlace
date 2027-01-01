@@ -3,9 +3,12 @@
 #include "kt_option.h"
 #include "kt_tclCmd.h"
 
+#include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
+#include "datamodel/kt_rows.h"
 #include "datamodel/kt_solution.h"
 #include "detailPlacer/fastdp/fastdp.h"
+#include "geometry/kt_geometry.h"
 #include "globalPlacer/cluster/cluster.h"
 #include "globalPlacer/eplace/eplace.h"
 #include "globalPlacer/kraftwerk2/kraftwerk2.h"
@@ -33,6 +36,7 @@
 #include <format>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -187,6 +191,8 @@ public:
     void finish();
 
     void readDesign(const std::string &dirPath);
+    void createFence(const std::string &name, std::vector<BBox> boxes);
+    std::size_t addCellsToFence(const std::string &name, std::span<const std::uint32_t> cells);
     void globalPlace();
     void legalize();
     void detailPlace();
@@ -204,9 +210,12 @@ private:
     const AlgorithmEntry *legalizer = nullptr;
     std::vector<CommittedStage> committed;
     std::string_view runningStage;
+    bool hasNewFences = false;
     bool stepsRun = false;
     bool placementWritten = false;
 
+    [[nodiscard]] std::optional<int> getFence(const std::string &name) const;
+    void showNewFences();
     void startStep();
     void loadDesign(const std::string &dirPath);
     void runScript();
@@ -276,6 +285,15 @@ void FlowMgr::readDesign(const std::string &dirPath) {
     pImpl->readDesign(dirPath);
 }
 
+void FlowMgr::createFence(const std::string &name, std::vector<BBox> boxes) {
+    pImpl->createFence(name, std::move(boxes));
+}
+
+std::size_t FlowMgr::addCellsToFence(const std::string &name,
+                                     std::span<const std::uint32_t> cells) {
+    return pImpl->addCellsToFence(name, cells);
+}
+
 void FlowMgr::globalPlace() {
     pImpl->globalPlace();
 }
@@ -296,8 +314,8 @@ void FlowMgr::writePlots() {
     pImpl->writePlots();
 }
 
-double FlowMgr::getHpwl() const {
-    return pImpl->getDesign().getHpwl();
+const ktDM &FlowMgr::getDesign() const {
+    return pImpl->getDesign();
 }
 
 void FlowMgr::reportDesign() const {
@@ -342,7 +360,9 @@ void FlowMgr::Impl::run(const kt_option &runOptions) {
 }
 
 std::string FlowMgr::Impl::evaluate(const std::string &script) {
-    return getTclInterpreter().eval(script).asString();
+    std::string result = getTclInterpreter().eval(script).asString();
+    showNewFences();
+    return result;
 }
 
 void FlowMgr::Impl::finish() {
@@ -367,6 +387,47 @@ void FlowMgr::Impl::readDesign(const std::string &dirPath) {
     plots.discard();
     committed.clear();
     loadDesign(dirPath);
+}
+
+void FlowMgr::Impl::createFence(const std::string &name, std::vector<BBox> boxes) {
+    if (getFence(name)) {
+        throw std::invalid_argument(std::format("there is already a fence {}", name));
+    }
+    const BBox die = db->getPlacementDieBox();
+    for (BBox &box : boxes) {
+        box = box.getIntersection(die);
+    }
+    if (db->addFence(name, std::move(boxes)) == noRegion) {
+        throw std::invalid_argument(std::format("fence {} has no area inside the die", name));
+    }
+    hasNewFences = true;
+}
+
+std::size_t FlowMgr::Impl::addCellsToFence(const std::string &name,
+                                           std::span<const std::uint32_t> cells) {
+    const std::optional<int> fence = getFence(name);
+    if (!fence) {
+        throw std::invalid_argument(std::format("there is no fence {}", name));
+    }
+    hasNewFences = true;
+    return db->addCellsToFence(*fence, cells);
+}
+
+std::optional<int> FlowMgr::Impl::getFence(const std::string &name) const {
+    const std::vector<Region> &fences = getDesign().getConstraints().getRegions();
+    const auto fence = std::ranges::find(fences, name, &Region::name);
+    return fence == fences.end() ? std::nullopt
+                                 : std::optional(static_cast<int>(fence - fences.begin()));
+}
+
+void FlowMgr::Impl::showNewFences() {
+    if (!std::exchange(hasNewFences, false)) {
+        return;
+    }
+    db->reportFences();
+    if (commitHook) {
+        commitHook("fences", *db);
+    }
 }
 
 void FlowMgr::Impl::globalPlace() {
@@ -411,6 +472,9 @@ void FlowMgr::Impl::reportDesign() const {
     loaded.report();
     loaded.reportStatistics();
     loaded.reportUtilisation();
+    if (loaded.hasFences()) {
+        loaded.reportFences();
+    }
 }
 
 void FlowMgr::Impl::startStep() {
@@ -501,6 +565,7 @@ void FlowMgr::Impl::placeClusters(const ClusterOptions &clusterOptions) {
 }
 
 void FlowMgr::Impl::runStage(std::string_view name, const std::function<void()> &work) {
+    showNewFences();
     runningStage = name;
     {
         const ScopedTimer timer(std::string(name), true);

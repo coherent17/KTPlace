@@ -2,7 +2,10 @@
 
 #include "kt_flowMgr.h"
 
+#include "datamodel/kt_dm.h"
+#include "datamodel/kt_graph.h"
 #include "detailPlacer/fastdp/fastdp_options.h"
+#include "geometry/kt_geometry.h"
 #include "globalPlacer/cluster/cluster_options.h"
 #include "globalPlacer/eplace/eplace_options.h"
 #include "globalPlacer/kraftwerk2/kraftwerk2_options.h"
@@ -18,6 +21,8 @@
 #include "visualization/visualizer_options.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <format>
 #include <functional>
 #include <optional>
@@ -139,6 +144,92 @@ void chooseAlgorithm(const std::string &key, Arguments args) {
     }
 }
 
+std::vector<BBox> getBoxes(Arguments args) {
+    std::vector<double> numbers;
+    for (const Value &arg : args) {
+        for (const Value &number : arg.asList()) {
+            numbers.push_back(number.asDouble());
+        }
+    }
+    if (numbers.size() % 4 != 0) {
+        throw std::invalid_argument("a box is four numbers, {x1 y1 x2 y2}");
+    }
+    std::vector<BBox> boxes;
+    for (std::size_t k = 0; k < numbers.size(); k += 4) {
+        BBox &box = boxes.emplace_back(BBox::getEmpty());
+        box.extend(numbers[k], numbers[k + 1]);
+        box.extend(numbers[k + 2], numbers[k + 3]);
+    }
+    return boxes;
+}
+
+std::vector<std::uint32_t> getCellsOn(const Graph &graph, std::span<const std::uint32_t> nets) {
+    std::vector<std::uint32_t> cells;
+    for (const std::uint32_t net : nets) {
+        for (const Pin &pin : graph.getNetPins(net)) {
+            cells.push_back(pin.cellId);
+        }
+    }
+    std::ranges::sort(cells);
+    const auto repeated = std::ranges::unique(cells);
+    cells.erase(repeated.begin(), repeated.end());
+    return cells;
+}
+
+std::vector<std::uint32_t> getNetsOn(const Graph &graph, std::span<const std::uint32_t> cells) {
+    std::vector<bool> isWanted(graph.getNumCells());
+    for (const std::uint32_t cell : cells) {
+        isWanted[cell] = true;
+    }
+    std::vector<std::uint32_t> nets;
+    for (const Pin &pin : graph.getPins()) {
+        if (isWanted[pin.cellId] && (nets.empty() || nets.back() != pin.netId)) {
+            nets.push_back(pin.netId);
+        }
+    }
+    return nets;
+}
+
+bool isAskingForObjects(Arguments args) {
+    return !args.empty() && args.front().asString() == "-of_objects";
+}
+
+Value getCells(const Graph &graph, Arguments args) {
+    const std::vector<std::uint32_t> cells =
+        isAskingForObjects(args)
+            ? getCellsOn(graph, graph.getNetsNamed(tcl::getWords(args.subspan(1))))
+            : graph.getCellsNamed(tcl::getWords(args));
+    std::vector<Value> names;
+    for (const std::uint32_t cell : cells) {
+        names.push_back(Value::string(graph.getCell(cell).name));
+    }
+    return Value::list(std::move(names));
+}
+
+Value getNets(const Graph &graph, Arguments args) {
+    const std::vector<std::uint32_t> nets =
+        isAskingForObjects(args)
+            ? getNetsOn(graph, graph.getCellsNamed(tcl::getWords(args.subspan(1))))
+            : graph.getNetsNamed(tcl::getWords(args));
+    std::vector<Value> names;
+    for (const std::uint32_t net : nets) {
+        names.push_back(Value::string(graph.getNet(net).name));
+    }
+    return Value::list(std::move(names));
+}
+
+Value addCellsToFence(FlowMgr &flow, Arguments args) {
+    const std::string fence = args.front().asString();
+    const std::vector<std::uint32_t> cells =
+        flow.getDesign().getGraph().getCellsNamed(tcl::getWords(args.subspan(1)));
+    if (cells.empty()) {
+        throw std::invalid_argument("no cell has such a name");
+    }
+    const std::size_t numAdded = flow.addCellsToFence(fence, cells);
+    ktlog.echo("fence {}: {} cells added", fence, numAdded);
+    return Value::integer(static_cast<std::int64_t>(numAdded));
+}
+
 void registerCommands(tcl::Interpreter &interpreter) {
     interpreter.registerCommand({.name = "add_option",
                                  .usage = "add_option <component> <key> <value>",
@@ -164,6 +255,37 @@ void registerCommands(tcl::Interpreter &interpreter) {
             flow.readDesign(dir);
             return Value::string(dir);
         });
+    registerStep(interpreter,
+                 {.name = "get_cells",
+                  .usage = "get_cells <pattern> ... | get_cells -of_objects <nets>",
+                  .summary = "list the cells whose names match (* and ?), or the cells on nets",
+                  .arity = {.min = 1, .max = tcl::Arity::unlimited}},
+                 Needs::Design, [](FlowMgr &flow, Arguments args) {
+                     return getCells(flow.getDesign().getGraph(), args);
+                 });
+    registerStep(interpreter,
+                 {.name = "get_nets",
+                  .usage = "get_nets <pattern> ... | get_nets -of_objects <cells>",
+                  .summary = "list the nets whose names match (* and ?), or the nets of cells",
+                  .arity = {.min = 1, .max = tcl::Arity::unlimited}},
+                 Needs::Design, [](FlowMgr &flow, Arguments args) {
+                     return getNets(flow.getDesign().getGraph(), args);
+                 });
+    registerStep(interpreter,
+                 {.name = "create_fence",
+                  .usage = "create_fence <name> {x1 y1 x2 y2} ...",
+                  .summary = "keep these boxes for the cells of add_cells_to_fence",
+                  .arity = {.min = 2, .max = tcl::Arity::unlimited}},
+                 Needs::Design, [](FlowMgr &flow, Arguments args) {
+                     flow.createFence(args.front().asString(), getBoxes(args.subspan(1)));
+                     return Value();
+                 });
+    registerStep(interpreter,
+                 {.name = "add_cells_to_fence",
+                  .usage = "add_cells_to_fence <fence> <cell or pattern> ...",
+                  .summary = "keep the cells inside a fence; returns how many",
+                  .arity = {.min = 2, .max = tcl::Arity::unlimited}},
+                 Needs::Design, addCellsToFence);
     registerStep(interpreter,
                  {.name = "gplace_design",
                   .usage = "gplace_design [eplace|simpl|ntuplace1|kraftwerk2]",
@@ -220,7 +342,7 @@ void registerCommands(tcl::Interpreter &interpreter) {
                   .summary = "log the half-perimeter wirelength and return it",
                   .arity = {}},
                  Needs::Design, [](FlowMgr &flow, Arguments) {
-                     const double hpwl = flow.getHpwl();
+                     const double hpwl = flow.getDesign().getHpwl();
                      ktlog.echo("HPWL {:.6e}", hpwl);
                      return Value::real(hpwl);
                  });
