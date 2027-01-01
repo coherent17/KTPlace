@@ -95,11 +95,11 @@ BOOST_AUTO_TEST_CASE(one_cosine_mode_has_the_analytic_gradient) {
     const std::size_t n = 32;
     const double length = 80.0;
     PoissonSolver potential(BBox(Point(0.0, 0.0), Point(length, length)), n);
-    std::vector<double> charge(n * n);
+    std::vector<float> charge(n * n);
     for (std::size_t j = 0; j < n; ++j) {
         for (std::size_t i = 0; i < n; ++i) {
             const double x = (static_cast<double>(i) + 0.5) * length / static_cast<double>(n);
-            charge[j * n + i] = std::cos(std::numbers::pi * x / length);
+            charge[j * n + i] = static_cast<float>(std::cos(std::numbers::pi * x / length));
         }
     }
     potential.solve(charge);
@@ -108,17 +108,17 @@ BOOST_AUTO_TEST_CASE(one_cosine_mode_has_the_analytic_gradient) {
         const Point gradient = potential.getGradient(Point(x, length / 3.0));
         const double expected =
             -(length / std::numbers::pi) * std::sin(std::numbers::pi * x / length);
-        BOOST_TEST(gradient.x == expected, boost::test_tools::tolerance(1e-9));
-        BOOST_TEST(std::abs(gradient.y) < 1e-9);
+        BOOST_TEST(gradient.x == expected, boost::test_tools::tolerance(1e-4));
+        BOOST_TEST(std::abs(gradient.y) < 1e-4);
     }
 }
 
 BOOST_AUTO_TEST_CASE(the_gradient_of_a_lump_points_toward_it) {
     const std::size_t n = 32;
     PoissonSolver potential(BBox(Point(0.0, 0.0), Point(32.0, 32.0)), n);
-    std::vector<double> charge(n * n, -1.0 / static_cast<double>(n * n - 4));
+    std::vector<float> charge(n * n, -1.0F / static_cast<float>(n * n - 4));
     for (const std::size_t b : {15 * n + 15, 15 * n + 16, 16 * n + 15, 16 * n + 16}) {
-        charge[b] = 0.25;
+        charge[b] = 0.25F;
     }
     potential.solve(charge);
     const Point right = potential.getGradient(Point(24.0, 16.0));
@@ -127,7 +127,7 @@ BOOST_AUTO_TEST_CASE(the_gradient_of_a_lump_points_toward_it) {
     BOOST_TEST(right.x < 0.0);
     BOOST_TEST(left.x > 0.0);
     BOOST_TEST(above.y < 0.0);
-    BOOST_TEST(right.x == -left.x, boost::test_tools::tolerance(1e-9));
+    BOOST_TEST(right.x == -left.x, boost::test_tools::tolerance(1e-4));
 }
 
 BOOST_AUTO_TEST_CASE(network_simplex_finds_the_cheapest_circulation) {
