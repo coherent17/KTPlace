@@ -7,6 +7,12 @@ papers themselves are not part of this repository; follow the links.
 
 ## Global placement
 
+- **ePlace.** J. Lu, P. Chen, C.-C. Chang, L. Sha, D. J.-H. Huang, C.-C. Teng,
+  C.-K. Cheng. "ePlace: Electrostatics-Based Placement Using Fast Fourier Transform
+  and Nesterov's Method." *ACM Transactions on Design Automation of Electronic
+  Systems* 20(2), article 17, February 2015.
+  [doi:10.1145/2699873](https://doi.org/10.1145/2699873). Guide:
+  [ePlace](global-placement/eplace/README.md).
 - **SimPL.** M.-C. Kim, D.-J. Lee, I. L. Markov. "SimPL: An Algorithm for Placing
   VLSI Circuits." *Communications of the ACM* 56(6), 105–113, June 2013.
   [doi:10.1145/2461256.2461279](https://doi.org/10.1145/2461256.2461279).

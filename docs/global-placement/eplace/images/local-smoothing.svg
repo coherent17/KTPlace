@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 372" width="900" height="372" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-label="A cell narrower than a bin is stretched to the width of a bin and its density lowered, so every move changes the density">
+<title>A cell narrower than a bin is stretched to the width of a bin and its density lowered, so every move changes the density</title>
+<defs><marker id="blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/></marker><marker id="pink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#db2777"/></marker><marker id="ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1e1b4b"/></marker></defs>
+<rect x="0.5" y="0.5" width="899" height="371" rx="12" fill="#ffffff" stroke="#c7d2fe"/>
+<text x="40.0" y="34.0" font-size="14" fill="#1e1b4b" text-anchor="start" font-weight="bold">as it is: the cell moves inside one bin and the density does not notice</text>
+<rect x="40.0" y="50.0" width="120.0" height="70.0" rx="0" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1" opacity="1"/>
+<rect x="160.0" y="50.0" width="120.0" height="70.0" rx="0" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1" opacity="1"/>
+<rect x="280.0" y="50.0" width="120.0" height="70.0" rx="0" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1" opacity="1"/>
+<rect x="400.0" y="50.0" width="120.0" height="70.0" rx="0" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1" opacity="1"/>
+<rect x="196.0" y="62.0" width="48.0" height="46.0" rx="2" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5" opacity="1"/>
+<rect x="220.0" y="62.0" width="48.0" height="46.0" rx="2" fill="none" stroke="#2563eb" stroke-width="1.2" opacity="1" stroke-dasharray="4 3"/>
+<text x="100.0" y="142.0" font-size="12" fill="#64748b" text-anchor="middle">0</text>
+<text x="220.0" y="142.0" font-size="12" fill="#64748b" text-anchor="middle">0.4</text>
+<text x="340.0" y="142.0" font-size="12" fill="#64748b" text-anchor="middle">0</text>
+<text x="460.0" y="142.0" font-size="12" fill="#64748b" text-anchor="middle">0</text>
+<line x1="222.0" y1="118.0" x2="244.0" y2="118.0" stroke="#2563eb" stroke-width="1.5" marker-end="url(#blue)"/>
+<text x="40.0" y="204.0" font-size="14" fill="#1e1b4b" text-anchor="start" font-weight="bold">stretched to one bin, density lowered from 1 to 0.4</text>
+<rect x="40.0" y="220.0" width="120.0" height="70.0" rx="0" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1" opacity="1"/>
+<rect x="160.0" y="220.0" width="120.0" height="70.0" rx="0" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1" opacity="1"/>
+<rect x="280.0" y="220.0" width="120.0" height="70.0" rx="0" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1" opacity="1"/>
+<rect x="400.0" y="220.0" width="120.0" height="70.0" rx="0" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1" opacity="1"/>
+<rect x="196.0" y="232.0" width="120.0" height="46.0" rx="2" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5" opacity="0.75"/>
+<text x="100.0" y="312.0" font-size="12" fill="#64748b" text-anchor="middle">0</text>
+<text x="220.0" y="312.0" font-size="12" fill="#64748b" text-anchor="middle">0.28</text>
+<text x="340.0" y="312.0" font-size="12" fill="#64748b" text-anchor="middle">0.12</text>
+<text x="460.0" y="312.0" font-size="12" fill="#64748b" text-anchor="middle">0</text>
+<line x1="280.0" y1="214.0" x2="280.0" y2="296.0" stroke="#db2777" stroke-width="1.5" stroke-dasharray="4 3"/>
+<text x="560.0" y="70.0" font-size="13" fill="#1e1b4b" text-anchor="start" font-weight="bold">bin width 10, cell width 4</text>
+<text x="560.0" y="94.0" font-size="13" fill="#64748b" text-anchor="start">Numbers under the bins: how full the cell</text>
+<text x="560.0" y="114.0" font-size="13" fill="#64748b" text-anchor="start">makes each of them.</text>
+<text x="560.0" y="240.0" font-size="13" fill="#1e1b4b" text-anchor="start" font-weight="bold">The cell centre is 3 right of its bin centre.</text>
+<text x="560.0" y="264.0" font-size="13" fill="#64748b" text-anchor="start">Its bin gets (1 − 3/10) · 0.4 = 0.28,</text>
+<text x="560.0" y="284.0" font-size="13" fill="#64748b" text-anchor="start">the next one (1 − 7/10) · 0.4 = 0.12,</text>
+<text x="560.0" y="304.0" font-size="13" fill="#64748b" text-anchor="start">and the two always add up to 0.4.</text>
+<text x="560.0" y="338.0" font-size="13" fill="#1e1b4b" text-anchor="start">Any move, however small, shifts the balance.</text>
+</svg>
