@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <vector>
@@ -53,6 +54,14 @@ struct Row {
     double height = 0.0;
     SiteGrid sites;
     std::vector<Subrow> subrows;
+};
+
+struct RowSegment {
+    Interval x;
+    double y = 0.0;
+    SiteGrid sites;
+    int region = noRegion;
+    std::vector<std::uint32_t> cells;
 };
 
 struct FenceRect {

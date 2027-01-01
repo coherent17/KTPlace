@@ -4,8 +4,10 @@
 
 #include "datamodel/kt_dm.h"
 #include "datamodel/kt_graph.h"
+#include "detailPlacer/abcdplace/abcdplace_options.h"
 #include "detailPlacer/fastdp/fastdp_options.h"
 #include "geometry/kt_geometry.h"
+#include "globalPlacer/cluster/cluster_options.h"
 #include "globalPlacer/eplace/eplace_options.h"
 #include "globalPlacer/kraftwerk2/kraftwerk2_options.h"
 #include "globalPlacer/ntuplace1/ntuplace1_options.h"
@@ -307,10 +309,14 @@ void registerCommands(tcl::Interpreter &interpreter) {
                  });
     registerStep(interpreter,
                  {.name = "detail_place",
-                  .usage = "detail_place",
-                  .summary = "detailed placement (FastDP)",
-                  .arity = {}},
-                 Needs::Design, getAction(&FlowMgr::detailPlace));
+                  .usage = "detail_place [fastdp|abcdplace]",
+                  .summary = "detailed placement (default: the flow detailed_placer option)",
+                  .arity = {.min = 0, .max = 1}},
+                 Needs::Design, [](FlowMgr &flow, Arguments args) {
+                     chooseAlgorithm("detailed_placer", args);
+                     flow.detailPlace();
+                     return Value();
+                 });
     registerStep(interpreter,
                  {.name = "place_design",
                   .usage = "place_design",
@@ -365,6 +371,8 @@ void registerCommands(tcl::Interpreter &interpreter) {
 
 std::vector<OptionRow> getOptionRowsOf(Component component) {
     switch (component) {
+        case Component::Cluster:
+            return getOptionRows(loadOptions<ClusterOptions>());
         case Component::Simpl:
             return getOptionRows(loadOptions<SimplOptions>());
         case Component::NtuPlace1:
@@ -381,6 +389,8 @@ std::vector<OptionRow> getOptionRowsOf(Component component) {
             return getOptionRows(loadOptions<RipplelgOptions>());
         case Component::FastDp:
             return getOptionRows(loadOptions<FastdpOptions>());
+        case Component::Abcdplace:
+            return getOptionRows(loadOptions<AbcdplaceOptions>());
         case Component::Visualizer:
             return getOptionRows(loadOptions<VisualizerOptions>());
         case Component::Flow:

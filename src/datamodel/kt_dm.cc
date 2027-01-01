@@ -184,6 +184,45 @@ std::vector<Row> getMergedRows(std::vector<Row> sortedRows) {
     return merged;
 }
 
+std::vector<RowSegment> getOpenSegments(std::span<const Row> rows,
+                                        std::span<const BBox> obstacles) {
+    constexpr double tolerance = 1e-6;
+    std::vector<RowSegment> segments;
+    for (const Row &row : rows) {
+        for (const Subrow &open : getFreeSubrows(row, obstacles, tolerance)) {
+            segments.push_back({.x = open.x,
+                                .y = row.coordinate,
+                                .sites = row.sites,
+                                .region = open.region,
+                                .cells = {}});
+        }
+    }
+    return segments;
+}
+
+std::vector<std::uint32_t> addToSegments(std::span<RowSegment> segments,
+                                         std::span<const std::uint32_t> cells, const ktDM &db) {
+    constexpr double tolerance = 1e-6;
+    std::vector<std::uint32_t> offRow;
+    for (const std::uint32_t c : cells) {
+        const BBox box = db.getGraph().getCell(c).getBox();
+        const auto next = std::ranges::partition_point(segments, [&box](const RowSegment &segment) {
+            const double above = segment.y - box.lowerLeft.y;
+            return above < -tolerance ||
+                   (above <= tolerance && segment.x.start <= box.lowerLeft.x + tolerance);
+        });
+        RowSegment *segment = next == segments.begin() ? nullptr : &*std::prev(next);
+        if (segment != nullptr && std::abs(segment->y - box.lowerLeft.y) <= tolerance &&
+            segment->x.contains(box.upperRight.x, tolerance) &&
+            segment->region == db.getRegionOf(c)) {
+            segment->cells.push_back(c);
+        } else {
+            offRow.push_back(c);
+        }
+    }
+    return offRow;
+}
+
 struct RowDefects {
     std::size_t offRow = 0;
     std::size_t offSite = 0;
@@ -568,6 +607,42 @@ std::vector<Row> ktDM::getFencedRows() const {
     }
     std::ranges::stable_sort(out, {}, &Row::coordinate);
     return getMergedRows(std::move(out));
+}
+
+std::vector<RowSegment> ktDM::getRowSegments() const {
+    const double rowHeight = getRowHeight();
+    std::vector<std::uint32_t> cells;
+    std::vector<BBox> obstacles;
+    for (std::uint32_t c = 0; c < getNumCells(); ++c) {
+        const Vertex &cell = graph.getCell(c);
+        if (cell.isMovable() && getRowSpan(cell.height, rowHeight) == 1) {
+            cells.push_back(c);
+        } else {
+            obstacles.push_back(cell.getBox());
+        }
+    }
+    std::erase_if(cells, [this](std::uint32_t c) {
+        return graph.getCell(c).getArea() == 0.0;
+    });
+    const std::vector<Row> rows = getFencedRows();
+    std::vector<RowSegment> segments = getOpenSegments(rows, obstacles);
+    for (std::vector<std::uint32_t> offRow = addToSegments(segments, cells, *this); !offRow.empty();
+         offRow = addToSegments(segments, cells, *this)) {
+        ktlog.warning("{} cell(s) are on no row and stay where they are", offRow.size());
+        for (const std::uint32_t c : offRow) {
+            obstacles.push_back(graph.getCell(c).getBox());
+        }
+        std::erase_if(cells, [&offRow](std::uint32_t c) {
+            return std::ranges::binary_search(offRow, c);
+        });
+        segments = getOpenSegments(rows, obstacles);
+    }
+    for (RowSegment &segment : segments) {
+        std::ranges::stable_sort(segment.cells, {}, [this](std::uint32_t c) {
+            return graph.getCell(c).position.x;
+        });
+    }
+    return segments;
 }
 
 int ktDM::getRegionOf(std::size_t cellId) const {

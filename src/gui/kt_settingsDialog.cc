@@ -38,12 +38,14 @@ const std::array groups{
           .members = {{Component::Eplace, "ePlace"},
                       {Component::Simpl, "SimPL"},
                       {Component::NtuPlace1, "NTUplace1"},
-                      {Component::Kraftwerk2, "Kraftwerk2"}}},
+                      {Component::Kraftwerk2, "Kraftwerk2"},
+                      {Component::Cluster, "Clusters"}}},
     Group{.title = "Legalization",
           .members = {{Component::Abacus, "Abacus"},
                       {Component::Tetris, "Tetris"},
                       {Component::RippleLg, "RippleLG"}}},
-    Group{.title = "Detailed placement", .members = {{Component::FastDp, "FastDP"}}},
+    Group{.title = "Detailed placement",
+          .members = {{Component::FastDp, "FastDP"}, {Component::Abcdplace, "ABCDPlace"}}},
 };
 
 bool isChanged(const OptionRow &row) {

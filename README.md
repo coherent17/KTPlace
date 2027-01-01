@@ -121,7 +121,7 @@ write_placement                ;# output/ibm01/placed.pl
 | `read_design <dir>` | load a design |
 | `gplace_design [eplace\|simpl\|ntuplace1\|kraftwerk2]` | global placement |
 | `legalize_placement [abacus\|tetris\|ripplelg]` | legalization |
-| `detail_place` | detailed placement |
+| `detail_place [fastdp\|abcdplace]` | detailed placement |
 | `place_design` | all three |
 | `write_placement [file]`, `write_plots` | write the placement; draw the pictures |
 | `report_hpwl`, `report_design`, `check_placement` | wirelength; size; legality (1 if legal) |
@@ -181,7 +181,9 @@ useful ones:
 | --- | --- | --- |
 | `flow` | `algorithm` | global placer: `eplace`, `simpl`, `ntuplace1`, `kraftwerk2` (`eplace`) |
 | `flow` | `legalizer` | `abacus`, `tetris`, `ripplelg` (`abacus`) |
+| `flow` | `detailed_placer` | `fastdp`, `abcdplace` (`fastdp`) |
 | `flow` | `macro_rows` | movable cells of more rows than this are macros (`3`) |
+| `cluster` | `algorithm` | `louvain` or `leiden` places clusters of connected cells first (`none`) |
 | `eplace` | `overflow` | stop when this share of the cell area is in overfull bins; less is slower (`0.07`) |
 | `eplace` | `density` | how full a bin may be (`0.97`) |
 | `eplace` | `growth` | how fast the spreading force grows; closer to `1` is slower and a little better (`1.015`) |
@@ -196,11 +198,13 @@ useful ones:
 | | SimPL | Kim, Lee, Markov, IEEE TCAD 2012 | [SimPL](docs/global-placement/simpl/README.md) |
 | | Kraftwerk2 | Spindler, Schlichtmann, Johannes, IEEE TCAD 2008 | [Kraftwerk2](docs/global-placement/kraftwerk2/README.md) |
 | | NTUplace | Chen, Hsu, Jiang, Chang, ISPD 2005 | |
+| | clusters first, for ePlace and SimPL | Louvain: Blondel et al., J. Stat. Mech. 2008; Leiden: Traag, Waltman, van Eck, Sci. Rep. 2019 | |
 | Legalization | Abacus (default) | Spindler, Schlichtmann, Johannes, ISPD 2008 | [Abacus](docs/legalization/abacus/README.md) |
 | | Tetris | Hill, US patent 6,370,673, 2002 | |
 | | RippleLG, for mixed cell heights | Li et al., DAC 2018 | |
 | | least movement, for macros | Cong, Xie, ASP-DAC 2006 | |
-| Detailed placement | FastDP | Pan, Viswanathan, Chu, ICCAD 2005 | [FastDP](docs/detailed-placement/fastdp/README.md) |
+| Detailed placement | FastDP (default) | Pan, Viswanathan, Chu, ICCAD 2005 | [FastDP](docs/detailed-placement/fastdp/README.md) |
+| | ABCDPlace, faster but improves less | Lin et al., IEEE TCAD 2020 | |
 
 Movable macros are placed together with all other cells, then moved apart as little as possible; ePlace and
 SimPL then place the other cells again around them.
