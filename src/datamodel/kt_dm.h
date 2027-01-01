@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -114,31 +115,34 @@ struct NetlistPins {
     std::vector<float> pinDy;
 
     [[nodiscard]] static NetlistPins of(const Graph &graph);
+
+    [[nodiscard]] std::size_t getNumNets() const {
+        return netPinStart.size() - 1;
+    }
+    [[nodiscard]] std::ranges::iota_view<std::uint32_t, std::uint32_t> getPinsOf(
+        std::size_t net) const {
+        return {netPinStart[net], netPinStart[net + 1]};
+    }
+    [[nodiscard]] BBox getNetBox(std::size_t net, std::span<const float> x,
+                                 std::span<const float> y) const;
 };
 
 struct RoutingDemand {
     std::size_t nx = 0;
     std::size_t ny = 0;
     Point origin;
-    double binW = 1.0;
-    double binH = 1.0;
+    double binSize = 1.0;
     std::vector<float> demand;
-    std::size_t nets = 0;
     float peak = 0.0F;
-    std::size_t peakBin = 0;
     float mean = 0.0F;
     float p99 = 0.0F;
-    double hotShare = 0.0;
 
     [[nodiscard]] float at(std::size_t ix, std::size_t iy) const {
         return demand[iy * nx + ix];
     }
 };
 
-[[nodiscard]] RoutingDemand getRoutingDemand(std::span<const std::uint32_t> netPinStart,
-                                             std::span<const std::uint32_t> pinCell,
-                                             std::span<const float> pinDx,
-                                             std::span<const float> pinDy, std::span<const float> x,
+[[nodiscard]] RoutingDemand getRoutingDemand(const NetlistPins &pins, std::span<const float> x,
                                              std::span<const float> y, const BBox &die,
                                              std::size_t binsAcross);
 

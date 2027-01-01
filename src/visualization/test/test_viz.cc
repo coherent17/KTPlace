@@ -1,30 +1,29 @@
-// SPDX-License-Identifier: BSD-3-Clause
-
 #define BOOST_TEST_MODULE ktplace_viz
 #define BOOST_TEST_DYN_LINK
 
 #include "datamodel/kt_constraintMgr.h"
-#include "datamodel/kt_graph.h"
+#include "datamodel/kt_dm.h"
+#include "datamodel/kt_solution.h"
+#include "geometry/kt_geometry.h"
+#include "util/kt_configMgr.h"
 #include "visualization/kt_animation.h"
+#include "visualization/kt_frame.h"
 #include "visualization/kt_frameRaster.h"
 #include "visualization/kt_frameSvg.h"
 #include "visualization/kt_gif.h"
+#include "visualization/kt_plotRecorder.h"
 #include "visualization/kt_png.h"
-#include "visualization/kt_snapshots.h"
-#include "visualization/kt_visualizer.h"
 
-#include <algorithm>
-#include <array>
 #include <boost/test/unit_test.hpp>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <iterator>
-#include <map>
+#include <set>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -48,15 +47,24 @@ public:
     ScratchDir(const ScratchDir &) = delete;
     ScratchDir &operator=(const ScratchDir &) = delete;
 
-    [[nodiscard]] std::filesystem::path getFile(const std::string &name) const {
+    [[nodiscard]] std::string getFile(const std::string &name) const {
         return path / name;
+    }
+    [[nodiscard]] std::set<std::string> getFiles() const {
+        std::set<std::string> files;
+        for (const auto &entry : std::filesystem::recursive_directory_iterator(path)) {
+            if (entry.is_regular_file()) {
+                files.insert(std::filesystem::relative(entry.path(), path));
+            }
+        }
+        return files;
     }
 
 private:
     std::filesystem::path path;
 };
 
-std::string readAll(const std::filesystem::path &path) {
+std::string readAll(const std::string &path) {
     std::ifstream in(path, std::ios::binary);
     return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 }
@@ -69,139 +77,186 @@ std::size_t getCount(const std::string &text, const std::string &what) {
     return count;
 }
 
-void addCell(Graph &graph, const std::string &name, const BBox &box, bool isFixed = false) {
-    Vertex &cell = graph.getCell(graph.addCell(name));
-    cell.position = box.lowerLeft;
-    cell.width = box.getWidth();
-    cell.height = box.getHeight();
-    cell.isFixed = isFixed;
-    cell.isTerminal = isFixed;
+void addCells(ktDM &db, const std::vector<BBox> &boxes, bool isFixed = false) {
+    for (const BBox &box : boxes) {
+        const std::size_t id =
+            db.addCell(std::format("cell{}", db.getNumCells()), box.getWidth(), box.getHeight());
+        db.setCellPosition(id, box.lowerLeft);
+        db.setCellFixed(id, isFixed);
+    }
 }
 
-struct Sample {
-    Graph graph;
-    std::vector<float> x;
-    std::vector<float> y;
-    BBox die;
-
-    explicit Sample(Graph source) : graph(std::move(source)), die(getFixedCellBBox(graph)) {
-        for (std::size_t v = 0; v < graph.getNumCells(); ++v) {
-            x.push_back(static_cast<float>(graph.getCell(v).position.x));
-            y.push_back(static_cast<float>(graph.getCell(v).position.y));
-        }
+void addRows(ktDM &db, int numRows, double height, double width) {
+    for (int row = 0; row < numRows; ++row) {
+        (void)db.addSubrow(db.addRow(row * height, height, 1.0, 1.0), 0.0, width);
     }
-    [[nodiscard]] FrameScene getScene(const ConstraintMgr *fences = nullptr) const {
-        return {graph, x, y, die, fences};
+}
+
+CellPositions getPositions(const ktDM &db) {
+    CellPositions cells;
+    for (std::size_t id = 0; id < db.getNumCells(); ++id) {
+        cells.x.push_back(static_cast<float>(db.getCellPosition(id).x));
+        cells.y.push_back(static_cast<float>(db.getCellPosition(id).y));
+    }
+    return cells;
+}
+
+class GifReader {
+public:
+    explicit GifReader(const std::string &path) : bytes(readAll(path)) {
+        BOOST_REQUIRE(takeText(6) == "GIF89a");
+        width = takeNumber(2);
+        height = takeNumber(2);
+        BOOST_TEST(takeNumber(3) == 0xf7U);
+        for (Rgb &colour : palette) {
+            colour = {.r = takeByte(), .g = takeByte(), .b = takeByte()};
+        }
+        BOOST_TEST(takeText(3) == "\x21\xff\x0b");
+        BOOST_TEST(takeText(11) == "NETSCAPE2.0");
+        BOOST_TEST(takeText(5) == std::string_view("\x03\x01\0\0\0", 5));
+
+        std::vector<Rgb> shown(width * height);
+        while (bytes.at(at) != '\x3b') {
+            BOOST_TEST(takeText(4) == "\x21\xf9\x04\x05");
+            delays.push_back(takeNumber(2));
+            const std::uint8_t unchanged = takeByte();
+            BOOST_TEST(takeText(6) == std::string_view("\0\x2c\0\0\0\0", 6));
+            BOOST_TEST(takeNumber(2) == width);
+            BOOST_TEST(takeNumber(2) == height);
+            BOOST_TEST(takeText(2) == std::string_view("\0\x08", 2));
+            const std::vector<std::uint8_t> pixels = getDecoded(takeBlocks());
+            BOOST_REQUIRE_EQUAL(pixels.size(), shown.size());
+            for (std::size_t i = 0; i < pixels.size(); ++i) {
+                shown[i] = pixels[i] == unchanged ? shown[i] : palette[pixels[i]];
+            }
+            frames.push_back(shown);
+        }
+        BOOST_TEST(at + 1 == bytes.size());
+    }
+
+    [[nodiscard]] static std::vector<std::uint8_t> getDecoded(const std::string &data) {
+        constexpr std::size_t clear = 256;
+        std::vector<std::vector<std::uint8_t>> table;
+        std::vector<std::uint8_t> out;
+        std::vector<std::uint8_t> previous;
+        std::size_t codeBits = 9;
+        for (std::size_t bit = 0; bit + codeBits <= data.size() * 8;) {
+            std::size_t code = 0;
+            for (std::size_t i = 0; i < codeBits; ++i, ++bit) {
+                code |= (static_cast<std::size_t>(data[bit / 8]) >> (bit % 8) & 1U) << i;
+            }
+            if (code == clear + 1) {
+                return out;
+            }
+            if (code == clear) {
+                table.assign(clear + 2, {});
+                for (std::size_t i = 0; i < clear; ++i) {
+                    table[i] = {static_cast<std::uint8_t>(i)};
+                }
+                codeBits = 9;
+                previous.clear();
+                continue;
+            }
+            BOOST_REQUIRE(code <= table.size());
+            std::vector<std::uint8_t> entry = code < table.size() ? table[code] : previous;
+            if (code == table.size()) {
+                entry.push_back(previous.front());
+            }
+            out.insert(out.end(), entry.begin(), entry.end());
+            if (!previous.empty() && table.size() < 4096) {
+                previous.push_back(entry.front());
+                table.push_back(previous);
+                if (table.size() == std::size_t{1} << codeBits && codeBits < 12) {
+                    ++codeBits;
+                }
+            }
+            previous = std::move(entry);
+        }
+        BOOST_FAIL("the stream has no end code");
+        return out;
+    }
+
+    [[nodiscard]] static std::string getJoined(const std::vector<std::uint8_t> &blocks) {
+        std::string data;
+        std::size_t at = 0;
+        for (; blocks.at(at) != 0; at += blocks[at] + std::size_t{1}) {
+            const auto start = blocks.begin() + static_cast<std::ptrdiff_t>(at) + 1;
+            data.append(start, start + blocks[at]);
+        }
+        BOOST_TEST(at + 1 == blocks.size());
+        return data;
+    }
+
+    std::size_t width = 0;
+    std::size_t height = 0;
+    std::vector<Rgb> palette = std::vector<Rgb>(256);
+    std::vector<std::size_t> delays;
+    std::vector<std::vector<Rgb>> frames;
+
+private:
+    std::string bytes;
+    std::size_t at = 0;
+
+    std::string_view takeText(std::size_t size) {
+        BOOST_REQUIRE(at + size <= bytes.size());
+        return std::string_view(bytes).substr(std::exchange(at, at + size), size);
+    }
+    std::uint8_t takeByte() {
+        return static_cast<std::uint8_t>(takeText(1).front());
+    }
+    std::size_t takeNumber(std::size_t numBytes) {
+        std::size_t number = 0;
+        for (std::size_t i = 0; i < numBytes; ++i) {
+            number |= static_cast<std::size_t>(takeByte()) << (8 * i);
+        }
+        return number;
+    }
+    std::string takeBlocks() {
+        std::string data;
+        while (const std::uint8_t size = takeByte()) {
+            data += takeText(size);
+        }
+        return data;
     }
 };
 
-Sample getSample() {
-    Graph graph;
-    addCell(graph, "fix1", BBox::of(0.0, 0.0, 10.0, 10.0), true);
-    addCell(graph, "fix2", BBox::of(90.0, 90.0, 10.0, 10.0), true);
-    addCell(graph, "m1", BBox::of(20.0, 20.0, 4.0, 4.0));
-    addCell(graph, "m2", BBox::of(40.0, 20.0, 4.0, 4.0));
-    addCell(graph, "m3", BBox::of(20.0, 40.0, 4.0, 4.0));
-    return Sample(std::move(graph));
-}
-
-std::vector<std::uint8_t> getGifDecoded(const std::vector<std::uint8_t> &blocks, int bitsPerPixel) {
-    std::vector<bool> bits;
-    std::size_t at = 0;
-    for (; blocks.at(at) != 0; at += blocks[at] + std::size_t{1}) {
-        for (std::size_t i = at + 1; i <= at + blocks[at]; ++i) {
-            for (int bit = 0; bit < 8; ++bit) {
-                bits.push_back(((blocks.at(i) >> bit) & 1) != 0);
-            }
-        }
+class SampleRun {
+public:
+    explicit SampleRun(const ScratchDir &dir) {
+        addCells(db, {BBox::of(0.0, 0.0, 10.0, 10.0), BBox::of(90.0, 90.0, 10.0, 10.0)}, true);
+        addCells(db, {BBox::of(20.0, 20.0, 4.0, 4.0), BBox::of(40.0, 20.0, 4.0, 4.0)});
+        addRows(db, 25, 4.0, 100.0);
+        (void)db.addNet("net");
+        (void)db.addPin("cell2", "net", Point(2.0, 2.0));
+        (void)db.addPin("cell3", "net", Point(2.0, 2.0));
+        setOption("anim_zoom", 1.0);
+        setOption("final_zoom", 1.0);
+        plots.prepare(dir.getFile("plots"));
     }
-    BOOST_REQUIRE(at + 1 == blocks.size());
-
-    const std::size_t clear = std::size_t{1} << bitsPerPixel;
-    std::vector<std::vector<std::uint8_t>> table;
-    int width = 0;
-    const auto reset = [&] {
-        table.assign(clear + 2, {});
-        for (std::size_t i = 0; i < clear; ++i) {
-            table[i] = {static_cast<std::uint8_t>(i)};
-        }
-        width = bitsPerPixel + 1;
-    };
-    reset();
-    std::vector<std::uint8_t> out;
-    std::vector<std::uint8_t> previous;
-    for (std::size_t bit = 0; bit + width <= bits.size();) {
-        std::size_t code = 0;
-        for (int i = 0; i < width; ++i) {
-            code |= static_cast<std::size_t>(bits[bit++]) << i;
-        }
-        if (code == clear + 1) {
-            return out;
-        }
-        if (code == clear) {
-            reset();
-            previous.clear();
-            continue;
-        }
-        BOOST_REQUIRE(code <= table.size());
-        std::vector<std::uint8_t> entry = code < table.size() ? table[code] : previous;
-        if (code == table.size()) {
-            entry.push_back(previous.front());
-        }
-        out.insert(out.end(), entry.begin(), entry.end());
-        if (!previous.empty() && table.size() < 4096) {
-            previous.push_back(entry.front());
-            table.push_back(previous);
-            if (table.size() == std::size_t{1} << width && width < 12) {
-                ++width;
-            }
-        }
-        previous = std::move(entry);
+    ~SampleRun() {
+        ConfigMgr::getInstance().clear();
     }
-    BOOST_FAIL("the stream has no end code");
-    return out;
-}
+    SampleRun(const SampleRun &) = delete;
+    SampleRun &operator=(const SampleRun &) = delete;
 
-void writeStills(const ScratchDir &dir, int count, double zoom = 1.0) {
-    const Sample sample = getSample();
-    for (int i = 0; i < count; ++i) {
-        writeFrameRaster(dir.getFile(std::format("stills/frame_{:04}.ppm", i)).string(),
-                         sample.getScene(), {}, zoom);
-    }
-}
-
-VisualizerOptions getAnimOptions(const ScratchDir &dir, std::size_t maxFrames, int blend = 1) {
-    VisualizerOptions options;
-    options.directory = dir.getFile("").string();
-    options.animMaxFrames = maxFrames;
-    options.animBlend = blend;
-    options.animZoom = 1.0;
-    options.congestion = false;
-    return options;
-}
-
-struct Animator {
-    explicit Animator(const VisualizerOptions &options) {
-        viz.configure(options);
-        viz.beginStage({.stage = "legalize", .subdir = ""});
-    }
-    ~Animator() {
-        viz.reset();
-    }
-    Animator(const Animator &) = delete;
-    Animator &operator=(const Animator &) = delete;
-
-    void record(int count = 1) {
-        for (int i = 0; i < count; ++i) {
-            viz.frame(sample.graph, sample.x, sample.y, sample.die, nullptr, {});
-        }
-    }
-    [[nodiscard]] bool finish() {
-        return viz.finish(sample.graph, sample.die, nullptr, 1.0);
+    static void setOption(const std::string &key, OptionValue value) {
+        ConfigMgr::getInstance().set(Component::Visualizer, key, std::move(value));
     }
 
-    Sample sample = getSample();
-    Visualizer &viz = Visualizer::getInstance();
+    void place(int numFrames) {
+        plots.beginStage("simpl", "Global placement", 0.0);
+        for (int i = 0; i < numFrames; ++i) {
+            CellPositions cells = getPositions(db);
+            cells.x[3] += static_cast<float>(i);
+            plots.recordFrame(cells, 20.0 + i, {.note = std::format("step {}", i)});
+        }
+        const std::vector<BoundsPoint> curve{{.upper = 3.0, .lower = 1.0},
+                                             {.upper = 2.0, .lower = 1.5}};
+        plots.recordBounds(curve);
+    }
+
+    ktDM db;
+    PlotRecorder plots;
 };
 
 }  // namespace
@@ -209,100 +264,72 @@ struct Animator {
 BOOST_AUTO_TEST_SUITE(ktplace_viz)
 
 BOOST_AUTO_TEST_CASE(compressed_pixels_decode_to_themselves) {
-    for (const int bitsPerPixel : {2, 8}) {
-        for (const std::size_t size : {1, 4096, 200000}) {
-            std::vector<std::uint8_t> flat(size, 1);
-            std::vector<std::uint8_t> noise(size);
-            std::uint32_t state = 1;
-            for (std::uint8_t &pixel : noise) {
-                state = state * 1664525U + 1013904223U;
-                pixel = static_cast<std::uint8_t>((state >> 24) & ((1U << bitsPerPixel) - 1U));
-            }
-            BOOST_TEST((getGifDecoded(gifCompress(flat, bitsPerPixel), bitsPerPixel) == flat));
-            BOOST_TEST((getGifDecoded(gifCompress(noise, bitsPerPixel), bitsPerPixel) == noise));
+    for (const std::size_t size : {1, 4096, 200000}) {
+        const std::vector<std::uint8_t> flat(size, 1);
+        std::vector<std::uint8_t> noise(size);
+        std::uint32_t state = 1;
+        for (std::uint8_t &pixel : noise) {
+            state = state * 1664525U + 1013904223U;
+            pixel = static_cast<std::uint8_t>(state >> 24);
+        }
+        for (const std::vector<std::uint8_t> &pixels : {flat, noise}) {
+            BOOST_TEST(
+                (GifReader::getDecoded(GifReader::getJoined(getGifCompressed(pixels))) == pixels));
         }
     }
 }
 
-BOOST_AUTO_TEST_CASE(a_gif_has_its_size_its_palette_and_a_loop) {
-    const ScratchDir dir("gif");
-    const GifScreen screen{.width = 300, .height = 2, .palette = std::vector<Rgb>(5)};
-    const std::vector frames(2, gifCompress(std::vector<std::uint8_t>(600, 4), 3));
-    BOOST_REQUIRE(writeGif(dir.getFile("a.gif").string(), screen, frames, {}));
-    const std::string gif = readAll(dir.getFile("a.gif"));
-    BOOST_TEST(gif.starts_with(std::string("GIF89a\x2c\x01\x02\x00\xf2", 11)));
-    BOOST_TEST(gif.contains("NETSCAPE2.0"));
-    BOOST_TEST(gif.back() == '\x3b');
-    BOOST_TEST(!writeGif("/proc/self/nonexistent_dir/a.gif", screen, frames, {}));
-    BOOST_TEST(!writeGif(dir.getFile("none.gif").string(), screen, {}, {}));
-}
-
-BOOST_AUTO_TEST_CASE(a_written_gif_takes_its_stills_with_it) {
-    const ScratchDir dir("cleanup");
-    std::filesystem::create_directory(dir.getFile("stills"));
-    writeStills(dir, 3);
-    BOOST_TEST(writeAnimatedGif(dir.getFile("stills"), dir.getFile("a.gif").string(), {}));
-    BOOST_TEST(std::filesystem::exists(dir.getFile("a.gif")));
-    BOOST_TEST(!std::filesystem::exists(dir.getFile("stills")));
-}
-
-BOOST_AUTO_TEST_CASE(stills_that_make_no_gif_are_kept) {
-    const ScratchDir dir("kept");
-    std::filesystem::create_directory(dir.getFile("stills"));
-    BOOST_TEST(!writeAnimatedGif(dir.getFile("stills"), dir.getFile("a.gif").string(), {}));
-    writeStills(dir, 2, 2.0);
-    writeStills(dir, 1, 1.0);
-    BOOST_TEST(!writeAnimatedGif(dir.getFile("stills"), dir.getFile("a.gif").string(), {}));
-    BOOST_TEST(std::filesystem::exists(dir.getFile("stills/frame_0001.ppm")));
-    BOOST_TEST(!std::filesystem::exists(dir.getFile("a.gif")));
-}
-
-BOOST_AUTO_TEST_CASE(the_die_box_falls_back_to_the_movable_cells) {
-    BOOST_TEST(getSample().die.upperRight.x == 100.0);
-    Graph graph;
-    addCell(graph, "m", BBox::of(10.0, 20.0, 4.0, 4.0));
-    const BBox box = getFixedCellBBox(graph);
-    BOOST_TEST(box.lowerLeft.x == 10.0);
-    BOOST_TEST(box.getWidth() == 4.0);
-}
-
-BOOST_AUTO_TEST_CASE(an_svg_frame_draws_every_cell_the_rows_and_the_fences) {
-    const ScratchDir dir("svg");
-    Graph graph;
-    addCell(graph, "die", BBox::of(0.0, 0.0, 400.0, 400.0), true);
-    for (int i = 0; i < 5000; ++i) {
-        addCell(graph, "c" + std::to_string(i), BBox::of(i % 50 * 8.0, i / 50 * 4.0, 8.0, 4.0));
+BOOST_AUTO_TEST_CASE(an_animation_shows_the_frames_it_was_given) {
+    const ScratchDir dir("animation");
+    constexpr std::size_t numFrames = 40;
+    const auto drawFrame = [](std::size_t frame) {
+        Image image{.width = 300, .height = 20, .pixels = std::vector<Rgb>(6000)};
+        for (std::size_t i = 0; i < image.pixels.size(); ++i) {
+            const auto shade = static_cast<std::uint8_t>(i / 30);
+            image.pixels[i] =
+                i % numFrames == frame ? Rgb::of(0xff0000) : Rgb{.r = shade, .g = shade, .b = 7};
+        }
+        return image;
+    };
+    BOOST_REQUIRE(writeAnimation(dir.getFile("a.gif"), numFrames, drawFrame));
+    const GifReader gif(dir.getFile("a.gif"));
+    BOOST_TEST(gif.width == 300U);
+    BOOST_TEST(gif.height == 20U);
+    BOOST_REQUIRE_EQUAL(gif.frames.size(), numFrames);
+    for (std::size_t frame = 0; frame < numFrames; ++frame) {
+        BOOST_TEST((gif.frames[frame] == drawFrame(frame).pixels));
     }
-    const Sample sample(std::move(graph));
-    ConstraintMgr fences;
-    (void)fences.addRegion("f0", {Point(0.0, 0.0), Point(50.0, 50.0)});
-    writeFrameSvg(dir.getFile("a.svg").string(), sample.getScene(&fences),
-                  {.heading = "", .note = "a note", .hpwl = 5.0, .overflow = 0.5}, 3, 10);
-    const std::string svg = readAll(dir.getFile("a.svg"));
-    constexpr std::size_t backgroundProgressDieAndFence = 4;
-    BOOST_TEST(getCount(svg, "<rect ") == 5001 + backgroundProgressDieAndFence);
-    BOOST_TEST(getCount(svg, "<line ") == 13U);
-    BOOST_TEST(getCount(svg, "<g ") == getCount(svg, "</g>"));
-    for (const char *text : {"a note", "step 3 / 9", "row (100)", ">f0<", "HPWL = 5.0"}) {
-        BOOST_TEST(svg.contains(text), text);
+    BOOST_TEST(gif.delays.back() > gif.delays.front());
+    BOOST_TEST(!writeAnimation("/proc/self/nonexistent_dir/a.gif", 2, drawFrame));
+}
+
+BOOST_AUTO_TEST_CASE(a_rare_colour_that_does_not_fit_the_palette_becomes_its_nearest_neighbour) {
+    const ScratchDir dir("palette");
+    Image image{.width = 511, .height = 1, .pixels = {}};
+    for (std::uint32_t i = 0; i < 510; ++i) {
+        image.pixels.push_back(Rgb::of((i / 2) << 16U));
     }
+    image.pixels.push_back(Rgb::of(0x640001));
+    BOOST_REQUIRE(writeAnimation(dir.getFile("a.gif"), 1, [&image](std::size_t) {
+        return image;
+    }));
+    image.pixels.back() = Rgb::of(0x640000);
+    BOOST_TEST((GifReader(dir.getFile("a.gif")).frames.front() == image.pixels));
 }
 
 BOOST_AUTO_TEST_CASE(a_png_written_in_parallel_bands_decodes_to_its_pixels) {
     const ScratchDir dir("png");
-    constexpr std::size_t width = 97;
-    constexpr std::size_t height = 211;
-    std::vector<std::uint8_t> rgb(width * height * 3);
+    Image image{.width = 97, .height = 211, .pixels = {}};
     std::string expected;
-    for (std::size_t i = 0; i < rgb.size(); ++i) {
-        rgb[i] = static_cast<std::uint8_t>(i * 7 + i / 300);
-        if (i % (width * 3) == 0) {
-            expected += '\0';
+    for (std::uint32_t i = 0; i < 97 * 211; ++i) {
+        const Rgb colour = Rgb::of(i * 2654435761U);
+        image.pixels.push_back(colour);
+        expected += i % 97 == 0 ? std::string(1, '\0') : "";
+        for (const std::uint8_t channel : {colour.r, colour.g, colour.b}) {
+            expected += static_cast<char>(channel);
         }
-        expected += static_cast<char>(rgb[i]);
     }
-    BOOST_REQUIRE(writePng(dir.getFile("a.png").string(), width, height, rgb));
-
+    BOOST_REQUIRE(writePng(dir.getFile("a.png"), image));
     const std::string png = readAll(dir.getFile("a.png"));
     BOOST_TEST(png.starts_with("\x89PNG"));
     const std::size_t data = png.find("IDAT") + 4;
@@ -312,148 +339,98 @@ BOOST_AUTO_TEST_CASE(a_png_written_in_parallel_bands_decodes_to_its_pixels) {
                              reinterpret_cast<const Bytef *>(png.data() + data),
                              png.find("IEND") - 8 - data) == Z_OK);
     BOOST_TEST((raw == expected));
-    BOOST_TEST(!writePng(dir.getFile("none.png").string(), 0, 0, {}));
+    BOOST_TEST(!writePng(dir.getFile("none.png"), {}));
 }
 
-BOOST_AUTO_TEST_CASE(a_legal_row_is_drawn_at_its_true_size) {
-    const ScratchDir dir("row");
-    constexpr int numCells = 50;
-    constexpr int size = 768;
-    Graph graph;
-    addCell(graph, "die", BBox::of(0.0, 0.0, 400.0, 400.0), true);
-    for (int i = 0; i < numCells; ++i) {
-        addCell(graph, "c" + std::to_string(i), BBox::of(20.0 + 2.0 * i, 20.0, 2.0, 2.0));
+BOOST_AUTO_TEST_CASE(small_cells_side_by_side_fill_their_area_without_gaps) {
+    ktDM db;
+    addCells(db, {BBox::of(0.0, 0.0, 400.0, 1.0), BBox::of(0.0, 399.0, 400.0, 1.0)}, true);
+    for (int i = 0; i < 400; ++i) {
+        addCells(db, {BBox::of(20.0 + i % 100, 200.0 + i / 100, 1.0, 1.0)});
     }
-    const Sample sample(std::move(graph));
-    writeFrameRaster(dir.getFile("a.ppm").string(), sample.getScene(), {}, 1.0);
-
-    const std::string ppm = readAll(dir.getFile("a.ppm"));
-    const std::string header = "P6\n768 768\n255\n";
-    BOOST_REQUIRE(ppm.starts_with(header));
-    BOOST_REQUIRE(ppm.size() == header.size() + std::size_t{size} * size * 3);
-    int first = size;
-    int last = -1;
-    for (int y = 160; y < size; ++y) {
-        for (int x = 0; x < size; ++x) {
-            const std::size_t at = header.size() + static_cast<std::size_t>(y * size + x) * 3;
-            const int red = static_cast<unsigned char>(ppm[at]);
-            const int blue = static_cast<unsigned char>(ppm[at + 2]);
-            if (blue > red + 24) {
-                first = std::min(first, x);
-                last = std::max(last, x);
-            }
-        }
-    }
-    const double expected = 2.0 * numCells * ViewPort(sample.die, 1.0).getScale();
-    BOOST_TEST(std::abs(last - first + 1 - expected) <= 3.0);
-}
-
-BOOST_AUTO_TEST_CASE(a_visualizer_without_a_directory_draws_nothing) {
-    Animator animator({});
-    animator.record(3);
-    animator.viz.boundsCurve("b", "t", {});
-    BOOST_TEST(animator.viz.getFrameCount() == 0U);
-    BOOST_TEST(!animator.finish());
-}
-
-BOOST_AUTO_TEST_CASE(blending_adds_frames_between_two_placements) {
-    const ScratchDir dir("blend");
-    Animator animator(getAnimOptions(dir, 20, 3));
-    animator.record();
-    BOOST_TEST(animator.viz.getFrameCount() == 1U);
-    animator.record();
-    BOOST_TEST(animator.viz.getFrameCount() == 4U);
-}
-
-BOOST_AUTO_TEST_CASE(frames_with_missing_coordinates_are_ignored) {
-    const ScratchDir dir("short");
-    Animator animator(getAnimOptions(dir, 10));
-    animator.sample.x.pop_back();
-    animator.record();
-    BOOST_TEST(animator.viz.getFrameCount() == 0U);
-}
-
-BOOST_AUTO_TEST_CASE(the_budget_and_the_held_back_frames_limit_a_stage) {
-    const ScratchDir dir("budget");
-    for (const auto &[budget, held, kept] :
-         {std::array<std::size_t, 3>{2, 0, 2}, {10, 4, 6}, {8, 1000, 4}, {0, 0, 1}}) {
-        Animator animator(getAnimOptions(dir, budget));
-        animator.viz.holdBack(held);
-        animator.record(12);
-        BOOST_TEST(animator.viz.getFrameCount() == kept);
-    }
-}
-
-BOOST_AUTO_TEST_CASE(an_animation_needs_two_frames) {
-    const ScratchDir dir("finish");
-    Animator animator(getAnimOptions(dir, 10));
-    animator.record();
-    BOOST_TEST(!animator.finish());
-    animator.record();
-    BOOST_TEST(animator.finish());
-    BOOST_TEST(readAll(dir.getFile("placement.gif")).starts_with("GIF89a"));
-}
-
-BOOST_AUTO_TEST_CASE(replayed_snapshots_draw_what_drawing_directly_does) {
-    const FrameInfo first{.note = "first",
-                          .series = "LSS",
-                          .step = 0,
-                          .numSteps = 2,
-                          .hpwl = 3.0,
-                          .hpwlInitial = 3.0,
-                          .overflow = 0.5,
-                          .mandatory = true};
-    FrameInfo second;
-    second.note = "second";
-    second.step = 1;
-    second.numSteps = 2;
-    const std::vector<BoundsPoint> curve{{.upper = 3.0, .lower = 1.0},
-                                         {.upper = 2.0, .lower = 1.5}};
-    const Sample sample = getSample();
-    std::vector<float> moved = sample.x;
-    moved[4] += 30.0F;
-
-    const auto getPictures = [&](const ScratchDir &dir, bool isReplayed) {
-        VisualizerOptions options = getAnimOptions(dir, 10);
-        options.svgFrames = true;
-        options.congestion = true;
-        options.congestionBins = 16;
-        Animator animator(options);
-        const std::filesystem::path file = dir.getFile("run.ktsnap");
-        SnapshotWriter snapshots(file.string());
-        const auto record = [&](auto &sink, auto frame) {
-            sink.holdBack(2);
-            sink.beginStage({.stage = "simpl", .subdir = "simpl"});
-            frame(sample.x, first);
-            sink.boundsCurve("bounds", "t", curve);
-            sink.holdBack(0);
-            sink.beginStage({.stage = "legalize", .subdir = ""});
-            frame(moved, second);
-        };
-        if (isReplayed) {
-            record(snapshots, [&](const std::vector<float> &x, const FrameInfo &what) {
-                snapshots.frame(x, sample.y, sample.die, false, what);
-            });
-            snapshots.close();
-            BOOST_TEST(replaySnapshots(file.string(), animator.viz, sample.graph, nullptr) == 2U);
-        } else {
-            record(animator.viz, [&](const std::vector<float> &x, const FrameInfo &what) {
-                animator.viz.frame(sample.graph, x, sample.y, sample.die, nullptr, what);
-            });
-        }
-        BOOST_TEST(animator.finish());
-        std::map<std::string, std::string> pictures;
-        for (const auto &entry : std::filesystem::recursive_directory_iterator(dir.getFile(""))) {
-            if (entry.is_regular_file() && entry.path() != file) {
-                pictures[std::filesystem::relative(entry.path(), dir.getFile("")).string()] =
-                    readAll(entry.path());
-            }
-        }
-        return pictures;
+    const FrameScene scene(db);
+    const Image image = drawPlacement(scene, getPositions(db), {}, 1.0);
+    const BBox filled = ViewPort(scene.die, 1.0).getPixels(BBox::of(20.0, 200.0, 100.0, 4.0));
+    const double y = filled.getCenter().y;
+    const auto getPixel = [&](double x) {
+        return image.pixels[static_cast<std::size_t>(y) * static_cast<std::size_t>(image.width) +
+                            static_cast<std::size_t>(x)];
     };
-    const auto direct = getPictures(ScratchDir("direct"), false);
-    BOOST_TEST(direct.size() == 5U);
-    BOOST_TEST((getPictures(ScratchDir("replayed"), true) == direct));
+    const Rgb empty = image.pixels.front();
+    const Rgb cell = getPixel(filled.getCenter().x);
+    BOOST_TEST((cell != empty));
+    for (double x = filled.lowerLeft.x + 1.0; x < filled.upperRight.x - 1.0; x += 1.0) {
+        BOOST_TEST((getPixel(x) == cell));
+    }
+    BOOST_TEST((getPixel(filled.lowerLeft.x - 1.0) == empty));
+    BOOST_TEST((getPixel(filled.upperRight.x + 1.0) == empty));
+}
+
+BOOST_AUTO_TEST_CASE(an_svg_frame_draws_every_cell_the_rows_and_the_fences) {
+    const ScratchDir dir("svg");
+    ktDM db;
+    addRows(db, 100, 4.0, 400.0);
+    addCells(db, {BBox::of(0.0, 0.0, 400.0, 400.0)}, true);
+    addCells(db, std::vector<BBox>(5000, BBox::of(8.0, 4.0, 8.0, 4.0)));
+    ConstraintMgr fences;
+    (void)fences.addRegion("f0", {Point(0.0, 0.0), Point(50.0, 50.0)});
+    db.setConstraints(std::move(fences));
+    writeFrameSvg(dir.getFile("a.svg"), FrameScene(db), getPositions(db),
+                  {.stage = "", .heading = "a stage", .note = "a note", .hpwl = 5.0}, 3, 10);
+    const std::string svg = readAll(dir.getFile("a.svg"));
+    constexpr std::size_t backgroundProgressDieAndFence = 4;
+    BOOST_TEST(getCount(svg, "<rect ") == 5001 + backgroundProgressDieAndFence);
+    BOOST_TEST(getCount(svg, "<line ") == 13U);
+    BOOST_TEST(getCount(svg, "<g ") == getCount(svg, "</g>"));
+    for (const char *text : {"3 / 10   a stage: a note", "row 100", ">f0<", "HPWL = 5.0"}) {
+        BOOST_TEST(svg.contains(text), text);
+    }
+}
+
+BOOST_AUTO_TEST_CASE(a_fence_name_that_leaves_the_picture_is_cut_off) {
+    ktDM db;
+    addRows(db, 1, 100.0, 100.0);
+    ConstraintMgr fences;
+    (void)fences.addRegion(std::string(200, 'W'), {Point(90.0, -2.0), Point(100.0, 8.0)});
+    db.setConstraints(std::move(fences));
+    const Image image = drawPlacement(FrameScene(db), {}, {}, 1.0);
+    BOOST_TEST((image.pixels.back() == image.pixels.front()));
+}
+
+BOOST_AUTO_TEST_CASE(a_run_leaves_its_pictures_and_nothing_else) {
+    const ScratchDir dir("run");
+    SampleRun::setOption("svg_frames", 1);
+    SampleRun run(dir);
+    run.place(3);
+    BOOST_TEST(dir.getFiles().contains("plots/snapshots.ktsnap"));
+    run.plots.draw(run.db);
+    const std::set<std::string> expected{
+        "plots/frames/00000_simpl.svg", "plots/frames/00001_simpl.svg",
+        "plots/frames/00002_simpl.svg", "plots/frames/00003_final.svg",
+        "plots/placement.gif",          "plots/placement.png",
+        "plots/routing_demand.gif",     "plots/simpl_convergence.png"};
+    BOOST_TEST(dir.getFiles() == expected, boost::test_tools::per_element());
+}
+
+BOOST_AUTO_TEST_CASE(a_long_run_is_thinned_out_to_the_frame_limit) {
+    const ScratchDir dir("limit");
+    SampleRun::setOption("anim_max_frames", 7);
+    SampleRun run(dir);
+    run.place(30);
+    run.plots.draw(run.db);
+    const GifReader gif(dir.getFile("plots/placement.gif"));
+    BOOST_TEST(gif.frames.size() == 7U);
+    BOOST_TEST((gif.frames.front() != gif.frames.back()));
+}
+
+BOOST_AUTO_TEST_CASE(a_run_without_plots_writes_nothing) {
+    const ScratchDir dir("off");
+    SampleRun::setOption("plot", 0);
+    SampleRun run(dir);
+    BOOST_TEST(!run.plots.isRecordingFrames());
+    run.place(3);
+    run.plots.draw(run.db);
+    BOOST_TEST(dir.getFiles().empty());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

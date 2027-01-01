@@ -6,7 +6,7 @@
 #include "kt_shell.h"
 
 #include "datamodel/kt_dm.h"
-#include "tcl/kt_tcl.h"
+#include "tcl/kt_tclValue.h"
 #include "util/kt_commandHistory.h"
 #include "util/kt_configMgr.h"
 
@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -150,7 +151,7 @@ std::string expectFatalExit(const std::function<void()> &fn, const std::string &
     }
     const std::string self = boost::unit_test::framework::master_test_suite().argv[0];
     const std::string only =
-        "--run_test=" + boost::unit_test::framework::current_test_case().p_name.get();
+        "--run_test=" + boost::unit_test::framework::current_test_case().full_name();
 
     int channel[2];
     BOOST_REQUIRE_EQUAL(::pipe(channel), 0);
@@ -199,7 +200,20 @@ std::size_t countNonEmptyLines(const fs::path &file) {
     return count;
 }
 
+struct WithoutPlots {
+    WithoutPlots() {
+        ConfigMgr::getInstance().set(Component::Visualizer, "plot", OptionValue{0});
+    }
+    ~WithoutPlots() {
+        ConfigMgr::getInstance().clear();
+    }
+    WithoutPlots(const WithoutPlots &) = delete;
+    WithoutPlots &operator=(const WithoutPlots &) = delete;
+};
+
 }  // namespace
+
+BOOST_FIXTURE_TEST_SUITE(ktplace_flow, WithoutPlots)
 
 BOOST_AUTO_TEST_CASE(flow_places_a_bookshelf_design_and_writes_pl) {
     const ScratchDir dir("place");
@@ -247,29 +261,31 @@ BOOST_AUTO_TEST_CASE(flow_places_a_bookshelf_design_and_writes_pl) {
     BOOST_TEST(c0x >= 1.0);
 }
 
-BOOST_AUTO_TEST_CASE(flow_writes_visualization_output_when_asked) {
+BOOST_AUTO_TEST_CASE(a_run_draws_every_stage_and_removes_its_snapshots) {
     const ScratchDir dir("plots");
     writeBookshelfDesign(dir);
-    ConfigMgr::getInstance().set(Component::Visualizer, "svg_frames", OptionValue{1});
-    const kt_option opt = getOptionsFor(dir, getDesignDir(dir).string());
-    const fs::path plots = opt.getPlotDir();
-
+    for (const char *option : {"plot", "svg_frames", "anim_zoom", "anim_blend", "final_zoom"}) {
+        ConfigMgr::getInstance().set(Component::Visualizer, option, OptionValue{1});
+    }
+    const kt_option options = getOptionsFor(dir, getDesignDir(dir).string());
     {
         FlowMgr flow;
-        flow.run(opt);
+        flow.run(options);
     }
-    ConfigMgr::getInstance().clear();
 
-    BOOST_REQUIRE(fs::exists(plots / "simpl_convergence.png"));
-
-    std::size_t stills = 0;
-    for (const auto &entry : fs::directory_iterator(plots / "simpl")) {
-        const std::string name = entry.path().filename().string();
-        if (name.starts_with("simpl_") && entry.path().extension() == ".svg") {
-            ++stills;
-        }
+    const fs::path plots = options.getPlotDir();
+    for (const char *picture :
+         {"simpl_convergence.png", "placement.png", "placement.gif", "routing_demand.gif"}) {
+        BOOST_TEST(fs::exists(plots / picture), picture);
     }
-    BOOST_TEST(stills > 0);
+    std::set<std::string> stages;
+    for (const auto &frame : fs::directory_iterator(plots / "frames")) {
+        const std::string name = frame.path().stem().string();
+        stages.insert(name.substr(name.find('_') + 1));
+    }
+    const std::set<std::string> expected{"simpl", "abacus", "fastdp", "final"};
+    BOOST_TEST(stages == expected, boost::test_tools::per_element());
+    BOOST_TEST(!fs::exists(plots / "snapshots.ktsnap"));
 }
 
 BOOST_AUTO_TEST_CASE(flow_handles_a_lefdef_design) {
@@ -393,7 +409,6 @@ BOOST_AUTO_TEST_CASE(a_script_with_steps_is_the_flow) {
         FlowMgr flow;
         flow.run(opt);
     }
-    ConfigMgr::getInstance().clear();
     BOOST_TEST(fs::exists(fs::path(dir.getStr()) / "mine.pl"));
     BOOST_TEST(!fs::exists(opt.getOutputPath()));
     BOOST_TEST(countNonEmptyLines(fs::path(dir.getStr()) / "mine.pl") == 6);
@@ -449,7 +464,6 @@ BOOST_AUTO_TEST_CASE(the_shell_remembers_its_commands) {
 BOOST_AUTO_TEST_CASE(running_a_freshly_loaded_design_does_not_read_it_again) {
     const ScratchDir dir("freshrun");
     writeBookshelfDesign(dir);
-    ConfigMgr::getInstance().set(Component::Visualizer, "plot", OptionValue{0});
     const kt_option opt = getOptionsFor(dir, getDesignDir(dir).string());
     const auto reads = [&opt] {
         std::ifstream log(opt.getLogFile());
@@ -469,16 +483,13 @@ BOOST_AUTO_TEST_CASE(running_a_freshly_loaded_design_does_not_read_it_again) {
     BOOST_TEST(fs::exists(opt.getOutputPath()));
     flow.run(opt);
     BOOST_TEST(reads() == 2U);
-    ConfigMgr::getInstance().clear();
 }
 
 BOOST_AUTO_TEST_CASE(a_batch_run_places_the_design_and_succeeds) {
     const ScratchDir dir("batch");
     writeBookshelfDesign(dir);
-    ConfigMgr::getInstance().set(Component::Visualizer, "plot", OptionValue{0});
     const kt_option opt = getOptionsFor(dir, getDesignDir(dir).string());
     BOOST_TEST(runBatch(opt) == 0);
-    ConfigMgr::getInstance().clear();
     BOOST_TEST(fs::exists(opt.getOutputPath()));
 }
 
@@ -512,7 +523,6 @@ BOOST_AUTO_TEST_CASE(the_shell_runs_commands_and_survives_a_bad_one) {
         "exit\n");
     const kt_option opt = getOptionsFor(dir, getDesignDir(dir).string());
     BOOST_TEST(runShell(opt, input) == 0);
-    ConfigMgr::getInstance().clear();
     BOOST_TEST(fs::exists(opt.getOutputPath()));
 }
 
@@ -551,40 +561,10 @@ BOOST_AUTO_TEST_CASE(flow_exits_when_the_design_files_are_missing) {
         "no input format recognises");
 }
 
-BOOST_AUTO_TEST_CASE(a_run_draws_its_recorded_pictures_and_removes_the_snapshot_file) {
-    const ScratchDir dir("drawn");
-    writeBookshelfDesign(dir);
-    const kt_option options = getOptionsFor(dir, getDesignDir(dir).string());
-    {
-        FlowMgr flow;
-        flow.run(options);
-    }
-    const fs::path plots = options.getPlotDir();
-    BOOST_TEST(fs::exists(plots / "placement.png"));
-    BOOST_TEST(fs::exists(plots / "placement.gif"));
-    BOOST_TEST(!fs::exists(plots / "frames"));
-    BOOST_TEST(!fs::exists(plots / "simpl"));
-    BOOST_TEST(!fs::exists(plots / "snapshots.ktsnap"));
-}
-
-BOOST_AUTO_TEST_CASE(keep_snapshots_leaves_the_snapshot_file) {
-    const ScratchDir dir("kept");
-    writeBookshelfDesign(dir);
-    ConfigMgr::getInstance().set(Component::Visualizer, "keep_snapshots", OptionValue{1});
-    const kt_option options = getOptionsFor(dir, getDesignDir(dir).string());
-    {
-        FlowMgr flow;
-        flow.run(options);
-    }
-    ConfigMgr::getInstance().clear();
-    BOOST_TEST(fs::exists(fs::path(options.getPlotDir()) / "snapshots.ktsnap"));
-}
-
 BOOST_AUTO_TEST_CASE(the_hooks_see_every_commit_and_the_stage_frames_without_plots) {
     const ScratchDir dir("observed");
     writeBookshelfDesign(dir);
     const kt_option options = getOptionsFor(dir, getDesignDir(dir).string());
-    ConfigMgr::getInstance().set(Component::Visualizer, "plot", OptionValue{0});
 
     std::vector<std::string> stages;
     std::size_t cells = 0;
@@ -601,7 +581,6 @@ BOOST_AUTO_TEST_CASE(the_hooks_see_every_commit_and_the_stage_frames_without_plo
             frameSize = std::min(x.size(), y.size());
         });
     flow.run(options);
-    ConfigMgr::getInstance().clear();
 
     const std::vector<std::string> expected{"load", "global placement", "legalization",
                                             "detailed placement"};
@@ -635,7 +614,6 @@ padB 1.0 2.0 terminal
                 "  SubrowOrigin : 0 NumSites : 20\nEnd\n";
     }
     dir.write("tiny/tiny.scl", rows);
-    ConfigMgr::getInstance().set(Component::Visualizer, "plot", OptionValue{0});
 
     std::vector<std::string> stages;
     std::vector<Point> macroPositions;
@@ -648,7 +626,6 @@ padB 1.0 2.0 terminal
         isMovable = isMovable && db.getGraph().getCell(macro).isMovable();
     });
     flow.run(getOptionsFor(dir, getDesignDir(dir).string()));
-    ConfigMgr::getInstance().clear();
 
     const std::vector<std::string> expected{
         "load",         "global placement",  "macro legalization", "placement around macros",
@@ -664,7 +641,6 @@ BOOST_AUTO_TEST_CASE(a_frame_hook_that_throws_stops_the_run_before_it_writes) {
     const ScratchDir dir("stopped");
     writeBookshelfDesign(dir);
     const kt_option options = getOptionsFor(dir, getDesignDir(dir).string());
-    ConfigMgr::getInstance().set(Component::Visualizer, "plot", OptionValue{0});
 
     struct Stop {};
     FlowMgr flow;
@@ -673,6 +649,7 @@ BOOST_AUTO_TEST_CASE(a_frame_hook_that_throws_stops_the_run_before_it_writes) {
             throw Stop{};
         });
     BOOST_CHECK_THROW(flow.run(options), Stop);
-    ConfigMgr::getInstance().clear();
     BOOST_TEST(!fs::exists(options.getOutputPath()));
 }
+
+BOOST_AUTO_TEST_SUITE_END()

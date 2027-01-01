@@ -40,10 +40,7 @@ struct LayoutGeometry {
     std::vector<Fence> fences;
     std::vector<std::uint32_t> cellNetStart;
     std::vector<std::uint32_t> cellNet;
-    std::vector<std::uint32_t> netPinStart;
-    std::vector<std::uint32_t> pinCell;
-    std::vector<float> pinDx;
-    std::vector<float> pinDy;
+    NetlistPins pins;
     std::vector<Row> rows;
     BBox die;
     float typicalWidth = 1.0F;

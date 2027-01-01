@@ -90,8 +90,7 @@ private:
     }
     [[nodiscard]] double getOverflow(const Solution &placement) const;
     void report(const Solution &lower, const Solution &upper) const;
-    void writeFrame(const std::string &series, const Solution &placement, const std::string &note,
-                    std::size_t step) const;
+    void showFrame(const Solution &placement, const std::string &note) const;
 
     const ktDM &db;
     const SimplOptions &opts;
@@ -180,7 +179,7 @@ void SimplPlacer::buildLegalizers() {
 Solution SimplPlacer::getInitialPlacement() {
     Solution lower = db.getSolution();
     seedUniform(lower);
-    writeFrame("LSS_init_seed", lower, "Initial placement - random seed", 0);
+    showFrame(lower, "Initial placement - random seed");
 
     std::size_t rounds = 0;
     double bestHpwl = std::numeric_limits<double>::max();
@@ -198,8 +197,7 @@ Solution SimplPlacer::getInitialPlacement() {
             bestHpwl = hpwl;
             lower = std::move(next);
             ++rounds;
-            writeFrame("LSS_init", lower, std::format("Initial placement - round {}", rounds),
-                       rounds);
+            showFrame(lower, std::format("Initial placement - round {}", rounds));
         }
     };
 
@@ -252,13 +250,12 @@ Bounds SimplPlacer::place(Solution lower, std::size_t firstIteration, std::size_
                     gap);
         if (opts.traceEvery > 0 && it % opts.traceEvery == 0) {
             if (opts.traceSeries != "lal") {
-                writeFrame("LSS", lower,
-                           std::format("Linear system solve (lower bound) - iteration {}", it), it);
+                showFrame(lower,
+                          std::format("Linear system solve (lower bound) - iteration {}", it));
             }
             if (opts.traceSeries != "lss") {
-                writeFrame("LAL", upper,
-                           std::format("Look-ahead legalization (upper bound) - iteration {}", it),
-                           it);
+                showFrame(upper,
+                          std::format("Look-ahead legalization (upper bound) - iteration {}", it));
             }
         }
 
@@ -314,10 +311,9 @@ void SimplPlacer::solve(Solution &placement, const std::string &phase, std::size
     const auto observe = [&](std::size_t iterate, const solver::Residuals &residuals, bool last) {
         if (frameEvery > 0 && (iterate % frameEvery == 0 || last)) {
             moveCells();
-            writeFrame(std::format("CG_{}{:04}", phase, round), placement,
-                       std::format("CG iterate {} of {} round {}, residual {:.1e}", iterate, phase,
-                                   round, std::max(residuals.x, residuals.y)),
-                       iterate);
+            showFrame(placement,
+                      std::format("CG iterate {} of {} round {}, residual {:.1e}", iterate, phase,
+                                  round, std::max(residuals.x, residuals.y)));
         }
     };
     const solver::Residuals residuals =
@@ -373,19 +369,10 @@ void SimplPlacer::report(const Solution &lower, const Solution &upper) const {
     table.emit();
 }
 
-void SimplPlacer::writeFrame(const std::string &series, const Solution &placement,
-                             const std::string &note, std::size_t step) const {
-    if (!hooks.onFrame) {
-        return;
+void SimplPlacer::showFrame(const Solution &placement, const std::string &note) const {
+    if (hooks.onFrame) {
+        hooks.onFrame(placement, {.note = note, .overflow = getOverflow(placement)});
     }
-    FrameInfo info;
-    info.note = note;
-    info.series = series;
-    info.step = step;
-    info.hpwl = db.getHpwl(placement);
-    info.overflow = getOverflow(placement);
-    info.mandatory = true;
-    hooks.onFrame(placement, info);
 }
 
 Solution runSimpl(const ktDM &db, const SimplOptions &options, const ProgressHooks &hooks) {

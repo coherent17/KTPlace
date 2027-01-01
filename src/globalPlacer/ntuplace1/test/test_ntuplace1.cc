@@ -221,19 +221,19 @@ BOOST_AUTO_TEST_CASE(frame_hook_sees_every_cut_and_does_not_change_the_placement
 
     std::size_t frames = 0;
     bool wholeDesign = true;
-    bool depthInRange = true;
+    bool hasNotes = true;
     const FrameHook onFrame = [&](const Solution &solution, const FrameInfo &info) {
         ++frames;
         wholeDesign = wholeDesign && solution.x.size() == db.getNumCells() &&
                       solution.y.size() == db.getNumCells();
-        depthInRange = depthInRange && info.step <= info.numSteps && !info.note.empty();
+        hasNotes = hasNotes && !info.note.empty();
     };
     const Solution watched =
         ntuplace1::runNtuplace1(db, getSmallLeaves(), {.onFrame = onFrame, .onBounds = {}});
 
     BOOST_TEST(frames > 0u);
     BOOST_TEST(wholeDesign);
-    BOOST_TEST(depthInRange);
+    BOOST_TEST(hasNotes);
     BOOST_TEST((watched == plain.solution));
 }
 

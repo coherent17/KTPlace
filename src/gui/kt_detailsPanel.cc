@@ -128,7 +128,7 @@ public:
         nets->setRowCount(static_cast<int>(ids.size()));
         for (int row = 0; row < static_cast<int>(ids.size()); ++row) {
             const std::uint32_t net = ids[static_cast<std::size_t>(row)];
-            const std::uint32_t pins = geometry.netPinStart[net + 1] - geometry.netPinStart[net];
+            const std::uint32_t pins = geometry.pins.getPinsOf(net).size();
             const double hpwl = frame.getNetBounds(net).getHalfPerimeter();
             auto *name = new QTableWidgetItem(QString::fromStdString(geometry.netName[net]));
             name->setData(netIdRole, net);
@@ -152,9 +152,8 @@ public:
         std::size_t pins = 0;
         for (std::uint32_t k = firstNet; k < lastNet; ++k) {
             const std::uint32_t net = geometry.cellNet[k];
-            for (std::uint32_t pin = geometry.netPinStart[net]; pin < geometry.netPinStart[net + 1];
-                 ++pin) {
-                pins += geometry.pinCell[pin] == cell ? 1 : 0;
+            for (const std::uint32_t pin : geometry.pins.getPinsOf(net)) {
+                pins += geometry.pins.pinCell[pin] == cell ? 1 : 0;
             }
         }
         const std::array<std::pair<QString, QString>, 7> rows{{
@@ -208,7 +207,7 @@ public:
         std::size_t pins = 0;
         double hpwl = 0.0;
         for (const std::uint32_t net : ids) {
-            pins += geometry.netPinStart[net + 1] - geometry.netPinStart[net];
+            pins += geometry.pins.getPinsOf(net).size();
             hpwl += frame.getNetBounds(net).getHalfPerimeter();
         }
         const std::array<std::pair<QString, QString>, 3> rows{{

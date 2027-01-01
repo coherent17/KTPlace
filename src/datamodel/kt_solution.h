@@ -22,13 +22,7 @@ struct Solution {
 
 struct FrameInfo {
     std::string note;
-    std::string series;
-    std::size_t step = 0;
-    std::size_t numSteps = 0;
-    double hpwl = 0.0;
-    double hpwlInitial = 0.0;
     double overflow = 0.0;
-    bool mandatory = false;
 };
 
 using FrameHook = std::function<void(const Solution &solution, const FrameInfo &info)>;
@@ -43,6 +37,12 @@ using BoundsHook = std::function<void(std::span<const BoundsPoint> curve)>;
 struct ProgressHooks {
     FrameHook onFrame = {};
     BoundsHook onBounds = {};
+
+    void showFrame(const Solution &solution, const FrameInfo &info) const {
+        if (onFrame) {
+            onFrame(solution, info);
+        }
+    }
 };
 
 }  // namespace ktplace

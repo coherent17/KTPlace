@@ -7,7 +7,7 @@
 
 namespace ktplace {
 
-void writeFrameSvg(const std::string &path, const FrameScene &scene, const FrameCaption &caption,
-                   std::size_t step, std::size_t numSteps);
+void writeFrameSvg(const std::string &path, const FrameScene &scene, const CellPositions &cells,
+                   const Snapshot &snapshot, std::size_t step, std::size_t numSteps);
 
 }

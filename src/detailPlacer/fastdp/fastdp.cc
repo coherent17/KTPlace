@@ -201,7 +201,8 @@ void walkOutwards(std::size_t start, std::size_t size, std::size_t reach,
 
 class FastDetailedPlacer {
 public:
-    FastDetailedPlacer(const ktDM &database, const FastdpOptions &options, FrameHook frameHook);
+    FastDetailedPlacer(const ktDM &database, const FastdpOptions &options,
+                       const ProgressHooks &callbacks);
 
     void place();
 
@@ -261,11 +262,10 @@ private:
 
     void run(Technique &technique, std::size_t pass);
     void report() const;
-    void writeFrame(const std::string &note);
 
     const ktDM &db;
     const FastdpOptions &opts;
-    FrameHook onFrame;
+    const ProgressHooks &hooks;
     const Graph &graph = db.getGraph();
     const std::vector<Row> rows = db.getFencedRows();
     std::vector<std::size_t> movable;
@@ -278,7 +278,6 @@ private:
     std::vector<std::size_t> changedSegments;
     double hpwl = db.getHpwl();
     std::size_t numChanges = 0;
-    std::size_t frameStep = 0;
     std::array<Technique, 3> techniques{{
         {"global swap", &FastdpOptions::globalSwap, &FastDetailedPlacer::swapGlobally},
         {"local reordering", &FastdpOptions::localReorder, &FastDetailedPlacer::reorderLocally},
@@ -287,8 +286,8 @@ private:
 };
 
 FastDetailedPlacer::FastDetailedPlacer(const ktDM &database, const FastdpOptions &options,
-                                       FrameHook frameHook)
-    : db(database), opts(options), onFrame(std::move(frameHook)) {
+                                       const ProgressHooks &callbacks)
+    : db(database), opts(options), hooks(callbacks) {
     buildSegments();
 }
 
@@ -822,11 +821,11 @@ void FastDetailedPlacer::run(Technique &technique, std::size_t pass) {
     hpwl = db.getHpwl(solution);
     technique.numChanges += numChanges - changesBefore;
     technique.hpwlChange += hpwl - hpwlBefore;
-    writeFrame(std::format("{} - pass {}", technique.name, pass));
+    hooks.showFrame(solution, {.note = std::format("{} - pass {}", technique.name, pass)});
 }
 
 void FastDetailedPlacer::place() {
-    writeFrame("Input - legal placement");
+    hooks.showFrame(solution, {.note = "Input - legal placement"});
     run(techniques.back(), 0);
     bool isImproving = true;
     for (std::size_t pass = 1; pass <= opts.maxIterations && isImproving; ++pass) {
@@ -854,22 +853,9 @@ void FastDetailedPlacer::report() const {
     table.emit();
 }
 
-void FastDetailedPlacer::writeFrame(const std::string &note) {
-    if (!onFrame) {
-        return;
-    }
-    FrameInfo info;
-    info.note = note;
-    info.step = frameStep++;
-    info.hpwl = hpwl;
-    info.hpwlInitial = db.getHpwl();
-    info.mandatory = true;
-    onFrame(solution, info);
-}
-
 Solution runFastdp(const ktDM &db, const FastdpOptions &options, const ProgressHooks &hooks) {
     const ScopedTimer timer("fastdp");
-    FastDetailedPlacer placer(db, options, hooks.onFrame);
+    FastDetailedPlacer placer(db, options, hooks);
     placer.place();
     return placer.getSolution();
 }

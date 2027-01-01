@@ -122,8 +122,8 @@ void report(const Stats &r) {
 
 class AbacusLegalizer {
 public:
-    AbacusLegalizer(const ktDM &database, FrameHook frameHook)
-        : db(database), onFrame(std::move(frameHook)) {}
+    AbacusLegalizer(const ktDM &database, const ProgressHooks &callbacks)
+        : db(database), hooks(callbacks) {}
 
     Stats run(const AbacusOptions &params);
 
@@ -136,12 +136,11 @@ private:
 
     [[nodiscard]] std::vector<RowTrack> buildTracks(bool mirrored) const;
     [[nodiscard]] Pass getBetterPass() const;
-    void writeFrame(const Solution &solution, const std::string &note, std::size_t step) const;
 
     void measureDisplacement(Stats &res) const;
 
     const ktDM &db;
-    FrameHook onFrame;
+    const ProgressHooks &hooks;
     AbacusOptions opts;
     const Graph &graph = db.getGraph();
     const std::vector<std::size_t> cells = db.getMovableCells();
@@ -337,7 +336,7 @@ Pass AbacusLegalizer::RowPass::run(std::size_t frameInterval) {
         commit(c, best);
         ++pass.placed;
         if (frameInterval > 0 && pass.placed % frameInterval == 0) {
-            legalizer.writeFrame(getSolution(), "Placing cells into rows", pass.placed);
+            legalizer.hooks.showFrame(getSolution(), {.note = "Placing cells into rows"});
         }
     }
 
@@ -347,21 +346,6 @@ Pass AbacusLegalizer::RowPass::run(std::size_t frameInterval) {
                                    getSquared(pass.solution.y[c] - targetY[c]));
     }
     return pass;
-}
-
-void AbacusLegalizer::writeFrame(const Solution &solution, const std::string &note,
-                                 std::size_t step) const {
-    if (!onFrame) {
-        return;
-    }
-    FrameInfo info;
-    info.note = note;
-    info.step = step;
-    info.numSteps = cells.size();
-    info.hpwl = db.getHpwl(solution);
-    info.hpwlInitial = db.getHpwl(target);
-    info.mandatory = true;
-    onFrame(solution, info);
 }
 
 void AbacusLegalizer::measureDisplacement(Stats &res) const {
@@ -388,7 +372,7 @@ Pass AbacusLegalizer::getBetterPass() const {
         (backward.placed == forward.placed && backward.movement < forward.movement);
     ktlog.trace("  abacus: movement {:.6e} increasing x, {:.6e} decreasing x; using {}",
                 forward.movement, backward.movement, useBackward ? "decreasing" : "increasing");
-    if (onFrame && opts.frames > 0) {
+    if (hooks.onFrame && opts.frames > 0) {
         const std::size_t interval = (cells.size() + opts.frames - 1) / opts.frames;
         (void)RowPass(*this, useBackward).run(interval);
     }
@@ -403,10 +387,10 @@ Stats AbacusLegalizer::run(const AbacusOptions &params) {
         return res;
     }
     res.hpwlBefore = db.getHpwl(target);
-    writeFrame(target, "Input - global placement", 0);
+    hooks.showFrame(target, {.note = "Input - global placement"});
     Pass best = getBetterPass();
     placed = std::move(best.solution);
-    writeFrame(placed, "Legal placement", best.placed);
+    hooks.showFrame(placed, {.note = "Legal placement"});
 
     res.cellsPlaced = best.placed;
     res.unplaced = cells.size() - best.placed;
@@ -417,7 +401,7 @@ Stats AbacusLegalizer::run(const AbacusOptions &params) {
 }
 
 Solution runAbacus(const ktDM &db, const AbacusOptions &options, const ProgressHooks &hooks) {
-    AbacusLegalizer legalizer(db, hooks.onFrame);
+    AbacusLegalizer legalizer(db, hooks);
     report(legalizer.run(options));
     return legalizer.getSolution();
 }

@@ -7,6 +7,7 @@
 #include "datamodel/kt_solution.h"
 #include "geometry/kt_geometry.h"
 #include "util/kt_log.h"
+#include "util/kt_parallel.h"
 #include "util/kt_reportTable.h"
 #include "util/kt_scopedTimer.h"
 
@@ -223,79 +224,76 @@ RowDefects getRowDefects(const ktDM &db) {
     return defects;
 }
 
-constexpr double degenerateFraction = 1e-3;
-constexpr double hotFactor = 2.0;
+class DemandSteps {
+public:
+    DemandSteps(std::size_t binsX, std::size_t binsY)
+        : nx(binsX), ny(binsY), stride(nx + 2), steps(stride * (ny + 2)) {}
 
-RoutingDemand getEmptyGrid(const BBox &die, std::size_t binsAcross) {
-    RoutingDemand map;
-    const double spanX = std::max(die.getWidth(), 1e-9);
-    const double spanY = std::max(die.getHeight(), 1e-9);
-    const double bin =
-        std::max(spanX, spanY) / static_cast<double>(std::max<std::size_t>(binsAcross, 1));
-    map.nx = std::max<std::size_t>(1, static_cast<std::size_t>(std::ceil(spanX / bin)));
-    map.ny = std::max<std::size_t>(1, static_cast<std::size_t>(std::ceil(spanY / bin)));
-    map.origin = die.lowerLeft;
-    map.binW = bin;
-    map.binH = bin;
-    map.demand.assign(map.nx * map.ny, 0.0F);
-    return map;
-}
-
-Interval getWidened(const Interval &span, double minLength) {
-    if (span.getLength() >= minLength) {
-        return span;
+    void addNet(const BBox &bins) {
+        const Interval x = getWidened(bins.getX());
+        const Interval y = getWidened(bins.getY());
+        const double density = 1.0 / (x.getLength() * y.getLength());
+        addStep(x.start, y.start, density);
+        addStep(x.end, y.start, -density);
+        addStep(x.start, y.end, -density);
+        addStep(x.end, y.end, density);
     }
-    const double center = (span.start + span.end) / 2.0;
-    return Interval(center - minLength / 2.0, center + minLength / 2.0);
-}
 
-std::size_t getBinAt(double v, double origin, double size, std::size_t count) {
-    const auto i = static_cast<long>(std::floor((v - origin) / size));
-    return static_cast<std::size_t>(std::clamp<long>(i, 0, static_cast<long>(count) - 1));
-}
+    void add(const DemandSteps &other) {
+        std::ranges::transform(steps, other.steps, steps.begin(), std::plus{});
+    }
 
-void addNetDemand(RoutingDemand &map, const BBox &pinBox) {
-    const Interval x = getWidened(pinBox.getX(), degenerateFraction * map.binW);
-    const Interval y = getWidened(pinBox.getY(), degenerateFraction * map.binH);
-    const double density = 1.0 / (x.getLength() * y.getLength());
-    const std::size_t lastX = getBinAt(x.end, map.origin.x, map.binW, map.nx);
-    const std::size_t lastY = getBinAt(y.end, map.origin.y, map.binH, map.ny);
-    for (std::size_t iy = getBinAt(y.start, map.origin.y, map.binH, map.ny); iy <= lastY; ++iy) {
-        const double binY = map.origin.y + static_cast<double>(iy) * map.binH;
-        const double overlapY = std::min(y.end, binY + map.binH) - std::max(y.start, binY);
-        if (overlapY <= 0.0) {
-            continue;
-        }
-        for (std::size_t ix = getBinAt(x.start, map.origin.x, map.binW, map.nx); ix <= lastX;
-             ++ix) {
-            const double binX = map.origin.x + static_cast<double>(ix) * map.binW;
-            const double overlapX = std::min(x.end, binX + map.binW) - std::max(x.start, binX);
-            if (overlapX > 0.0) {
-                map.demand[iy * map.nx + ix] += static_cast<float>(density * overlapX * overlapY);
+    [[nodiscard]] std::vector<float> getDemand() const {
+        std::vector<float> demand;
+        std::vector<double> column(nx, 0.0);
+        for (std::size_t iy = 0; iy < ny; ++iy) {
+            double row = 0.0;
+            for (std::size_t ix = 0; ix < nx; ++ix) {
+                row += steps[iy * stride + ix];
+                column[ix] += row;
+                demand.push_back(static_cast<float>(std::max(column[ix], 0.0)));
             }
         }
+        return demand;
     }
-    ++map.nets;
-}
+
+private:
+    std::size_t nx;
+    std::size_t ny;
+    std::size_t stride;
+    std::vector<double> steps;
+
+    static Interval getWidened(const Interval &span) {
+        constexpr double smallest = 1e-3;
+        const double center = span.getCenter();
+        return span.getLength() >= smallest
+                   ? span
+                   : Interval(center - smallest / 2.0, center + smallest / 2.0);
+    }
+
+    void addStep(double x, double y, double step) {
+        x = std::clamp(x, 0.0, static_cast<double>(nx));
+        y = std::clamp(y, 0.0, static_cast<double>(ny));
+        const auto ix = static_cast<std::size_t>(x);
+        const auto iy = static_cast<std::size_t>(y);
+        const double right = x - static_cast<double>(ix);
+        const double upper = y - static_cast<double>(iy);
+        double *bin = &steps[iy * stride + ix];
+        bin[0] += step * (1.0 - right) * (1.0 - upper);
+        bin[1] += step * right * (1.0 - upper);
+        bin[stride] += step * (1.0 - right) * upper;
+        bin[stride + 1] += step * right * upper;
+    }
+};
 
 void measureStatistics(RoutingDemand &map) {
-    double sum = 0.0;
-    for (std::size_t i = 0; i < map.demand.size(); ++i) {
-        sum += map.demand[i];
-        if (map.demand[i] > map.peak) {
-            map.peak = map.demand[i];
-            map.peakBin = i;
-        }
-    }
-    map.mean = static_cast<float>(sum / static_cast<double>(map.demand.size()));
     std::vector<float> sorted = map.demand;
     const auto rank = sorted.begin() + static_cast<std::ptrdiff_t>((sorted.size() - 1) * 99 / 100);
     std::ranges::nth_element(sorted, rank);
     map.p99 = *rank;
-    const auto hot = std::ranges::count_if(map.demand, [&map](float v) {
-        return v > hotFactor * map.mean;
-    });
-    map.hotShare = static_cast<double>(hot) / static_cast<double>(map.demand.size());
+    map.peak = std::ranges::max(map.demand);
+    map.mean = static_cast<float>(std::accumulate(map.demand.begin(), map.demand.end(), 0.0) /
+                                  static_cast<double>(map.demand.size()));
 }
 
 }  // namespace
@@ -711,37 +709,61 @@ void ktDM::reportStatistics() const {
 
 NetlistPins NetlistPins::of(const Graph &graph) {
     NetlistPins pins;
-    pins.netPinStart.reserve(graph.getNumNets() + 1);
-    pins.netPinStart.push_back(0);
-    for (std::size_t net = 0; net < graph.getNumNets(); ++net) {
-        for (const Pin &pin : graph.getNetPins(net)) {
-            pins.pinCell.push_back(static_cast<std::uint32_t>(pin.cellId));
-            pins.pinDx.push_back(static_cast<float>(pin.offset.x));
-            pins.pinDy.push_back(static_cast<float>(pin.offset.y));
-        }
-        pins.netPinStart.push_back(static_cast<std::uint32_t>(pins.pinCell.size()));
+    for (std::size_t net = 0; net <= graph.getNumNets(); ++net) {
+        pins.netPinStart.push_back(static_cast<std::uint32_t>(graph.getFirstPin(net)));
+    }
+    for (const Pin &pin : graph.getPins()) {
+        pins.pinCell.push_back(pin.cellId);
+        pins.pinDx.push_back(static_cast<float>(pin.offset.x));
+        pins.pinDy.push_back(static_cast<float>(pin.offset.y));
     }
     return pins;
 }
 
-RoutingDemand getRoutingDemand(std::span<const std::uint32_t> netPinStart,
-                               std::span<const std::uint32_t> pinCell, std::span<const float> pinDx,
-                               std::span<const float> pinDy, std::span<const float> x,
-                               std::span<const float> y, const BBox &die, std::size_t binsAcross) {
-    RoutingDemand map = getEmptyGrid(die, binsAcross);
-    for (std::size_t net = 0; net + 1 < netPinStart.size(); ++net) {
-        const std::uint32_t first = netPinStart[net];
-        const std::uint32_t last = netPinStart[net + 1];
-        if (last - first < 2) {
-            continue;
-        }
-        BBox pinBox = BBox::getEmpty();
-        for (std::uint32_t p = first; p < last; ++p) {
-            const std::uint32_t cell = pinCell[p];
-            pinBox.extend(x[cell] + pinDx[p], y[cell] + pinDy[p]);
-        }
-        addNetDemand(map, pinBox);
+BBox NetlistPins::getNetBox(std::size_t net, std::span<const float> x,
+                            std::span<const float> y) const {
+    BBox box = BBox::getEmpty();
+    for (const std::uint32_t pin : getPinsOf(net)) {
+        const std::uint32_t cell = pinCell[pin];
+        box.extend(x[cell] + pinDx[pin], y[cell] + pinDy[pin]);
     }
+    return box;
+}
+
+RoutingDemand getRoutingDemand(const NetlistPins &pins, std::span<const float> x,
+                               std::span<const float> y, const BBox &die, std::size_t binsAcross) {
+    constexpr std::size_t numParts = 16;
+    RoutingDemand map;
+    map.origin = die.lowerLeft;
+    map.binSize = std::max({die.getWidth(), die.getHeight(), 1e-9}) /
+                  static_cast<double>(std::max<std::size_t>(binsAcross, 1));
+    const auto getNumBins = [&map](double length) {
+        return std::max<std::size_t>(1, static_cast<std::size_t>(std::ceil(length / map.binSize)));
+    };
+    map.nx = getNumBins(die.getWidth());
+    map.ny = getNumBins(die.getHeight());
+
+    const auto getBin = [&map](const Point &place) {
+        return Point((place.x - map.origin.x) / map.binSize,
+                     (place.y - map.origin.y) / map.binSize);
+    };
+    std::vector<DemandSteps> parts(numParts, DemandSteps(map.nx, map.ny));
+    parallelFor(
+        numParts,
+        [&](std::size_t part) {
+            const std::size_t end = (part + 1) * pins.getNumNets() / numParts;
+            for (std::size_t net = part * pins.getNumNets() / numParts; net < end; ++net) {
+                if (pins.getPinsOf(net).size() > 1) {
+                    const BBox box = pins.getNetBox(net, x, y);
+                    parts[part].addNet(BBox(getBin(box.lowerLeft), getBin(box.upperRight)));
+                }
+            }
+        },
+        1);
+    for (const DemandSteps &part : std::span(parts).subspan(1)) {
+        parts.front().add(part);
+    }
+    map.demand = parts.front().getDemand();
     measureStatistics(map);
     return map;
 }
