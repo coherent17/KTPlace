@@ -24,18 +24,24 @@ public:
         return binHeight;
     }
 
-    void solve(const std::vector<double> &charge);
+    void solve(const std::vector<float> &charge);
     [[nodiscard]] Point getGradient(const Point &p) const;
+    [[nodiscard]] const std::vector<float> &getGradientsX() const noexcept {
+        return gradX;
+    }
+    [[nodiscard]] const std::vector<float> &getGradientsY() const noexcept {
+        return gradY;
+    }
 
 private:
     BBox area;
     std::size_t n;
     double binWidth;
     double binHeight;
-    std::vector<double> cosBasis;
-    std::vector<double> sinBasis;
-    std::vector<double> gradX;
-    std::vector<double> gradY;
+    std::vector<float> halfSecants;
+    std::vector<float> spectrum;
+    std::vector<float> gradX;
+    std::vector<float> gradY;
 };
 
 }  // namespace ktplace::solver

@@ -8,7 +8,7 @@
 #include "legalizer/multirow/multirow.h"
 #include "legalizer/ripplelg/ripplelg_options.h"
 #include "solver/kt_assignment.h"
-#include "solver/kt_networkSimplex.h"
+#include "solver/kt_leastMovement.h"
 #include "util/kt_log.h"
 #include "util/kt_packedLists.h"
 #include "util/kt_reportTable.h"
@@ -24,6 +24,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -35,7 +36,6 @@ namespace {
 
 constexpr double eps = 1e-6;
 constexpr double inf = std::numeric_limits<double>::infinity();
-constexpr std::uint32_t none = std::numeric_limits<std::uint32_t>::max();
 
 struct StageResult {
     std::string name;
@@ -852,25 +852,23 @@ std::size_t RippleLegalizer::matchDisplacement() {
 }
 
 bool RippleLegalizer::refineFixedOrder() {
-    std::vector<std::size_t> nodeOf(graph.getNumCells(), 0);
-    std::vector<std::uint32_t> cellOf{none};
+    std::vector<std::size_t> indexOf(graph.getNumCells(), 0);
+    std::vector<std::uint32_t> cells;
     for (std::uint32_t c = 0; c < graph.getNumCells(); ++c) {
         if (small[c] != 0 && placed[c] != 0) {
-            nodeOf[c] = cellOf.size();
-            cellOf.push_back(c);
+            indexOf[c] = cells.size();
+            cells.push_back(c);
         }
     }
-    if (cellOf.size() < 2) {
+    if (cells.empty()) {
         return true;
     }
-    solver::NetworkSimplex flow(cellOf.size());
+    solver::LeastMovement movement(cells.size());
     std::vector<std::pair<std::uint32_t, std::uint32_t>> neighbours;
     std::vector<std::tuple<std::uint32_t, double, double>> ranges;
-    for (std::size_t node = 1; node < cellOf.size(); ++node) {
-        const std::uint32_t c = cellOf[node];
-        const double wanted = rows[bottomOf[c]].sites.getNearestSite(gx[c]);
-        flow.addArc(node, 0, 1.0, wanted);
-        flow.addArc(0, node, 1.0, -wanted);
+    for (std::size_t i = 0; i < cells.size(); ++i) {
+        const std::uint32_t c = cells[i];
+        movement.addWanted(i, rows[bottomOf[c]].sites.getNearestSite(gx[c]), 1.0);
     }
     for (std::size_t k = 0; k < rowCells.size(); ++k) {
         const std::vector<std::uint32_t> &list = rowCells[k];
@@ -891,27 +889,26 @@ bool RippleLegalizer::refineFixedOrder() {
             const double hi = rows[k].sites.getSiteAtOrBefore(piece.x.end - width);
             ranges.emplace_back(c, lo, hi);
             if (first) {
-                flow.addArc(0, nodeOf[c], solver::unlimited, -lo);
+                movement.addLowerLimit(indexOf[c], lo);
             } else {
                 const std::uint32_t left = list[m - 1];
                 neighbours.emplace_back(left, c);
-                flow.addArc(nodeOf[left], nodeOf[c], solver::unlimited, -graph.getCell(left).width);
+                movement.addDistance(indexOf[left], indexOf[c], graph.getCell(left).width);
             }
             if (last) {
-                flow.addArc(nodeOf[c], 0, solver::unlimited, hi);
+                movement.addUpperLimit(indexOf[c], hi);
             }
         }
     }
-    if (!flow.solve(200 * cellOf.size() + 1000000)) {
+    const std::optional<std::vector<double>> moved = movement.solve();
+    if (!moved) {
         ktlog.warning(
             "RippleLG: the fixed-order flow did not finish; keeping the matched placement");
         return false;
     }
-    const std::vector<double> &potential = flow.getPotentials();
     std::vector<double> next = xs;
-    for (std::size_t node = 1; node < cellOf.size(); ++node) {
-        const std::uint32_t c = cellOf[node];
-        next[c] = rows[bottomOf[c]].sites.getNearestSite(potential[0] - potential[node]);
+    for (std::size_t i = 0; i < cells.size(); ++i) {
+        next[cells[i]] = rows[bottomOf[cells[i]]].sites.getNearestSite((*moved)[i]);
     }
     const bool legal =
         std::ranges::all_of(neighbours,

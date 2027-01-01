@@ -37,7 +37,7 @@ using solver::PoissonSolver;
 using solver::SparseSystem;
 
 struct Density {
-    std::vector<double> charge;
+    std::vector<float> charge;
     double overlap = 0.0;
 };
 
@@ -339,7 +339,7 @@ Density Kraftwerk2Placer::getDensity() const {
     Density out;
     out.charge.resize(n * n);
     for (std::size_t b = 0; b < out.charge.size(); ++b) {
-        out.charge[b] = (demand[b] - supply[b]) / binArea;
+        out.charge[b] = static_cast<float>((demand[b] - supply[b]) / binArea);
     }
     out.overlap = getOverlap();
     return out;

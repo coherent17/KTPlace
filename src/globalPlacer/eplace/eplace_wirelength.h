@@ -1,0 +1,38 @@
+#pragma once
+
+#include "datamodel/kt_graph.h"
+#include "datamodel/kt_solution.h"
+#include "geometry/kt_geometry.h"
+
+#include <array>
+#include <cstddef>
+#include <vector>
+
+namespace ktplace::eplace {
+
+[[nodiscard]] double getSmoothing(double binSize, double overflow);
+
+class SmoothWirelength {
+public:
+    explicit SmoothWirelength(const Graph &netlist);
+
+    void update(const Solution &placement, double smoothing);
+
+    [[nodiscard]] Point getPull(std::size_t cell) const;
+    [[nodiscard]] double getNumPins(std::size_t cell) const {
+        return static_cast<double>(pinsByCell.getPinIds(cell).size());
+    }
+    [[nodiscard]] double getHpwl() const noexcept {
+        return hpwl;
+    }
+
+private:
+    double updateNet(std::size_t net, const Solution &placement, double smoothing);
+
+    const Graph &graph;
+    PinsByCell pinsByCell;
+    std::vector<std::array<float, 2>> pinPull;
+    double hpwl = 0.0;
+};
+
+}  // namespace ktplace::eplace

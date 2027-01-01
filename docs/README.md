@@ -6,7 +6,7 @@ placement. A run goes through three stages, each a separate algorithm:
 
 ```mermaid
 flowchart LR
-    read[read design]:::io --> gp["global placement<br/>SimPL, Kraftwerk2 or NTUplace"]:::stage
+    read[read design]:::io --> gp["global placement<br/>ePlace, SimPL, Kraftwerk2 or NTUplace"]:::stage
     gp --> lg["legalization<br/>Abacus, Tetris or RippleLG"]:::stage
     lg --> dp["detailed placement<br/>FastDP"]:::stage
     dp --> out[placed.pl]:::io
@@ -34,7 +34,8 @@ readers who know basic calculus but no linear algebra and nothing about chip des
 
 - **Global placement**
 
-    One guide per global placer: [SimPL](global-placement/simpl/README.md) and
+    One guide per global placer: [ePlace](global-placement/eplace/README.md),
+    [SimPL](global-placement/simpl/README.md) and
     [Kraftwerk2](global-placement/kraftwerk2/README.md).
 
 - **Legalization**
@@ -60,6 +61,7 @@ readers who know basic calculus but no linear algebra and nothing about chip des
 
 | Stage | Algorithm | Guide |
 | --- | --- | --- |
+| Global placement | ePlace (Lu, Chen, Chang, Sha, Huang, Teng, Cheng) | [ePlace](global-placement/eplace/README.md) |
 | Global placement | SimPL (Kim, Lee, Markov) | [SimPL](global-placement/simpl/README.md) |
 | Global placement | Kraftwerk2 (Spindler, Schlichtmann, Johannes) | [Kraftwerk2](global-placement/kraftwerk2/README.md) |
 | Global placement | NTUplace (Chen, Hsu, Jiang, Chang) | planned |
