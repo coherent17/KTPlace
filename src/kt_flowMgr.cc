@@ -6,6 +6,7 @@
 #include "datamodel/kt_dm.h"
 #include "datamodel/kt_solution.h"
 #include "detailPlacer/fastdp/fastdp.h"
+#include "globalPlacer/eplace/eplace.h"
 #include "globalPlacer/kraftwerk2/kraftwerk2.h"
 #include "globalPlacer/ntuplace1/ntuplace1.h"
 #include "globalPlacer/simpl/simpl.h"
@@ -31,7 +32,6 @@
 #include <format>
 #include <functional>
 #include <memory>
-#include <numeric>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -61,27 +61,33 @@ struct AlgorithmEntry {
     std::string_view name;
     std::string_view heading;
     Solution (*run)(const ktDM &db, const ProgressHooks &hooks) = nullptr;
-    bool runsAgainAroundMacros = false;
+    const AlgorithmEntry *aroundMacros = nullptr;
     bool placesTallCells = false;
 };
 
-constexpr AlgorithmEntry kraftwerk2Placer{.name = "kraftwerk2",
-                                          .heading = "Global placement - Kraftwerk2",
-                                          .run = run<kraftwerk2::runKraftwerk2, Kraftwerk2Options>};
+constexpr AlgorithmEntry eplaceAroundMacros{.name = "eplace",
+                                            .heading = "Placement around macros - ePlace",
+                                            .run = run<eplace::resumeEplace, EplaceOptions>};
 
 constexpr AlgorithmEntry simplAroundMacros{.name = "simpl",
                                            .heading = "Placement around macros - SimPL",
                                            .run = run<simpl::resumeSimpl, SimplOptions>};
 
 constexpr std::array globalPlacers{
+    AlgorithmEntry{.name = "eplace",
+                   .heading = "Global placement - ePlace",
+                   .run = run<eplace::runEplace, EplaceOptions>,
+                   .aroundMacros = &eplaceAroundMacros},
     AlgorithmEntry{.name = "simpl",
                    .heading = "Global placement - SimPL",
                    .run = run<simpl::runSimpl, SimplOptions>,
-                   .runsAgainAroundMacros = true},
+                   .aroundMacros = &simplAroundMacros},
     AlgorithmEntry{.name = "ntuplace1",
                    .heading = "Global placement - NTUplace1",
                    .run = run<ntuplace1::runNtuplace1, Ntuplace1Options>},
-    kraftwerk2Placer,
+    AlgorithmEntry{.name = "kraftwerk2",
+                   .heading = "Global placement - Kraftwerk2",
+                   .run = run<kraftwerk2::runKraftwerk2, Kraftwerk2Options>},
 };
 
 constexpr std::array legalizers{
@@ -117,12 +123,6 @@ const AlgorithmEntry &getChosen(std::span<const AlgorithmEntry> entries, std::st
         ktlog.fatal("unknown {} '{}'; expected {}", kind, name, getNameList(entries));
     }
     return *found;
-}
-
-double getTotalArea(const Graph &graph, const std::vector<std::size_t> &cells) {
-    return std::accumulate(cells.begin(), cells.end(), 0.0, [&graph](double sum, std::size_t c) {
-        return sum + graph.getCell(c).getArea();
-    });
 }
 
 class CellsHeldFixed {
@@ -495,14 +495,11 @@ void FlowMgr::Impl::runStage(std::string_view name, const std::function<void()> 
 void FlowMgr::Impl::runGlobalPlacement() {
     plots.prepare(options.getPlotDir());
     const auto flow = loadOptions<FlowOptions>();
-    const std::vector<std::size_t> macros = globalPlacer->runsAgainAroundMacros
+    const std::vector<std::size_t> macros = globalPlacer->aroundMacros != nullptr
                                                 ? db->getCellsTallerThan(flow.macroRows)
                                                 : std::vector<std::size_t>{};
-    const bool isMixedSize =
-        getTotalArea(db->getGraph(), macros) >
-        flow.mixedSizeShare * getTotalArea(db->getGraph(), db->getMovableCells());
     runStage("global placement", [&] {
-        run(isMixedSize ? kraftwerk2Placer : *globalPlacer);
+        run(*globalPlacer);
     });
     if (macros.empty()) {
         return;
@@ -513,7 +510,7 @@ void FlowMgr::Impl::runGlobalPlacement() {
     });
     runStage("placement around macros", [&] {
         const CellsHeldFixed held(*db, macros);
-        run(simplAroundMacros);
+        run(*globalPlacer->aroundMacros);
     });
 }
 

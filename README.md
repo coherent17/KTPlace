@@ -2,7 +2,7 @@
 
 <p align="center">
   <b>An open-source know thyself placement engine.</b><br>
-  SimPL global placement, Abacus legalization and FastDP detailed placement in modern C++,<br>
+  ePlace global placement, Abacus legalization and FastDP detailed placement in modern C++,<br>
   driven from the command line, a Tcl shell or a GPU-drawn desktop GUI.
 </p>
 
@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/adaptec1.gif" width="49%" alt="SimPL global placement, legalization and detailed placement of adaptec1">
+  <img src="assets/adaptec1.gif" width="49%" alt="ePlace global placement, legalization and detailed placement of adaptec1">
   <img src="assets/adaptec1_routing_demand.gif" width="49%" alt="Routing demand of the same adaptec1 run, frame by frame">
 </p>
 
@@ -59,6 +59,7 @@ everything it does, and why.
   the paper's last section, and assumes only basic calculus. The shared background
   (the placement problem, the linear algebra, solving large systems, net models) is
   written once in [Foundations](docs/foundations/README.md), and there are guides to
+  [ePlace](docs/global-placement/eplace/README.md),
   [SimPL](docs/global-placement/simpl/README.md),
   [Kraftwerk2](docs/global-placement/kraftwerk2/README.md),
   [Abacus](docs/legalization/abacus/README.md) and
@@ -70,7 +71,7 @@ everything it does, and why.
 
 ## Highlights
 
-- **A complete flow.** SimPL, Kraftwerk2 or NTUplace for global placement; Abacus, Tetris or RippleLG for
+- **A complete flow.** ePlace, SimPL, Kraftwerk2 or NTUplace for global placement; Abacus, Tetris or RippleLG for
   legalization; FastDP for detailed placement; and an independent legality check (overlaps, die, rows, sites, fences).
 - **Macros, multi-row cells and fences.** Movable macros are placed and legalized first and the small cells are
   then placed around them; cells taller than a row and the fence regions of ISPD 2015 are supported.
@@ -78,8 +79,8 @@ everything it does, and why.
 - **Scriptable.** Every step is a Tcl command: run a script, type into `ktplace --shell`, or use the GUI's console.
 - **Deterministic.** The same input gives a byte-identical placement with any number of threads, and CI
   compares two runs on every change.
-- **Pictures built in.** An animated GIF of the run, a routing-demand GIF in step with it, a
-  high-resolution final image and the SimPL convergence plot, all rendered in C++ with no external tools.
+- **Pictures built in.** An animated GIF of the run, a routing-demand GIF in step with it and a
+  high-resolution final image, all rendered in C++ with no external tools.
 - **Explained from first principles.** A step-by-step guide to each algorithm in [`docs/`](docs/README.md).
 - **Self-contained.** oneTBB, zlib and CImg are submodules linked into the binary; a release runs on any x86-64 Linux.
 
@@ -94,7 +95,7 @@ ktplace benchmark/bookshelf/ICCAD04/ibm01 -w output/ibm01
 ```
 
 `output/ibm01` then holds `placed.pl`, `plots/placement.gif`, `plots/routing_demand.gif`, the final
-`plots/placement.png`, SimPL's `plots/simpl_convergence.png` and the logs.
+`plots/placement.png` and the logs.
 
 ## Usage
 
@@ -114,7 +115,7 @@ A directory with a `.def`/`.def.gz` is read as LEF/DEF, anything else as Bookshe
 | `-v, --verbose` | also echo the trace log to the console |
 
 Everything a run writes goes under `-w`: `placed.pl`, `plots/` (`placement.gif`, the matching
-`routing_demand.gif`, the final `placement.png` and SimPL's `simpl_convergence.png`), `ktplace.log`
+`routing_demand.gif`, the final `placement.png` and, with SimPL, `simpl_convergence.png`), `ktplace.log`
 and `ktplace_trace.log`. stdout is never written.
 
 ## Tcl flows and the console
@@ -123,9 +124,9 @@ The flow is also a set of Tcl commands, so a script can be the run itself:
 
 ```tcl
 # flow.tcl:  ktplace -w output/ibm01 -tcl flow.tcl
-add_option simpl grid 64
+add_option eplace overflow 0.1
 read_design benchmark/bookshelf/ICCAD04/ibm01
-gplace_design                  ;# or: gplace_design ntuplace1
+gplace_design                  ;# or: gplace_design simpl
 puts "after global placement: [report_hpwl]"
 legalize_placement
 detail_place
@@ -136,7 +137,7 @@ write_placement                ;# <work-dir>/placed.pl, or write_placement <file
 | command | does |
 | --- | --- |
 | `read_design [dir]` | load a Bookshelf or LEF/DEF design (default: the opened or given design) |
-| `gplace_design [simpl\|ntuplace1\|kraftwerk2]` | global placement (default: `flow algorithm`) |
+| `gplace_design [eplace\|simpl\|ntuplace1\|kraftwerk2]` | global placement (default: `flow algorithm`) |
 | `legalize_placement [abacus\|tetris\|ripplelg]` | legalization (default: `flow legalizer`) |
 | `detail_place` | FastDP |
 | `place_design` | the three above, in order |
@@ -217,7 +218,7 @@ A Tcl script passed with `-tcl` sets options with `add_option <component> <key> 
 not set keeps its default, and a misspelled key stops the run with the list of valid ones:
 
 ```tcl
-add_option flow algorithm ntuplace1   # simpl is the default
+add_option flow algorithm simpl       # eplace is the default
 add_option simpl grid 64
 add_option visualizer anim 0
 ```
@@ -230,9 +231,9 @@ keys and defaults are in its `*_options.h`.
 
 | component | key | effect (default) |
 | --- | --- | --- |
-| `flow` | `algorithm` | global placer: `simpl`, `ntuplace1` or `kraftwerk2` (`simpl`) |
+| `flow` | `algorithm` | global placer: `eplace`, `simpl`, `ntuplace1` or `kraftwerk2` (`eplace`) |
 | `flow` | `legalizer` | `abacus`, `tetris` or `ripplelg` (`abacus`); before `abacus` or `tetris`, the cells taller than a row are placed, largest first, each at the nearest free place |
-| `flow` | `macro_rows` | movable cells spanning more rows than this are macros: SimPL places the other cells again around the legalized macros (`3`) |
+| `flow` | `macro_rows` | movable cells spanning more rows than this are macros: ePlace and SimPL place the other cells again around the legalized macros (`3`) |
 | `visualizer` | `plot` | draw anything at all: frames, GIF, final still; `0` draws nothing (`1`) |
 | `visualizer` | `anim` | record frames and assemble the GIF (`1`) |
 | `visualizer` | `anim_max_frames` | most frames a GIF may have; a longer run is thinned out evenly (`360`) |
@@ -242,6 +243,9 @@ keys and defaults are in its `*_options.h`.
 | `visualizer` | `svg_frames` | also write every snapshot as an SVG under `plots/frames/` (`0`) |
 | `visualizer` | `congestion` | also write `routing_demand.gif`, in step with `placement.gif` (`1`) |
 | `visualizer` | `congestion_bins` | routing-demand grid, bins across the die (`128`) |
+| `eplace` | `overflow`, `density` | stop when this share of the cell area is still in overfull bins (`0.07`); how full a bin may be (`0.97`) |
+| `eplace` | `growth`, `first_weight` | factor on the density weight per iteration: closer to `1` is slower and a little shorter (`1.015`); density force over wirelength force at the start (`0.01`) |
+| `eplace` | `grid`, `iters`, `seed`, `trace_every`, `report_every` | density bins across the die, `0` picks them from the number of cells (`0`); iteration limit, random seed, and how often to record a frame (`10`) and a table row (`50`) |
 | `simpl` | `trace_every` | frame every N global iterations; `0` turns them off (`2`) |
 | `simpl` | `trace_series` | which placement those frames show: `lss` (the solver's, spreading out smoothly), `lal` (the look-ahead legalized one), or `both` (`lss`) |
 | `simpl` | `report_every` | a row of the convergence table (lower and upper bound, gap, overflow) every N iterations; `0` turns it off (`5`) |
@@ -269,7 +273,8 @@ Each stage follows a published paper, or a patent; the guides explain them from 
 
 | stage | algorithm | follows | guide |
 | --- | --- | --- | --- |
-| Global placement | SimPL (default) | Kim, Lee, Markov, IEEE TCAD 2012 and CACM 2013 | [SimPL](docs/global-placement/simpl/README.md) |
+| Global placement | ePlace (default) | Lu, Chen, Chang, Sha, Huang, Teng, Cheng, ACM TODAES 2015 | [ePlace](docs/global-placement/eplace/README.md) |
+| | SimPL | Kim, Lee, Markov, IEEE TCAD 2012 and CACM 2013 | [SimPL](docs/global-placement/simpl/README.md) |
 | | Kraftwerk2 | Spindler, Schlichtmann, Johannes, IEEE TCAD 2008 | [Kraftwerk2](docs/global-placement/kraftwerk2/README.md) |
 | | NTUplace | Chen, Hsu, Jiang, Chang, ISPD 2005 | planned |
 | Legalization | Abacus (default) | Spindler, Schlichtmann, Johannes, ISPD 2008 | [Abacus](docs/legalization/abacus/README.md) |
@@ -277,9 +282,8 @@ Each stage follows a published paper, or a patent; the guides explain them from 
 | | RippleLG, for mixed cell heights | Li, Chow, Chen, Young, Yu, DAC 2018 | |
 | Detailed placement | FastDP | Pan, Viswanathan, Chu, ICCAD 2005 | [FastDP](docs/detailed-placement/fastdp/README.md) |
 
-With SimPL, a design with movable macros is placed in two steps. First everything is placed together,
-by Kraftwerk2 when the macros hold more than 5% of the cell area and by SimPL when they hold less.
-Then the macros are legalized and held in place, and SimPL places the other cells around them,
+ePlace and SimPL place a design with movable macros in two steps. First everything is placed together.
+Then the macros are legalized and held in place, and the other cells are placed again around them,
 starting from where they are.
 
 ## Benchmarks

@@ -150,12 +150,11 @@ jobs:
           grep -q "Loaded: 211447 cells (543 terminals), 221142 nets, 944053 pins, 890 rows" "$log"
           test "$(grep -c 'Placement completed successfully' "$log")" -eq 1
           test "$(wc -l < out/adaptec1-a/placed.pl)" -eq 211447
-          # Spreading must reduce the overflow; loose because the parallel CG moves
-          # the last digits between machines.
-          final=$(awk -F'|' '/scaled overflow/ {gsub(/ /, "", $4); print $4}' "$log")
-          echo "final scaled overflow: $final"
+          # Spreading must bring the overflow down to where the placer stops.
+          final=$(sed -nE 's/.*ePlace: .*, overflow ([0-9.]+)$/\1/p' "$log")
+          echo "final overflow: $final"
           test -n "$final"
-          awk -v v="$final" 'BEGIN { exit !(v < 0.5) }'
+          awk -v v="$final" 'BEGIN { exit !(v < 0.1) }'
 
       - name: ISPD 2005 contest evaluator
         run: |
@@ -201,7 +200,6 @@ jobs:
             evaluate.log
             out/adaptec1-a/plots/placement.png
             out/adaptec1-a/plots/placement.gif
-            out/adaptec1-a/plots/simpl_convergence.png
           if-no-files-found: ignore
 
   gui:

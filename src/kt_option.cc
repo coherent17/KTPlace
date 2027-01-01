@@ -156,7 +156,7 @@ Everything a run writes goes under the work directory: placed.pl, plots/, and
 ktplace.log. Logging goes to that file and stderr; stdout is never written to.
 
 Everything a run is made of is chosen in that script, including the placer:
-`add_option flow algorithm ntuplace1`, where simpl is the default. The picture
+`add_option flow algorithm simpl`, where eplace is the default. The picture
 settings -- animation on or off, frame budget, zoom levels -- are options too, so
 tuning a run does not need a flag each; `add_option visualizer plot 0` draws
 nothing at all.

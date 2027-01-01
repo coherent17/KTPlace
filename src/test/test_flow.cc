@@ -274,8 +274,7 @@ BOOST_AUTO_TEST_CASE(a_run_draws_every_stage_and_removes_its_snapshots) {
     }
 
     const fs::path plots = options.getPlotDir();
-    for (const char *picture :
-         {"simpl_convergence.png", "placement.png", "placement.gif", "routing_demand.gif"}) {
+    for (const char *picture : {"placement.png", "placement.gif", "routing_demand.gif"}) {
         BOOST_TEST(fs::exists(plots / picture), picture);
     }
     std::set<std::string> stages;
@@ -283,7 +282,7 @@ BOOST_AUTO_TEST_CASE(a_run_draws_every_stage_and_removes_its_snapshots) {
         const std::string name = frame.path().stem().string();
         stages.insert(name.substr(name.find('_') + 1));
     }
-    const std::set<std::string> expected{"simpl", "abacus", "fastdp", "final"};
+    const std::set<std::string> expected{"eplace", "abacus", "fastdp", "final"};
     BOOST_TEST(stages == expected, boost::test_tools::per_element());
     BOOST_TEST(!fs::exists(plots / "snapshots.ktsnap"));
 }
@@ -374,7 +373,7 @@ BOOST_AUTO_TEST_CASE(an_unknown_legalizer_stops_the_run_before_global_placement)
         },
         "unknown legalizer 'no_such_algo'");
     BOOST_TEST(output.contains("[load]"));
-    BOOST_TEST(!output.contains("[simpl]"));
+    BOOST_TEST(!output.contains("[eplace]"));
 }
 
 BOOST_AUTO_TEST_CASE(flow_reads_the_placer_from_its_tcl_script) {
@@ -449,7 +448,7 @@ BOOST_AUTO_TEST_CASE(help_lists_every_command_and_explains_one) {
     BOOST_TEST(all.find("foreach") > all.find("Tcl builtins:"));
     BOOST_TEST(flow.evaluate("place_design -h") == flow.evaluate("help place_design"));
     BOOST_TEST(flow.evaluate("gplace_design -h")
-                   .starts_with("gplace_design [simpl|ntuplace1|kraftwerk2]"));
+                   .starts_with("gplace_design [eplace|simpl|ntuplace1|kraftwerk2]"));
     BOOST_CHECK_THROW((void)flow.evaluate("read_design a b c"), tcl::Error);
 }
 
