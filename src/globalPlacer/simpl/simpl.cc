@@ -66,12 +66,12 @@ public:
 
     [[nodiscard]] Solution run();
     [[nodiscard]] Solution resume();
+    [[nodiscard]] Solution getInitialPlacement();
 
 private:
     void measureAverageCell();
     void buildLegalizers();
 
-    [[nodiscard]] Solution getInitialPlacement();
     void seedUniform(Solution &placement) const;
 
     [[nodiscard]] Bounds place(Solution lower, std::size_t firstIteration,
@@ -381,6 +381,14 @@ Solution runSimpl(const ktDM &db, const SimplOptions &options, const ProgressHoo
 
 Solution resumeSimpl(const ktDM &db, const SimplOptions &options, const ProgressHooks &hooks) {
     return SimplPlacer(db, options, hooks).resume();
+}
+
+Solution getQuadraticPlacement(const ktDM &db) {
+    SimplOptions options;
+    options.initialNetModel = "b2b";
+    options.initMaxIters = 2;
+    const ProgressHooks noHooks;
+    return SimplPlacer(db, options, noHooks).getInitialPlacement();
 }
 
 }  // namespace ktplace::simpl

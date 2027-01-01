@@ -3,22 +3,19 @@
 #include "util/kt_parallel.h"
 
 #include <algorithm>
+#include <cmath>
 #include <experimental/simd>
-#include <functional>
-#include <numbers>
 #include <numeric>
-#include <oneapi/tbb/parallel_for.h>
-#include <oneapi/tbb/parallel_sort.h>
 
 namespace ktplace::eplace {
 
 namespace {
 
-constexpr std::size_t numStrips = 64;
-constexpr std::size_t updatesPerSort = 25;
+constexpr std::size_t rowsPerBand = solver::PoissonSolver::rowsPerStrip;
+constexpr std::size_t objectsPerGroup = 4096;
 
 using std::experimental::element_aligned;
-using Lanes = std::experimental::fixed_size_simd<float, 4>;
+using Lanes = std::experimental::simd<float, std::experimental::simd_abi::deduce_t<float, 4>>;
 
 float getSum(const Lanes &lanes) {
     return (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
@@ -26,201 +23,164 @@ float getSum(const Lanes &lanes) {
 
 }  // namespace
 
-DensityField::DensityField(const BBox &region, std::size_t binsPerAxis, double density)
-    : area(region),
-      potential(region, binsPerAxis),
+DensityField::DensityField(const BBox &region, std::size_t binsPerAxis, double density,
+                           double smallestChargeBins)
+    : potential(region, binsPerAxis),
       n(potential.getBins()),
+      binsPerX(static_cast<float>(1.0 / potential.getBinWidth())),
+      binsPerY(static_cast<float>(1.0 / potential.getBinHeight())),
       binArea(potential.getBinWidth() * potential.getBinHeight()),
       targetDensity(static_cast<float>(density)),
-      blocked(n * n, targetDensity),
-      occupancy(n * n, 0.0F),
-      cellStrips(numStrips),
-      fillerStrips(numStrips) {}
+      smallestCharge(smallestChargeBins),
+      blocked(n * n, targetDensity) {}
 
 void DensityField::addFreeBox(const BBox &box) {
-    Charge free;
-    free.left = static_cast<float>((box.lowerLeft.x - area.lowerLeft.x) / potential.getBinWidth());
-    free.bottom =
-        static_cast<float>((box.lowerLeft.y - area.lowerLeft.y) / potential.getBinHeight());
-    free.width = static_cast<float>(box.getWidth() / potential.getBinWidth());
-    free.height = static_cast<float>(box.getHeight() / potential.getBinHeight());
-    free.density = targetDensity;
-    visitBins(free, [this](std::size_t bin, const Lanes &shares) {
+    const Point &corner = potential.getRegion().lowerLeft;
+    const Box free{.left = static_cast<float>((box.lowerLeft.x - corner.x) * binsPerX),
+                   .bottom = static_cast<float>((box.lowerLeft.y - corner.y) * binsPerY),
+                   .right = static_cast<float>((box.upperRight.x - corner.x) * binsPerX),
+                   .top = static_cast<float>((box.upperRight.y - corner.y) * binsPerY),
+                   .density = targetDensity};
+    visitBins(free, 0, n, [this](std::size_t bin, const Lanes &shares) {
         (Lanes(&blocked[bin], element_aligned) - shares).copy_to(&blocked[bin], element_aligned);
     });
 }
 
-void DensityField::addCells(std::span<const std::uint32_t> cells, const Solution &sizes) {
-    addCharges(cells, sizes);
-    numCells = charges.size();
+double DensityField::getCharge(const Point &size) const {
+    const Footprint full = getFootprint({.size = size, .charge = size.x * size.y});
+    return size.x * size.y * std::min(1.0F, targetDensity / full.density);
 }
 
-void DensityField::addFillers(std::span<const std::uint32_t> fillers, const Solution &sizes) {
-    addCharges(fillers, sizes);
-}
-
-void DensityField::addCharges(std::span<const std::uint32_t> objects, const Solution &sizes) {
-    for (const std::uint32_t object : objects) {
-        const double width = sizes.x[object] / potential.getBinWidth();
-        const double height = sizes.y[object] / potential.getBinHeight();
-        const double wide = std::max(width, std::numbers::sqrt2);
-        const double high = std::max(height, std::numbers::sqrt2);
-        charges.push_back({.object = object,
-                           .offsetX = static_cast<float>((width - wide) / 2.0),
-                           .offsetY = static_cast<float>((height - high) / 2.0),
-                           .width = static_cast<float>(wide),
-                           .height = static_cast<float>(high),
-                           .density = std::min(
-                               targetDensity, static_cast<float>(width * height / (wide * high)))});
+void DensityField::setObjects(std::span<const ChargedBox> cells, std::size_t numFillers,
+                              const ChargedBox &filler) {
+    footprints.clear();
+    for (const ChargedBox &cell : cells) {
+        footprints.push_back(getFootprint(cell));
     }
+    footprints.push_back(getFootprint(filler));
+    groups.clear();
+    addGroups(0, cells.size());
+    numCellGroups = groups.size();
+    addGroups(cells.size(), cells.size() + numFillers);
 }
 
-std::vector<BBox> DensityField::getFreeBins(std::size_t count) const {
-    std::vector<double> freeUpTo(occupancy.size());
-    std::transform_inclusive_scan(occupancy.begin(), occupancy.end(), freeUpTo.begin(),
-                                  std::plus<>{}, [this](float occupied) {
-                                      return std::max(0.0, double{targetDensity} - occupied);
-                                  });
-    std::vector<BBox> bins;
-    std::size_t bin = 0;
-    for (std::size_t k = 0; k < count; ++k) {
-        const double wanted =
-            freeUpTo.back() * (static_cast<double>(k) + 0.5) / static_cast<double>(count);
-        while (bin + 1 < freeUpTo.size() && freeUpTo[bin] < wanted) {
-            ++bin;
-        }
-        bins.push_back(
-            BBox::of(area.lowerLeft.x + static_cast<double>(bin % n) * potential.getBinWidth(),
-                     area.lowerLeft.y + static_cast<double>(bin / n) * potential.getBinHeight(),
-                     potential.getBinWidth(), potential.getBinHeight()));
+DensityField::Footprint DensityField::getFootprint(const ChargedBox &box) const {
+    const Point &corner = potential.getRegion().lowerLeft;
+    const double width = box.size.x / potential.getBinWidth();
+    const double height = box.size.y / potential.getBinHeight();
+    const double wide = std::max(width, smallestCharge);
+    const double high = std::max(height, smallestCharge);
+    return {
+        .offsetX = static_cast<float>((width - wide) / 2.0 - corner.x / potential.getBinWidth()),
+        .offsetY = static_cast<float>((height - high) / 2.0 - corner.y / potential.getBinHeight()),
+        .width = static_cast<float>(wide),
+        .height = static_cast<float>(high),
+        .density = static_cast<float>(box.charge / (wide * high * binArea))};
+}
+
+void DensityField::addGroups(std::size_t firstObject, std::size_t endObject) {
+    for (std::size_t object = firstObject; object < endObject; object += objectsPerGroup) {
+        groups.push_back(
+            {.firstObject = static_cast<std::uint32_t>(object),
+             .endObject = static_cast<std::uint32_t>(std::min(endObject, object + objectsPerGroup)),
+             .objectsOfBand = std::vector<std::vector<std::uint32_t>>(n / rowsPerBand)});
     }
-    return bins;
-}
-
-std::size_t DensityField::getIndex(float coordinate) const {
-    return static_cast<std::size_t>(
-        static_cast<int>(std::clamp(coordinate, 0.0F, static_cast<float>(n - 1))));
 }
 
 template <typename Visit>
-void DensityField::visitBins(const Charge &charge, Visit visit) const {
-    const float right = std::min(charge.left + charge.width, static_cast<float>(n));
-    const float top = charge.bottom + charge.height;
-    const std::size_t firstRow = getIndex(charge.bottom);
-    const std::size_t lastRow = getIndex(top);
-    for (float from = std::max(charge.left, 0.0F); from < right;) {
-        const std::size_t column = std::min(getIndex(from), n - Lanes::size());
+void DensityField::visitBins(const Box &box, std::size_t firstRow, std::size_t endRow,
+                             Visit visit) const {
+    const float right = std::min(box.right, static_cast<float>(n));
+    const std::size_t first = std::max(firstRow, getBin(box.bottom));
+    const std::size_t end = std::min(endRow, getBin(box.top) + 1);
+    for (float from = std::max(box.left, 0.0F); from < right;) {
+        const std::size_t column = std::min(getBin(from), n - Lanes::size());
         const auto x = static_cast<float>(static_cast<int>(column));
-        const Lanes binLeft = x + Lanes([](auto k) {
-                                  return static_cast<float>(k);
+        const Lanes binLeft = x + Lanes([](auto lane) {
+                                  return static_cast<float>(lane);
                               });
-        const Lanes widths = charge.density * max(Lanes(0.0F), min(Lanes(right), binLeft + 1.0F) -
-                                                                   max(Lanes(from), binLeft));
-        for (std::size_t row = firstRow; row <= lastRow; ++row) {
+        const Lanes widths = box.density * max(Lanes(0.0F), min(Lanes(right), binLeft + 1.0F) -
+                                                                max(Lanes(from), binLeft));
+        for (std::size_t row = first; row < end; ++row) {
             const auto y = static_cast<float>(static_cast<int>(row));
             visit(row * n + column,
-                  (std::min(top, y + 1.0F) - std::max(charge.bottom, y)) * widths);
+                  (std::min(box.top, y + 1.0F) - std::max(box.bottom, y)) * widths);
         }
         from = x + static_cast<float>(Lanes::size());
     }
 }
 
-void DensityField::sortByRow(std::span<Charge> layer) const {
-    tbb::parallel_sort(layer.begin(), layer.end(), [](const Charge &a, const Charge &b) {
-        return a.bottom != b.bottom ? a.bottom < b.bottom : a.object < b.object;
-    });
-}
-
-void DensityField::rasterize(std::span<const double> x, std::span<const double> y,
-                             std::span<Charge> layer, std::vector<Strip> &strips) const {
-    const double binsPerX = 1.0 / potential.getBinWidth();
-    const double binsPerY = 1.0 / potential.getBinHeight();
-    parallelFor(layer.size(), [&](std::size_t c) {
-        Charge &charge = layer[c];
-        charge.left =
-            charge.offsetX + static_cast<float>((x[charge.object] - area.lowerLeft.x) * binsPerX);
-        charge.bottom =
-            charge.offsetY + static_cast<float>((y[charge.object] - area.lowerLeft.y) * binsPerY);
-    });
-    if (numUpdates % updatesPerSort == 0) {
-        sortByRow(layer);
-    }
-    const std::size_t perStrip = (layer.size() + numStrips - 1) / numStrips;
-    tbb::parallel_for(std::size_t{0}, numStrips, [&](std::size_t s) {
-        const std::size_t begin = std::min(layer.size(), s * perStrip);
-        const std::span<const Charge> members =
-            layer.subspan(begin, std::min(layer.size() - begin, perStrip));
-        Strip &strip = strips[s];
-        strip.firstRow = n;
-        strip.endRow = 0;
-        for (const Charge &charge : members) {
-            strip.firstRow = std::min(strip.firstRow, getIndex(charge.bottom));
-            strip.endRow = std::max(strip.endRow, getIndex(charge.bottom + charge.height) + 1);
-        }
-        strip.occupancy.assign(members.empty() ? 0 : (strip.endRow - strip.firstRow) * n, 0.0F);
-        const std::size_t firstBin = strip.firstRow * n;
-        for (const Charge &charge : members) {
-            visitBins(charge, [&](std::size_t bin, const Lanes &shares) {
-                float *const at = &strip.occupancy[bin - firstBin];
-                (Lanes(at, element_aligned) + shares).copy_to(at, element_aligned);
-            });
-        }
-    });
-}
-
-void DensityField::addRow(const std::vector<Strip> &strips, std::size_t row) {
-    for (const Strip &strip : strips) {
-        if (row < strip.firstRow || row >= strip.endRow) {
-            continue;
-        }
-        const float *const from = &strip.occupancy[(row - strip.firstRow) * n];
-        float *const to = &occupancy[row * n];
-        for (std::size_t i = 0; i < n; i += Lanes::size()) {
-            (Lanes(to + i, element_aligned) + Lanes(from + i, element_aligned))
-                .copy_to(to + i, element_aligned);
-        }
-    }
-}
-
-void DensityField::occupyBins() {
-    std::vector<double> excess(n, 0.0);
+void DensityField::update(std::span<const float> positions) {
     parallelFor(
-        n,
-        [&](std::size_t row) {
-            const auto first = static_cast<std::ptrdiff_t>(row * n);
-            std::copy_n(blocked.begin() + first, n, occupancy.begin() + first);
-            addRow(cellStrips, row);
-            for (std::size_t bin = row * n; bin < (row + 1) * n; ++bin) {
-                excess[row] += std::max(0.0F, occupancy[bin] - targetDensity);
-            }
-            addRow(fillerStrips, row);
+        groups.size(),
+        [&](std::size_t g) {
+            listObjectsOfBands(groups[g], positions);
         },
-        8);
-    excessArea = binArea * std::accumulate(excess.begin(), excess.end(), 0.0);
+        1);
+    std::vector<double> excessOfBand(n / rowsPerBand);
+    parallelFor(
+        excessOfBand.size(),
+        [&](std::size_t band) {
+            excessOfBand[band] = fillBand(band, positions);
+        },
+        1);
+    excessArea = binArea * std::accumulate(excessOfBand.begin(), excessOfBand.end(), 0.0);
+    potential.solve();
 }
 
-void DensityField::update(std::span<const double> x, std::span<const double> y) {
-    const std::span<Charge> all(charges);
-    rasterize(x, y, all.first(numCells), cellStrips);
-    rasterize(x, y, all.subspan(numCells), fillerStrips);
-    ++numUpdates;
-    occupyBins();
-    potential.solve(occupancy);
+void DensityField::listObjectsOfBands(Group &group, std::span<const float> positions) const {
+    for (std::vector<std::uint32_t> &objects : group.objectsOfBand) {
+        objects.clear();
+    }
+    for (std::uint32_t object = group.firstObject; object < group.endObject; ++object) {
+        const Box box = getBox(object, positions[2 * object], positions[2 * object + 1]);
+        const std::size_t lastBand = getBin(box.top) / rowsPerBand;
+        for (std::size_t band = getBin(box.bottom) / rowsPerBand; band <= lastBand; ++band) {
+            group.objectsOfBand[band].push_back(object);
+        }
+    }
 }
 
-void DensityField::getPushes(std::vector<Force> &pushes) const {
+double DensityField::fillBand(std::size_t band, std::span<const float> positions) {
+    thread_local std::vector<float> bins;
+    const std::size_t size = rowsPerBand * n;
+    const auto empty = std::span(blocked).subspan(band * size, size);
+    bins.assign(empty.begin(), empty.end());
+    addObjects(std::span(groups).first(numCellGroups), band, positions, bins);
+    double excess = 0.0;
+    for (const float bin : bins) {
+        excess += std::max(0.0F, bin - targetDensity);
+    }
+    addObjects(std::span(groups).subspan(numCellGroups), band, positions, bins);
+    potential.setCharge(band, bins);
+    return excess;
+}
+
+void DensityField::addObjects(std::span<const Group> added, std::size_t band,
+                              std::span<const float> positions, std::span<float> bins) const {
+    const std::size_t firstRow = band * rowsPerBand;
+    for (const Group &group : added) {
+        for (const std::uint32_t object : group.objectsOfBand[band]) {
+            visitBins(getBox(object, positions[2 * object], positions[2 * object + 1]), firstRow,
+                      firstRow + rowsPerBand, [&](std::size_t bin, const Lanes &shares) {
+                          float *const four = &bins[bin - firstRow * n];
+                          (Lanes(four, element_aligned) + shares).copy_to(four, element_aligned);
+                      });
+        }
+    }
+}
+
+Force DensityField::getPush(std::size_t object, float x, float y) const {
     const std::vector<float> &slopeX = potential.getGradientsX();
     const std::vector<float> &slopeY = potential.getGradientsY();
-    const auto scale = static_cast<float>(binArea);
-    parallelFor(charges.size(), [&](std::size_t c) {
-        Lanes x(0.0F);
-        Lanes y(0.0F);
-        visitBins(charges[c], [&](std::size_t bin, const Lanes &shares) {
-            x += shares * Lanes(&slopeX[bin], element_aligned);
-            y += shares * Lanes(&slopeY[bin], element_aligned);
-        });
-        pushes[charges[c].object] = {scale * getSum(x), scale * getSum(y)};
+    Lanes pushX(0.0F);
+    Lanes pushY(0.0F);
+    visitBins(getBox(object, x, y), 0, n, [&](std::size_t bin, const Lanes &shares) {
+        pushX += shares * Lanes(&slopeX[bin], element_aligned);
+        pushY += shares * Lanes(&slopeY[bin], element_aligned);
     });
+    const auto scale = static_cast<float>(binArea);
+    return {scale * getSum(pushX), scale * getSum(pushY)};
 }
 
 }  // namespace ktplace::eplace

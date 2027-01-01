@@ -14,6 +14,7 @@
 #include <boost/test/unit_test.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 #include <oneapi/tbb/global_control.h>
 #include <string>
 #include <utility>
@@ -114,45 +115,68 @@ BOOST_AUTO_TEST_CASE(the_wirelength_pulls_only_the_outermost_pins_when_hardly_sm
     for (const char *name : {"left", "middle", "right"}) {
         db.addPin(name, "net", Point(0.5, 0.5));
     }
-    SmoothWirelength wirelength(db.getGraph());
-    wirelength.update(std::vector{0.0, 50.0, 100.0}, std::vector{7.0, 7.0, 7.0}, 1.0);
-    BOOST_TEST(wirelength.getHpwl() == 100.0, boost::test_tools::tolerance(1e-12));
-    BOOST_TEST(wirelength.getPull(0).x == -2.0, boost::test_tools::tolerance(1e-5));
-    BOOST_TEST(std::abs(wirelength.getPull(1).x) < 1e-5);
-    BOOST_TEST(wirelength.getPull(2).x == 2.0, boost::test_tools::tolerance(1e-5));
-    BOOST_TEST(std::abs(wirelength.getPull(1).y) < 1e-5);
+    const std::vector<std::uint32_t> cellOfObject{0, noCell, 1, 2};
+    SmoothWirelength wirelength(db.getGraph(), db.getSolution(), cellOfObject);
+    wirelength.update(std::vector{0.0F, 7.0F, 9.0F, 9.0F, 50.0F, 7.0F, 100.0F, 7.0F, 0.0F, 0.0F},
+                      1.0);
+    const auto closely = boost::test_tools::tolerance(1e-5F);
+    BOOST_TEST(wirelength.getHpwl() == 100.0);
+    BOOST_TEST(wirelength.getPull(0)[0] == -2.0F, closely);
+    BOOST_TEST(wirelength.getPull(1)[0] == 0.0F);
+    BOOST_TEST(std::abs(wirelength.getPull(2)[0]) < 1e-5F);
+    BOOST_TEST(wirelength.getPull(3)[0] == 2.0F, closely);
+    BOOST_TEST(std::abs(wirelength.getPull(3)[1]) < 1e-5F);
+}
+
+BOOST_AUTO_TEST_CASE(a_fixed_pin_pulls_from_where_it_is) {
+    ktDM db;
+    db.addCell("pad", 1.0, 1.0, true);
+    db.setCellPosition(0, Point(30.0, 40.0));
+    db.addCell("cell", 1.0, 1.0);
+    db.addNet("net");
+    db.addPin("pad", "net", Point(0.5, 0.5));
+    db.addPin("cell", "net", Point(0.5, 0.5));
+    SmoothWirelength wirelength(db.getGraph(), db.getSolution(), std::vector<std::uint32_t>{1});
+    wirelength.update(std::vector{50.0F, 20.0F, 0.0F, 0.0F}, 1.0);
+    BOOST_TEST(wirelength.getHpwl() == 40.0);
+    BOOST_TEST(wirelength.getPull(0)[0] == 1.0F, boost::test_tools::tolerance(1e-5F));
+    BOOST_TEST(wirelength.getPull(0)[1] == -1.0F, boost::test_tools::tolerance(1e-5F));
 }
 
 BOOST_AUTO_TEST_CASE(a_crowd_overflows_and_pushes_outward) {
     const BBox area(Point(0.0, 0.0), Point(64.0, 64.0));
-    DensityField field(area, 32, 1.0);
+    DensityField field(area, 32, 1.0, 1.0);
     field.addFreeBox(area);
-    const Solution sizes{.x = std::vector<double>(5, 8.0), .y = std::vector<double>(5, 8.0)};
-    const std::vector<std::uint32_t> cells{0, 1, 2, 3, 4};
-    field.addCells(cells, sizes);
+    field.setObjects(std::vector(5, ChargedBox{.size = Point(8.0, 8.0), .charge = 64.0}), 0, {});
 
-    field.update(std::vector{28.0, 28.0, 28.0, 20.0, 36.0}, std::vector(5, 28.0));
+    field.update(std::vector{28.0F, 28.0F, 28.0F, 28.0F, 28.0F, 28.0F, 20.0F, 28.0F, 36.0F, 28.0F});
     BOOST_TEST(field.getExcessArea() == 128.0, boost::test_tools::tolerance(1e-5));
-    std::vector<Force> pushes(5);
-    field.getPushes(pushes);
-    BOOST_TEST(pushes[3][0] > 0.0F);
-    BOOST_TEST(pushes[4][0] < 0.0F);
+    BOOST_TEST(field.getPush(3, 20.0F, 28.0F)[0] > 0.0F);
+    BOOST_TEST(field.getPush(4, 36.0F, 28.0F)[0] < 0.0F);
 
-    field.update(std::vector{0.0, 20.0, 40.0, 0.0, 20.0}, std::vector{0.0, 0.0, 0.0, 30.0, 30.0});
+    field.update(std::vector{0.0F, 0.0F, 20.0F, 0.0F, 40.0F, 0.0F, 0.0F, 30.0F, 20.0F, 30.0F});
     BOOST_TEST(field.getExcessArea() == 0.0);
 }
 
-BOOST_AUTO_TEST_CASE(free_bins_are_neither_blocked_nor_occupied) {
-    const BBox area(Point(0.0, 0.0), Point(64.0, 64.0));
-    DensityField field(area, 32, 1.0);
-    field.addFreeBox(BBox(Point(0.0, 0.0), Point(32.0, 64.0)));
-    const std::vector<std::uint32_t> cells{0};
-    field.addCells(cells, {.x = {16.0}, .y = {64.0}});
-    field.update(std::vector{0.0}, std::vector{0.0});
-    for (const BBox &bin : field.getFreeBins(100)) {
-        BOOST_TEST(bin.lowerLeft.x >= 16.0);
-        BOOST_TEST(bin.upperRight.x <= 32.0);
+BOOST_AUTO_TEST_CASE(coarse_and_fine_bins_push_a_cell_alike) {
+    const BBox area(Point(0.0, 0.0), Point(256.0, 256.0));
+    const auto getField = [&area](std::size_t bins) {
+        DensityField field(area, bins, 0.8, std::numbers::sqrt2);
+        field.addFreeBox(area);
+        return field;
+    };
+    const Point size(10.0, 10.0);
+    DensityField coarse = getField(32);
+    DensityField fine = getField(64);
+    BOOST_TEST(coarse.getCharge(size) == 100.0);
+    BOOST_TEST(fine.getCharge(size) == 80.0, boost::test_tools::tolerance(1e-5));
+    for (DensityField *field : {&coarse, &fine}) {
+        const ChargedBox cell{.size = size, .charge = fine.getCharge(size)};
+        field->setObjects(std::vector(2, cell), 0, {});
+        field->update(std::vector{43.0F, 123.0F, 203.0F, 123.0F});
     }
+    BOOST_TEST(fine.getPush(0, 43.0F, 123.0F)[0] == coarse.getPush(0, 43.0F, 123.0F)[0],
+               boost::test_tools::tolerance(0.02F));
 }
 
 BOOST_AUTO_TEST_CASE(a_mesh_spreads_inside_the_die) {
@@ -168,6 +192,23 @@ BOOST_AUTO_TEST_CASE(a_mesh_spreads_inside_the_die) {
             BOOST_TEST((solution.getPosition(c) == db.getCellPosition(c)));
         }
     }
+}
+
+BOOST_AUTO_TEST_CASE(a_mesh_spreads_with_the_settings_of_the_paper) {
+    ktDM db;
+    addMesh(db);
+    EplaceOptions options;
+    options.start = "quadratic";
+    options.targetDensity = 1.0;
+    options.targetOverflow = 0.1;
+    options.firstWeight = 1.0;
+    options.weightGrowth = 1.1;
+    options.lateGrowth = 1.1;
+    options.hpwlStep = 350000.0;
+    options.coarseUntil = 0.0;
+    options.smallestCharge = 1.0;
+    options.fillersPerCell = 0.0;
+    BOOST_TEST(getOverlapShare(db, runEplace(db, options)) < 0.3);
 }
 
 BOOST_AUTO_TEST_CASE(the_thread_count_does_not_change_the_placement) {

@@ -15,8 +15,6 @@ namespace {
 constexpr std::size_t numLanes = Lanes::size();
 
 using std::experimental::element_aligned;
-using std::experimental::static_simd_cast;
-using DoubleLanes = std::experimental::fixed_size_simd<double, numLanes>;
 using Block = std::array<std::array<float, numLanes>, numLanes>;
 
 Block getBlock(const Lanes *from) {
@@ -74,16 +72,25 @@ PoissonSolver::PoissonSolver(const BBox &region, std::size_t bins)
       gradX(n * n, 0.0F),
       gradY(n * n, 0.0F) {}
 
-void PoissonSolver::solve(const std::vector<float> &charge) {
-    const std::size_t numStrips = n / numLanes;
-    tbb::parallel_for(std::size_t{0}, numStrips, [&](std::size_t rows) {
-        const std::span<Lanes> values = getBuffer(n);
-        loadRows(&charge[rows * numLanes * n], values);
-        transform.analyze(values.data());
-        for (std::size_t columns = 0; columns < numStrips; ++columns) {
-            transpose(&values[columns * numLanes], &alongX[columns * n + rows * numLanes]);
-        }
+void PoissonSolver::solve(std::span<const float> charge) {
+    const std::size_t stripSize = rowsPerStrip * n;
+    tbb::parallel_for(std::size_t{0}, n / rowsPerStrip, [&](std::size_t strip) {
+        setCharge(strip, charge.subspan(strip * stripSize, stripSize));
     });
+    solve();
+}
+
+void PoissonSolver::setCharge(std::size_t strip, std::span<const float> rows) {
+    const std::span<Lanes> values = getBuffer(n);
+    loadRows(rows.data(), values);
+    transform.analyze(values.data());
+    for (std::size_t first = 0; first < n; first += numLanes) {
+        transpose(&values[first], &alongX[first / numLanes * n + strip * numLanes]);
+    }
+}
+
+void PoissonSolver::solve() {
+    const std::size_t numStrips = n / numLanes;
     tbb::parallel_for(std::size_t{0}, numStrips, [&](std::size_t columns) {
         transform.analyze(&alongX[columns * n]);
         setField(columns);
@@ -108,26 +115,26 @@ void PoissonSolver::solve(const std::vector<float> &charge) {
 
 void PoissonSolver::setField(std::size_t columns) {
     const auto getOmega = [this](std::size_t place, double length) {
-        return std::numbers::pi / length * static_cast<double>(transform.getFrequency(place));
+        return static_cast<float>(std::numbers::pi / length *
+                                  static_cast<double>(transform.getFrequency(place)));
     };
     const auto getShare = [this](std::size_t place) {
-        return (place == 0 ? 1.0 : 2.0) / static_cast<double>(n);
+        return (place == 0 ? 1.0F : 2.0F) / static_cast<float>(n);
     };
-    const DoubleLanes omegaX([&](std::size_t lane) {
+    const Lanes omegaX([&](std::size_t lane) {
         return getOmega(columns * numLanes + lane, area.getWidth());
     });
-    const DoubleLanes shareX([&](std::size_t lane) {
+    const Lanes shareX([&](std::size_t lane) {
         return getShare(columns * numLanes + lane);
     });
     for (std::size_t row = 0; row < n; ++row) {
-        const double omegaY = getOmega(row, area.getHeight());
-        DoubleLanes squares = omegaX * omegaX + omegaY * omegaY;
-        where(squares == 0.0, squares) = 1.0;
+        const float omegaY = getOmega(row, area.getHeight());
+        Lanes squares = omegaX * omegaX + omegaY * omegaY;
+        where(squares == 0.0F, squares) = 1.0F;
         Lanes &alongRow = alongX[columns * n + row];
-        const DoubleLanes potential =
-            shareX * getShare(row) * static_simd_cast<DoubleLanes>(alongRow) / squares;
-        alongRow = static_simd_cast<Lanes>(-potential * omegaX);
-        alongY[columns * n + row] = static_simd_cast<Lanes>(-potential * omegaY);
+        const Lanes potential = shareX * getShare(row) * alongRow / squares;
+        alongRow = -potential * omegaX;
+        alongY[columns * n + row] = -potential * omegaY;
     }
 }
 

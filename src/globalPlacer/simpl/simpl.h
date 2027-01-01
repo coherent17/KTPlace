@@ -15,4 +15,6 @@ namespace ktplace::simpl {
 [[nodiscard]] Solution resumeSimpl(const ktDM &db, const SimplOptions &options,
                                    const ProgressHooks &hooks = {});
 
+[[nodiscard]] Solution getQuadraticPlacement(const ktDM &db);
+
 }  // namespace ktplace::simpl
