@@ -233,6 +233,12 @@ public:
         ImGui::GetIO().AddMousePosEvent(at.x, at.y);
         draw();
     }
+    void pressMouse(ImGuiMouseButton button) {
+        for (const bool isDown : {true, false}) {
+            ImGui::GetIO().AddMouseButtonEvent(button, isDown);
+            draw();
+        }
+    }
     void drag(const ImVec2 &from, const ImVec2 &to, ImGuiKey modifier = ImGuiKey_None) {
         ImGuiIO &io = ImGui::GetIO();
         moveTo(from);
@@ -337,6 +343,7 @@ BOOST_AUTO_TEST_CASE(the_layout_knows_its_cells_nets_and_rows) {
     BOOST_TEST((geometry.kind[block] == CellKind::Macro));
     BOOST_TEST(geometry.rows.size() == 4U);
     BOOST_TEST(geometry.rows.back().upperRight.x == 40.0);
+    BOOST_TEST(geometry.getNetsOf(Ids{1, 5}) == (Ids{0, 2}));
     BOOST_TEST(frame.getNetBounds(2).getHalfPerimeter() == 20.0);
     BOOST_TEST(frame.getCellsBounds(Ids{0, block}).upperRight.x == 38.0);
 }
@@ -407,6 +414,27 @@ BOOST_AUTO_TEST_CASE(nets_heat_and_the_selection_are_drawn_on_top) {
     BOOST_TEST((picture.getColorAt(full) == before));
     picture.style.heat = Heat::CellDensity;
     BOOST_TEST(picture.getColorAt(full).red > before.red + 0.2F);
+}
+
+BOOST_AUTO_TEST_CASE(connectivity_joins_the_selected_cells_to_the_cells_on_their_nets) {
+    Picture picture(ScratchDir("connectivity").readFrame());
+    const Point onNet(19.0, 1.01);
+    const Point onConnected(0.02, 1.8);
+    const Point onOther(8.02, 1.8);
+    const auto isMarked = [&](const Point &place) {
+        picture.style[Layer::Connectivity].isShown = false;
+        const Color plain = picture.getColorAt(place);
+        picture.style[Layer::Connectivity].isShown = true;
+        return picture.getColorAt(place) != plain;
+    };
+    picture.renderer.setMarked(Ids{5}, {});
+    BOOST_TEST(isMarked(onNet));
+    BOOST_TEST(isMarked(onConnected));
+    BOOST_TEST(!isMarked(onOther));
+    picture.renderer.setMarked(Ids{0, 5}, {});
+    BOOST_TEST(isMarked(onNet));
+    picture.renderer.setMarked(Ids{4}, {});
+    BOOST_TEST(!isMarked(onNet));
 }
 
 BOOST_AUTO_TEST_CASE(a_run_streams_frames_and_writes_the_placement) {
@@ -502,12 +530,27 @@ BOOST_AUTO_TEST_CASE(clicks_select_cells_and_ctrl_click_adds_and_removes) {
     session.click(Point(34.0, 3.0), ImGuiMod_Ctrl);
     BOOST_TEST(session.getSelected() == Ids{big});
 
-    session.press(ImGuiMod_Ctrl | ImGuiKey_E);
-    BOOST_TEST(session.getView().getSelection().getNets() == (Ids{0, 1}));
-    session.press(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_E);
-    BOOST_TEST(session.getView().getSelection().getNets().empty());
     session.click(Point(25.0, 7.0));
     BOOST_TEST(session.getSelected().empty());
+}
+
+BOOST_AUTO_TEST_CASE(a_right_click_selects_the_cell_for_the_menu) {
+    Session session("right_click");
+    session.open();
+    const auto rightClick = [&session](const Point &place) {
+        session.moveTo(session.getView().getOnWindow(place));
+        session.pressMouse(ImGuiMouseButton_Right);
+        BOOST_TEST(ImGui::GetCurrentContext()->OpenPopupStack.Size == 1);
+        return session.getSelected();
+    };
+    const Point inBlock(34.0, 3.0);
+    const Point inBig(13.0, 3.0);
+    BOOST_TEST(rightClick(inBlock) == Ids{block});
+    BOOST_TEST(rightClick(inBig) == Ids{big});
+    session.press(ImGuiKey_Escape);
+    session.click(inBlock, ImGuiMod_Ctrl);
+    BOOST_TEST(rightClick(inBig) == (Ids{big, block}));
+    BOOST_TEST(rightClick(Point(25.0, 7.0)) == (Ids{big, block}));
 }
 
 BOOST_AUTO_TEST_CASE(the_mouse_moves_and_zooms_the_view) {
@@ -590,6 +633,8 @@ BOOST_AUTO_TEST_CASE(single_keys_work_except_while_typing) {
     BOOST_TEST(style.showsNets());
     session.press(ImGuiKey_N);
     BOOST_TEST(!style.showsNets());
+    session.press(ImGuiMod_Ctrl | ImGuiKey_E);
+    BOOST_TEST(style[Layer::Connectivity].isShown);
     session.press(ImGuiMod_Ctrl | ImGuiKey_F);
     session.press(ImGuiKey_N);
     session.press(ImGuiKey_D);
@@ -623,10 +668,7 @@ BOOST_AUTO_TEST_CASE(escape_closes_a_menu_and_keeps_the_selection) {
         session.press(ImGuiKey_Escape);
         return isOpen && open == 0;
     };
-    for (const bool isDown : {true, false}) {
-        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, isDown);
-        session.draw();
-    }
+    session.pressMouse(ImGuiMouseButton_Right);
     BOOST_TEST(isClosedByEscape());
     session.press(ImGuiKey_F1);
     BOOST_TEST(isClosedByEscape());
@@ -677,8 +719,10 @@ BOOST_AUTO_TEST_CASE(layout_commands_drive_the_view_from_the_console) {
     BOOST_TEST(session.getSelected().size() == 7U);
     BOOST_TEST(session.evaluate("layout_select c0") == "1\n");
     BOOST_TEST(session.evaluate("layout_connectivity") == "2\n");
-    BOOST_TEST(view.getSelection().getNets() == (Ids{0, 2}));
+    session.evaluate("layout_select c5");
+    BOOST_TEST(session.evaluate("layout_connectivity on") == "1\n");
     BOOST_TEST(session.evaluate("layout_connectivity off") == "0\n");
+    BOOST_TEST(session.evaluate("layout_layer connectivity") == "0\n");
     BOOST_TEST(session.evaluate("layout_mark_nets n*") == "3\n");
     BOOST_TEST(session.evaluate("layout_view_selection") == "1\n");
     session.evaluate("layout_clear");

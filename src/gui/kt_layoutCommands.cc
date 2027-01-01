@@ -131,16 +131,14 @@ void registerCommands() {
     registerLayoutCommand(
         {.name = "layout_connectivity",
          .usage = "layout_connectivity ?on|off?",
-         .summary = "show or hide the nets of the selected cells; returns how many are shown",
+         .summary = "show or hide what the selected cells connect to; returns how many nets",
          .arity = {.min = 0, .max = 1}},
         [](LayoutView &view, Arguments args) {
-            getShownFrame(view);
-            if (args.empty() || args.front().asBool()) {
-                view.showConnectivity();
-            } else {
-                view.hideConnectivity();
-            }
-            return getCount(view.getSelection().getNets().size());
+            const LayoutFrame &frame = getShownFrame(view);
+            bool &isShown = view.getStyle()[Layer::Connectivity].isShown;
+            isShown = args.empty() || args.front().asBool();
+            return getCount(
+                isShown ? frame.geometry->getNetsOf(view.getSelection().getCells()).size() : 0);
         });
     registerLayoutCommand({.name = "layout_clear",
                            .usage = "layout_clear",

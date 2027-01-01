@@ -19,7 +19,6 @@
 #include <cstdint>
 #include <format>
 #include <imgui_internal.h>
-#include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -41,7 +40,6 @@ constexpr double restBeforeRemembering = 0.8;
 constexpr double slowDraw = 18.0;
 constexpr double fastDraw = 7.0;
 constexpr std::size_t maxNetStride = 64;
-constexpr std::size_t maxNetsShownByPicking = 20000;
 constexpr float minLabelHeight = 13.0F;
 constexpr double leastToPoint = 3.0;
 constexpr float overviewSide = 150.0F;
@@ -201,7 +199,6 @@ public:
     }
     void stepView(int step);
     [[nodiscard]] BBox getSelectedBounds() const;
-    std::size_t showConnectivity();
     [[nodiscard]] bool isMoving() const;
     [[nodiscard]] ImVec2 getOnWindow(const Point &place) const {
         const Point pixel = camera.getPixel(place, getMiddle());
@@ -243,6 +240,8 @@ private:
     void rememberView();
     void handleMouse();
     void handleClick(const ImVec2 &mouse);
+    void selectForMenu(const ImVec2 &mouse);
+    void selectOnly(std::uint32_t cell);
     [[nodiscard]] Drag chooseDrag() const;
     void followDrag();
     void endDrag();
@@ -361,20 +360,6 @@ std::optional<std::uint32_t> LayoutView::Impl::getCellAt(const Point &place) con
     return best;
 }
 
-std::size_t LayoutView::Impl::showConnectivity() {
-    std::vector<std::uint32_t> nets;
-    if (frame->isDrawable()) {
-        for (const std::uint32_t c : selection.getCells()) {
-            std::ranges::copy(frame->geometry->getNetsOf(c), std::back_inserter(nets));
-            if (nets.size() > maxNetsShownByPicking) {
-                break;
-            }
-        }
-    }
-    selection.markNets(std::move(nets));
-    return selection.getNets().size();
-}
-
 BBox LayoutView::Impl::getSelectedBounds() const {
     BBox box = BBox::getEmpty();
     if (frame->isDrawable()) {
@@ -422,11 +407,22 @@ void LayoutView::Impl::handleClick(const ImVec2 &mouse) {
             selection.toggleCell(*cell);
         }
     } else if (cell) {
-        selection.markNets({});
-        selection.selectCells({*cell});
+        selectOnly(*cell);
     } else {
         selection.clear();
     }
+}
+
+void LayoutView::Impl::selectForMenu(const ImVec2 &mouse) {
+    const std::optional<std::uint32_t> cell = getCellAt(getPlace(mouse));
+    if (cell && !std::ranges::binary_search(selection.getCells(), *cell)) {
+        selectOnly(*cell);
+    }
+}
+
+void LayoutView::Impl::selectOnly(std::uint32_t cell) {
+    selection.clear();
+    selection.selectCells({cell});
 }
 
 void LayoutView::Impl::rememberView() {
@@ -557,6 +553,9 @@ void LayoutView::Impl::handleMouse() {
     cursorPlace = isHovered ? std::optional(getPlace(io.MousePos)) : std::nullopt;
     if (isHovered && io.MouseWheel != 0.0F) {
         zoomAt(std::pow(zoomPerNotch, io.MouseWheel), getPlace(io.MousePos));
+    }
+    if (ImGui::IsPopupOpenRequestForItem(ImGuiPopupFlags_MouseButtonRight, ImGui::GetItemID())) {
+        selectForMenu(io.MousePos);
     }
     if (ImGui::IsItemActivated()) {
         drag = chooseDrag();
@@ -911,14 +910,6 @@ LayoutStyle &LayoutView::getStyle() {
 
 std::size_t LayoutView::getVersion() const {
     return pImpl->framesShown + pImpl->selection.getVersion();
-}
-
-std::size_t LayoutView::showConnectivity() {
-    return pImpl->showConnectivity();
-}
-
-void LayoutView::hideConnectivity() {
-    pImpl->selection.markNets({});
 }
 
 void LayoutView::zoomFit() {

@@ -27,6 +27,7 @@ constexpr std::array<LayerInfo, layers.size()> infos{{
     {"I/O pads", "pads", 0xa3aec2, true},
     {"Short nets", "short_nets", 0x4fe3c8, false},
     {"Long nets", "long_nets", 0xff7ab8, false},
+    {"Connectivity", "connectivity", 0xf4f6ff, false},
     {"Selection", "selection", 0xffd34e, true},
 }};
 

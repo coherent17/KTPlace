@@ -176,12 +176,15 @@ watch the cells move while the log streams below.
   Click a stage or a point of the chart to go back to it; Space replays the run.
 - **Design** and **Layers** panels: the design's size and utilisation; show, hide or recolour the rows,
   fences, fixed macros (hatched), movable macros (over 16 typical cells in area), standard cells, pads,
-  short nets and long nets (their box spans over a tenth of the die).
+  short nets, long nets (their box spans over a tenth of the die) and connectivity.
 - **Heat maps** (D goes through them): how full each spot is, where the pins crowd, and how many nets
   want to pass. The legend shows the scale and the value under the cursor.
 - **Selection** panel: the longest nets, until something is selected. Click a cell to see its size,
   place, fence and nets; click a net to mark it, double-click it to zoom to it. Ctrl+click adds or
-  removes cells, Ctrl+drag adds those in a box, and Ctrl+E draws the nets of the selected cells.
+  removes cells, and Ctrl+drag adds those in a box.
+- **Connectivity** (Ctrl+E, or right-click a cell) draws lines from the selected cells to every cell
+  they share a net with, and follows the selection. A net with far more pins than the others is drawn
+  fainter, so that a clock does not hide the rest.
 - **Settings** (Ctrl+,) is a form with every option of every algorithm, what it means and its default.
   What you change holds for the next runs, and Copy as Tcl gives the same settings as a script.
 - **Locate** (Ctrl+F) finds cells or nets by name or pattern (`a12*`, `*clk*`, `n?7`), selects them and
@@ -197,11 +200,11 @@ watch the cells move while the log streams below.
 | --- | --- |
 | `layout_select ?-add? pattern ...` | select the cells whose names match; returns how many |
 | `layout_mark_nets pattern ...` | mark the nets whose names match; returns how many |
-| `layout_connectivity ?on\|off?` | show or hide the nets of the selected cells; returns how many |
+| `layout_connectivity ?on\|off?` | show or hide what the selected cells connect to; returns how many nets |
 | `layout_clear` | drop the selected cells and the marked nets |
 | `layout_view_all`, `layout_view_selection` | show the whole die; show the selection |
 | `layout_view_area x1 y1 x2 y2` | show an area, in design units |
-| `layout_layer ?layer? ?on\|off?` | list the layers, or show or hide one: `rows`, `fences`, `macros`, `cells`, `blocks` (movable macros), `pads`, `short_nets`, `long_nets`, `selection` |
+| `layout_layer ?layer? ?on\|off?` | list the layers, or show or hide one: `rows`, `fences`, `macros`, `cells`, `blocks` (movable macros), `pads`, `short_nets`, `long_nets`, `connectivity`, `selection` |
 | `layout_heat_map ?off\|cells\|pins\|routing?` | draw the cell density, pin density or routing demand over the layout |
 | `layout_capture file.png` | save the view as an image |
 

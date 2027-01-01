@@ -27,8 +27,6 @@ public:
     [[nodiscard]] LayoutStyle &getStyle();
     [[nodiscard]] std::size_t getVersion() const;
 
-    std::size_t showConnectivity();
-    void hideConnectivity();
     void zoomFit();
     void zoomTo(const BBox &area);
     bool zoomToSelection();

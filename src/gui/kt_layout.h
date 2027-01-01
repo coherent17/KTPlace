@@ -47,6 +47,7 @@ struct LayoutGeometry {
         return std::span(cellNet).subspan(cellNetStart[cell],
                                           cellNetStart[cell + 1] - cellNetStart[cell]);
     }
+    [[nodiscard]] std::vector<std::uint32_t> getNetsOf(std::span<const std::uint32_t> cells) const;
     [[nodiscard]] std::size_t getCount(CellKind wanted) const {
         return kindCount[static_cast<std::size_t>(wanted)];
     }

@@ -260,7 +260,7 @@ void play(MainWindow &main, Recorder &recorder) {
     recorder.playUntilIdle(3.0);
     recorder.play(1.0);
 
-    recorder.caption = "Zoom to a cell, click it, and Ctrl+E draws its nets";
+    recorder.caption = "Zoom to a cell, click it, and Ctrl+E shows what it connects to";
     const Point cell = getBusiestCell(view.getFrame());
     recorder.moveTo(view.getOnWindow(cell));
     recorder.wheel(15);
@@ -269,6 +269,7 @@ void play(MainWindow &main, Recorder &recorder) {
     recorder.play(1.5);
     recorder.wheel(-9);
     recorder.play(1.5);
+    recorder.press(ImGuiMod_Ctrl | ImGuiKey_E);
     recorder.press(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_A);
     recorder.press(ImGuiKey_F);
     recorder.hidePointer();

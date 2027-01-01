@@ -205,11 +205,13 @@ void SelectionPanel::draw() {
     }
     if (!view.getSelection().getCells().empty()) {
         ImGui::Spacing();
-        if (drawButton({.icon = Icon::Nets,
-                        .label = "Show nets",
-                        .hint = {"Draw its nets", ImGuiMod_Ctrl | ImGuiKey_E},
-                        .look = ButtonLook::Soft})) {
-            view.showConnectivity();
+        bool &showsConnectivity = view.getStyle()[Layer::Connectivity].isShown;
+        if (drawButton({.icon = Icon::Connectivity,
+                        .label = "Connectivity",
+                        .hint = {"Draw its nets and the cells on them", ImGuiMod_Ctrl | ImGuiKey_E},
+                        .look = ButtonLook::Soft,
+                        .isOn = showsConnectivity})) {
+            showsConnectivity = !showsConnectivity;
         }
         ImGui::SameLine();
         if (drawButton({.icon = Icon::Fit,
