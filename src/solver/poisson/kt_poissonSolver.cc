@@ -3,178 +3,62 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <cmath>
+#include <experimental/simd>
 #include <numbers>
-#include <oneapi/tbb/blocked_range.h>
 #include <oneapi/tbb/parallel_for.h>
+#include <span>
 
 namespace ktplace::solver {
 
 namespace {
 
-constexpr std::size_t numLanes = 16;
+constexpr std::size_t numLanes = Lanes::size();
 
-struct UnitCircle {
-    std::vector<double> cosine;
-    std::vector<double> sine;
-};
+using std::experimental::element_aligned;
+using std::experimental::static_simd_cast;
+using DoubleLanes = std::experimental::fixed_size_simd<double, numLanes>;
+using Block = std::array<std::array<float, numLanes>, numLanes>;
 
-UnitCircle getUnitCircle(std::size_t halfTurnSteps) {
-    std::size_t levels = 0;
-    while ((std::size_t{1} << levels) < halfTurnSteps) {
-        ++levels;
+Block getBlock(const Lanes *from) {
+    Block block;
+    for (std::size_t i = 0; i < numLanes; ++i) {
+        from[i].copy_to(block[i].data(), element_aligned);
     }
-    std::vector<double> halfCos(levels + 1);
-    std::vector<double> halfSin(levels + 1);
-    halfCos[0] = -1.0;
-    halfSin[0] = 0.0;
-    if (levels >= 1) {
-        halfCos[1] = 0.0;
-        halfSin[1] = 1.0;
+    return block;
+}
+
+void transpose(const Lanes *from, Lanes *to) {
+    const Block block = getBlock(from);
+    for (std::size_t i = 0; i < numLanes; ++i) {
+        to[i] = Lanes([&](std::size_t lane) {
+            return block[lane][i];
+        });
     }
-    for (std::size_t k = 2; k <= levels; ++k) {
-        halfCos[k] = std::sqrt((1.0 + halfCos[k - 1]) / 2.0);
-        halfSin[k] = halfSin[k - 1] / (2.0 * halfCos[k]);
+}
+
+void loadRows(const float *grid, std::span<Lanes> values) {
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        values[i] = Lanes([&](std::size_t lane) {
+            return grid[lane * values.size() + i];
+        });
     }
-    UnitCircle circle;
-    const std::size_t steps = 2 * halfTurnSteps;
-    circle.cosine.resize(steps);
-    circle.sine.resize(steps);
-    for (std::size_t m = 0; m < steps; ++m) {
-        double c = 1.0;
-        double s = 0.0;
-        for (std::size_t bit = 0; bit <= levels; ++bit) {
-            if (((m >> bit) & 1U) == 0) {
-                continue;
+}
+
+void storeRows(std::span<const Lanes> values, float *grid) {
+    for (std::size_t first = 0; first < values.size(); first += numLanes) {
+        const Block block = getBlock(&values[first]);
+        for (std::size_t lane = 0; lane < numLanes; ++lane) {
+            for (std::size_t i = 0; i < numLanes; ++i) {
+                grid[lane * values.size() + first + i] = block[i][lane];
             }
-            const double hc = halfCos[levels - bit];
-            const double hs = halfSin[levels - bit];
-            const double nextC = c * hc - s * hs;
-            s = s * hc + c * hs;
-            c = nextC;
-        }
-        circle.cosine[m] = c;
-        circle.sine[m] = s;
-    }
-    return circle;
-}
-
-std::vector<float> getHalfSecants(std::size_t n) {
-    std::vector<float> halfSecants(n);
-    for (std::size_t half = 1; half < n; half *= 2) {
-        const UnitCircle circle = getUnitCircle(4 * half);
-        for (std::size_t i = 0; i < half; ++i) {
-            halfSecants[half + i] = static_cast<float>(0.5 / circle.cosine[2 * i + 1]);
-        }
-    }
-    return halfSecants;
-}
-
-using Lanes = std::array<float, numLanes>;
-
-void analyze(std::size_t n, const std::vector<float> &halfSecants, Lanes *values, Lanes *scratch) {
-    if (n == 1) {
-        return;
-    }
-    const std::size_t half = n / 2;
-    for (std::size_t i = 0; i < half; ++i) {
-        const float halfSecant = halfSecants[half + i];
-        for (std::size_t k = 0; k < numLanes; ++k) {
-            const float near = values[i][k];
-            const float far = values[n - 1 - i][k];
-            scratch[i][k] = near + far;
-            scratch[half + i][k] = (near - far) * halfSecant;
-        }
-    }
-    analyze(half, halfSecants, scratch, values);
-    analyze(half, halfSecants, scratch + half, values);
-    for (std::size_t i = 0; i + 1 < half; ++i) {
-        for (std::size_t k = 0; k < numLanes; ++k) {
-            values[2 * i][k] = scratch[i][k];
-            values[2 * i + 1][k] = scratch[half + i][k] + scratch[half + i + 1][k];
-        }
-    }
-    values[n - 2] = scratch[half - 1];
-    values[n - 1] = scratch[n - 1];
-}
-
-void synthesizeCosines(std::size_t n, const std::vector<float> &halfSecants, Lanes *values,
-                       Lanes *scratch) {
-    if (n == 1) {
-        return;
-    }
-    const std::size_t half = n / 2;
-    scratch[0] = values[0];
-    scratch[half] = values[1];
-    for (std::size_t i = 1; i < half; ++i) {
-        for (std::size_t k = 0; k < numLanes; ++k) {
-            scratch[i][k] = values[2 * i][k];
-            scratch[half + i][k] = values[2 * i - 1][k] + values[2 * i + 1][k];
-        }
-    }
-    synthesizeCosines(half, halfSecants, scratch, values);
-    synthesizeCosines(half, halfSecants, scratch + half, values);
-    for (std::size_t i = 0; i < half; ++i) {
-        const float halfSecant = halfSecants[half + i];
-        for (std::size_t k = 0; k < numLanes; ++k) {
-            const float even = scratch[i][k];
-            const float odd = scratch[half + i][k] * halfSecant;
-            values[i][k] = even + odd;
-            values[n - 1 - i][k] = even - odd;
         }
     }
 }
 
-void synthesizeSines(std::size_t n, const std::vector<float> &halfSecants, Lanes *values,
-                     Lanes *scratch) {
-    values[0].fill(0.0F);
-    std::reverse(values + 1, values + n);
-    synthesizeCosines(n, halfSecants, values, scratch);
-    for (std::size_t i = 1; i < n; i += 2) {
-        for (float &value : values[i]) {
-            value = -value;
-        }
-    }
-}
-
-template <typename Body>
-void forEachStrip(std::size_t n, Body body) {
-    tbb::parallel_for(tbb::blocked_range<std::size_t>(0, n / numLanes, 1),
-                      [&](const tbb::blocked_range<std::size_t> &range) {
-                          std::vector<Lanes> values(n);
-                          std::vector<Lanes> scratch(n);
-                          for (std::size_t strip = range.begin(); strip < range.end(); ++strip) {
-                              body(strip * numLanes, values.data(), scratch.data());
-                          }
-                      });
-}
-
-void loadRows(std::size_t n, const float *grid, Lanes *values) {
-    for (std::size_t i = 0; i < n; ++i) {
-        for (std::size_t k = 0; k < numLanes; ++k) {
-            values[i][k] = grid[k * n + i];
-        }
-    }
-}
-
-void storeRows(std::size_t n, const Lanes *values, float *grid) {
-    for (std::size_t k = 0; k < numLanes; ++k) {
-        for (std::size_t i = 0; i < n; ++i) {
-            grid[k * n + i] = values[i][k];
-        }
-    }
-}
-
-void loadColumns(std::size_t n, const float *grid, Lanes *values) {
-    for (std::size_t j = 0; j < n; ++j) {
-        std::copy_n(grid + j * n, numLanes, values[j].begin());
-    }
-}
-
-void storeColumns(std::size_t n, const Lanes *values, float *grid) {
-    for (std::size_t j = 0; j < n; ++j) {
-        std::ranges::copy(values[j], grid + j * n);
-    }
+std::span<Lanes> getBuffer(std::size_t n) {
+    thread_local std::vector<Lanes> buffer;
+    buffer.resize(n);
+    return buffer;
 }
 
 }  // namespace
@@ -184,51 +68,67 @@ PoissonSolver::PoissonSolver(const BBox &region, std::size_t bins)
       n(std::bit_ceil(std::max(bins, numLanes))),
       binWidth(region.getWidth() / static_cast<double>(n)),
       binHeight(region.getHeight() / static_cast<double>(n)),
-      halfSecants(getHalfSecants(n)),
-      spectrum(n * n),
+      transform(n),
+      alongX(n * n / numLanes),
+      alongY(n * n / numLanes),
       gradX(n * n, 0.0F),
       gradY(n * n, 0.0F) {}
 
 void PoissonSolver::solve(const std::vector<float> &charge) {
-    forEachStrip(n, [&](std::size_t row, Lanes *values, Lanes *scratch) {
-        loadRows(n, &charge[row * n], values);
-        analyze(n, halfSecants, values, scratch);
-        storeRows(n, values, &spectrum[row * n]);
-    });
-
-    const auto size = static_cast<double>(n);
-    const double stepX = std::numbers::pi / area.getWidth();
-    const double stepY = std::numbers::pi / area.getHeight();
-    forEachStrip(n, [&](std::size_t column, Lanes *values, Lanes *scratch) {
-        loadColumns(n, &spectrum[column], values);
-        analyze(n, halfSecants, values, scratch);
-        std::vector<Lanes> alongY(n);
-        for (std::size_t v = 0; v < n; ++v) {
-            const double omegaY = stepY * static_cast<double>(v);
-            for (std::size_t k = 0; k < numLanes; ++k) {
-                const std::size_t u = column + k;
-                const double omegaX = stepX * static_cast<double>(u);
-                const double scale = (u == 0 ? 1.0 : 2.0) * (v == 0 ? 1.0 : 2.0) / (size * size);
-                const double squares = omegaX * omegaX + omegaY * omegaY;
-                const double phi = squares > 0.0 ? scale * values[v][k] / squares : 0.0;
-                values[v][k] = static_cast<float>(-phi * omegaX);
-                alongY[v][k] = static_cast<float>(-phi * omegaY);
-            }
+    const std::size_t numStrips = n / numLanes;
+    tbb::parallel_for(std::size_t{0}, numStrips, [&](std::size_t rows) {
+        const std::span<Lanes> values = getBuffer(n);
+        loadRows(&charge[rows * numLanes * n], values);
+        transform.analyze(values.data());
+        for (std::size_t columns = 0; columns < numStrips; ++columns) {
+            transpose(&values[columns * numLanes], &alongX[columns * n + rows * numLanes]);
         }
-        synthesizeCosines(n, halfSecants, values, scratch);
-        storeColumns(n, values, &gradX[column]);
-        synthesizeSines(n, halfSecants, alongY.data(), scratch);
-        storeColumns(n, alongY.data(), &gradY[column]);
     });
+    tbb::parallel_for(std::size_t{0}, numStrips, [&](std::size_t columns) {
+        transform.analyze(&alongX[columns * n]);
+        setField(columns);
+        transform.synthesizeCosines(&alongX[columns * n]);
+        transform.synthesizeSines(&alongY[columns * n]);
+    });
+    tbb::parallel_for(std::size_t{0}, numStrips, [&](std::size_t rows) {
+        const std::span<Lanes> values = getBuffer(n);
+        const auto gather = [&](const std::vector<Lanes> &field) {
+            for (std::size_t columns = 0; columns < numStrips; ++columns) {
+                transpose(&field[columns * n + rows * numLanes], &values[columns * numLanes]);
+            }
+        };
+        gather(alongX);
+        transform.synthesizeSines(values.data());
+        storeRows(values, &gradX[rows * numLanes * n]);
+        gather(alongY);
+        transform.synthesizeCosines(values.data());
+        storeRows(values, &gradY[rows * numLanes * n]);
+    });
+}
 
-    forEachStrip(n, [&](std::size_t row, Lanes *values, Lanes *scratch) {
-        loadRows(n, &gradX[row * n], values);
-        synthesizeSines(n, halfSecants, values, scratch);
-        storeRows(n, values, &gradX[row * n]);
-        loadRows(n, &gradY[row * n], values);
-        synthesizeCosines(n, halfSecants, values, scratch);
-        storeRows(n, values, &gradY[row * n]);
+void PoissonSolver::setField(std::size_t columns) {
+    const auto getOmega = [this](std::size_t place, double length) {
+        return std::numbers::pi / length * static_cast<double>(transform.getFrequency(place));
+    };
+    const auto getShare = [this](std::size_t place) {
+        return (place == 0 ? 1.0 : 2.0) / static_cast<double>(n);
+    };
+    const DoubleLanes omegaX([&](std::size_t lane) {
+        return getOmega(columns * numLanes + lane, area.getWidth());
     });
+    const DoubleLanes shareX([&](std::size_t lane) {
+        return getShare(columns * numLanes + lane);
+    });
+    for (std::size_t row = 0; row < n; ++row) {
+        const double omegaY = getOmega(row, area.getHeight());
+        DoubleLanes squares = omegaX * omegaX + omegaY * omegaY;
+        where(squares == 0.0, squares) = 1.0;
+        Lanes &alongRow = alongX[columns * n + row];
+        const DoubleLanes potential =
+            shareX * getShare(row) * static_simd_cast<DoubleLanes>(alongRow) / squares;
+        alongRow = static_simd_cast<Lanes>(-potential * omegaX);
+        alongY[columns * n + row] = static_simd_cast<Lanes>(-potential * omegaY);
+    }
 }
 
 Point PoissonSolver::getGradient(const Point &p) const {

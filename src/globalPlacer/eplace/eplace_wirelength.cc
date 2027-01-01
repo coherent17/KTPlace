@@ -15,31 +15,38 @@ namespace ktplace::eplace {
 namespace {
 
 constexpr std::size_t numSides = 4;
+using Sides = std::array<float, numSides>;
 
 struct PinTerm {
     std::array<double, numSides> outward;
-    std::array<float, numSides> inset;
-    std::array<float, numSides> weight;
+    Sides inset;
+    Sides weight;
 };
 
-float getExponential(float z) {
+Sides getExponentials(const Sides &exponents) {
     constexpr float shifter = 0x1.8p23F;
-    const float shifted = z * std::numbers::log2e_v<float> + shifter;
-    const float r = z - (shifted - shifter) * std::numbers::ln2_v<float>;
-    const float power =
-        1.0F +
-        r * (1.0F + r * (1.0F / 2.0F +
-                         r * (1.0F / 6.0F +
-                              r * (1.0F / 24.0F + r * (1.0F / 120.0F + r * (1.0F / 720.0F))))));
-    return std::bit_cast<float>(std::bit_cast<std::uint32_t>(power) +
-                                (std::bit_cast<std::uint32_t>(shifted) << 23U));
+    Sides powers;
+    for (std::size_t s = 0; s < numSides; ++s) {
+        const float z = exponents[s];
+        const float shifted = z * std::numbers::log2e_v<float> + shifter;
+        const float r = z - (shifted - shifter) * std::numbers::ln2_v<float>;
+        const float power =
+            1.0F +
+            r * (1.0F + r * (1.0F / 2.0F +
+                             r * (1.0F / 6.0F +
+                                  r * (1.0F / 24.0F + r * (1.0F / 120.0F + r * (1.0F / 720.0F))))));
+        powers[s] = std::bit_cast<float>(std::bit_cast<std::uint32_t>(power) +
+                                         (std::bit_cast<std::uint32_t>(shifted) << 23U));
+    }
+    return powers;
 }
 
 }  // namespace
 
 double getSmoothing(double binSize, double overflow) {
     const double powerOfTen = (overflow - 0.1) * 20.0 / 9.0 - 1.0;
-    return 8.0 * binSize * getExponential(static_cast<float>(std::numbers::ln10 * powerOfTen));
+    return 8.0 * binSize *
+           getExponentials({static_cast<float>(std::numbers::ln10 * powerOfTen)}).front();
 }
 
 SmoothWirelength::SmoothWirelength(const Graph &netlist)
@@ -74,15 +81,15 @@ double SmoothWirelength::updateNet(std::size_t net, std::span<const double> x,
     }
 
     const double scale = 1.0 / smoothing;
-    std::array<float, numSides> total{};
-    std::array<float, numSides> moment{};
+    Sides total{};
+    Sides moment{};
     for (PinTerm &term : terms) {
         for (std::size_t s = 0; s < numSides; ++s) {
             const auto inset = static_cast<float>((term.outward[s] - outermost[s]) * scale);
             term.inset[s] = std::max(inset, leastInset);
         }
+        term.weight = getExponentials(term.inset);
         for (std::size_t s = 0; s < numSides; ++s) {
-            term.weight[s] = getExponential(term.inset[s]);
             total[s] += term.weight[s];
             moment[s] += term.weight[s] * term.inset[s];
         }
@@ -95,7 +102,7 @@ double SmoothWirelength::updateNet(std::size_t net, std::span<const double> x,
     }
     const std::size_t firstPin = graph.getFirstPin(net);
     for (std::size_t p = 0; p < pins.size(); ++p) {
-        std::array<float, numSides> pull;
+        Sides pull;
         for (std::size_t s = 0; s < numSides; ++s) {
             pull[s] = terms[p].weight[s] * total[s] * (terms[p].inset[s] + moment[s]);
         }
