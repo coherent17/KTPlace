@@ -123,7 +123,7 @@ struct NetlistPins {
     }
     [[nodiscard]] std::ranges::iota_view<std::uint32_t, std::uint32_t> getPinsOf(
         std::size_t net) const {
-        return {netPinStart[net], netPinStart[net + 1]};
+        return std::views::iota(netPinStart[net], netPinStart[net + 1]);
     }
     [[nodiscard]] BBox getNetBox(std::size_t net, std::span<const float> x,
                                  std::span<const float> y) const;

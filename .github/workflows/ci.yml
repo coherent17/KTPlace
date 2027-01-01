@@ -261,6 +261,7 @@ jobs:
           msystem: UCRT64
           update: true
           install: >-
+            diffutils
             make
             mingw-w64-ucrt-x86_64-boost
             mingw-w64-ucrt-x86_64-gcc

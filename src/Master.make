@@ -33,7 +33,7 @@ endif
 # built here into static archives and CImg is header-only, so a clone needs only
 # a C++23 compiler and make. The window's libraries are submodules too: see the
 # GUI section.
-THIRD_PARTY := $(abspath $(CURDIR)/../third_party)
+THIRD_PARTY := ../third_party
 TBB_DIR := $(THIRD_PARTY)/oneTBB
 ZLIB_DIR := $(THIRD_PARTY)/zlib
 CIMG_DIR := $(THIRD_PARTY)/CImg
@@ -129,7 +129,7 @@ MAIN_OBJS := $(OBJ_DIR)/kt_place.o $(if $(EXE),$(OBJ_DIR)/windows.o)
 # The executable is the engine plus main() plus one front end for --gui. A
 # stamp holding GUI relinks it when GUI changes and nothing else did.
 GUI_STAMP := $(OBJ_DIR)/gui.stamp
-$(shell mkdir -p $(OBJ_DIR) && (echo $(GUI) | cmp -s - $(GUI_STAMP) || echo $(GUI) > $(GUI_STAMP)))
+$(shell mkdir -p $(OBJ_DIR) && grep -qsx $(GUI) $(GUI_STAMP) || echo $(GUI) > $(GUI_STAMP))
 ifeq ($(GUI),1)
   FRONT := $(GUI_OBJS) $(GUI_LIBS)
 else
@@ -160,33 +160,17 @@ $(TARGET): $(LIB_OBJS) $(MAIN_OBJS) $(FRONT) $(BUNDLED_LIBS) $(GUI_STAMP) | dirs
 	@$(CXX) $(CXXFLAGS) -o $@ $(LIB_OBJS) $(MAIN_OBJS) $(FRONT) $(LIBS) $(COVERAGE_LDFLAGS)
 	@echo "Build complete: $@"
 
-# Environment helper scripts.
-#
-# Copied to the repository root only after a successful link, so they never
-# appear for a build that did not produce a binary. `cmp -s` keeps the copy
-# from touching the timestamp when nothing changed, so sourcing stays cheap
-# and make does not consider the target perpetually out of date.
+# The scripts that put ktplace on the PATH, copied to the repository root once
+# there is a program for them to find.
 TOP_DIR := $(abspath $(CURDIR)/..)
 ENV_SCRIPTS := $(TOP_DIR)/ktplace.sh $(TOP_DIR)/ktplace.csh
-ENV_SOURCES := $(TOP_DIR)/scripts/ktplace.sh $(TOP_DIR)/scripts/ktplace.csh
 
 .PHONY: env
 env: $(ENV_SCRIPTS)
 
-# One rule per script, each copying only itself.
-#
-# This was one rule with a loop over both, and that is a race under `make -j`:
-# make runs the recipe once per target, so two copies of the same loop run at
-# once and both try to create both files, and the loser fails with "cp: cannot
-# create regular file ... File exists". It only ever showed up once CI was given
-# a parallel build, and the build has no reason to be serial.
-$(TOP_DIR)/ktplace.sh: $(TOP_DIR)/scripts/ktplace.sh | $(TARGET)
-	@if cmp -s "$<" "$@"; then echo "  up to date: $@"; \
-	 else cp "$<" "$@" && echo "  generated: $@"; fi
-
-$(TOP_DIR)/ktplace.csh: $(TOP_DIR)/scripts/ktplace.csh | $(TARGET)
-	@if cmp -s "$<" "$@"; then echo "  up to date: $@"; \
-	 else cp "$<" "$@" && echo "  generated: $@"; fi
+$(ENV_SCRIPTS): $(TOP_DIR)/%: $(TOP_DIR)/scripts/% | $(TARGET)
+	@cp $< $@
+	@echo "  generated: $@"
 
 # Static library
 $(STATIC_LIB): $(LIB_OBJS) | dirs
