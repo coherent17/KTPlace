@@ -1,6 +1,7 @@
 #include "util/kt_commandHistory.h"
 
-#include <cstdlib>
+#include "util/kt_platform.h"
+
 #include <filesystem>
 #include <fstream>
 #include <utility>
@@ -42,11 +43,8 @@ void CommandHistory::add(const std::string &command) {
 }
 
 std::string CommandHistory::getDefaultFile() {
-    const char *home = std::getenv("HOME");
-    if (home == nullptr || *home == '\0') {
-        return {};
-    }
-    return (std::filesystem::path(home) / ".ktplace_history").string();
+    const std::string home = getHomeDirectory();
+    return home.empty() ? "" : (std::filesystem::path(home) / ".ktplace_history").string();
 }
 
 }  // namespace ktplace

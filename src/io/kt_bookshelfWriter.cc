@@ -11,7 +11,7 @@
 namespace ktplace {
 
 void writeBookshelfPlacement(const ktDM &db, const std::string &path) {
-    std::ofstream out(path);
+    std::ofstream out(path, std::ios::binary);
     if (!out.is_open()) {
         ktlog.fatal("Cannot open output file: {}", path);
     }

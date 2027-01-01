@@ -3,6 +3,7 @@ build/
 src/build/
 build-cov/
 build-static/
+/release/
 *.o
 *.d
 

@@ -539,18 +539,13 @@ double RippleLegalizer::Window::getCostAt(double x) const {
 }
 
 double RippleLegalizer::Window::getCheapestX() const {
-    struct Break {
-        double at;
-        double slopeChange;
-        auto operator<=>(const Break &) const = default;
-    };
-    std::vector<Break> breaks;
+    std::vector<std::pair<double, double>> breaks;
     double slope = -1.0;
     const auto addBreak = [&](double at, double slopeChange) {
         if (at <= split.lo) {
             slope += slopeChange;
         } else if (at < split.hi) {
-            breaks.push_back({.at = at, .slopeChange = slopeChange});
+            breaks.emplace_back(at, slopeChange);
         }
     };
     addBreak(wantedX, 2.0);
@@ -571,10 +566,10 @@ double RippleLegalizer::Window::getCheapestX() const {
     double value = getCostAt(split.lo);
     double bestValue = value;
     double bestX = split.lo;
-    for (const Break &next : breaks) {
-        value += slope * (next.at - position);
-        position = next.at;
-        slope += next.slopeChange;
+    for (const auto &[at, slopeChange] : breaks) {
+        value += slope * (at - position);
+        position = at;
+        slope += slopeChange;
         if (value < bestValue - eps) {
             bestValue = value;
             bestX = position;

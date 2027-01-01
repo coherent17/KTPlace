@@ -7,6 +7,11 @@
 
 # Compiler settings
 CXX := g++
+ifeq ($(origin CC),default)
+  CC := gcc
+endif
+MACHINE := $(shell $(CXX) -dumpmachine)
+SYSTEM := $(if $(findstring mingw,$(MACHINE))$(findstring windows,$(MACHINE)),Windows,Linux)
 
 # `make coverage COVERAGE=1` swaps this object tree for an instrumented one, so a
 # coverage run cannot leave .gcno/.gcda files next to the normal build's objects
@@ -19,11 +24,16 @@ ifeq ($(COVERAGE),1)
 else
   CXXFLAGS := -std=c++2b -Wall -Wextra -Wpedantic -Wshadow -O2 -g -pthread -ffp-contract=off
 endif
+ifeq ($(SYSTEM),Windows)
+  CXXFLAGS += -DNOMINMAX -Wa,-mbig-obj
+  SYSTEM_LIBS := -lgdi32 -limm32 -Wl,--stack,8388608
+  EXE := .exe
+endif
 # oneTBB, zlib and CImg are git submodules under third_party/. oneTBB and zlib are
 # built here into static archives and CImg is header-only, so a clone needs only
 # a C++23 compiler and make. The window's libraries are submodules too: see the
 # GUI section.
-THIRD_PARTY := $(abspath $(CURDIR)/../third_party)
+THIRD_PARTY := ../third_party
 TBB_DIR := $(THIRD_PARTY)/oneTBB
 ZLIB_DIR := $(THIRD_PARTY)/zlib
 CIMG_DIR := $(THIRD_PARTY)/CImg
@@ -64,7 +74,7 @@ TBB_SRCS := address_waiter allocator arena arena_slot concurrent_bounded_queue d
 TBB_FLAGS := -std=c++17 -O2 -w -pthread -D__TBB_BUILD \
              -D__TBB_DYNAMIC_LOAD_ENABLED=0 -D__TBB_SOURCE_DIRECTLY_INCLUDED=1 \
              -I$(TBB_DIR)/include -I$(TBB_DIR)/src
-ifeq ($(shell uname -m),x86_64)
+ifneq ($(filter x86_64%,$(MACHINE)),)
   TBB_FLAGS += -mrtm -mwaitpkg
 endif
 ifeq ($(findstring clang,$(shell $(CXX) --version)),)
@@ -76,7 +86,7 @@ ZLIB_SRCS := adler32 compress crc32 deflate gzclose gzlib gzread gzwrite infback
 ZLIB_FLAGS := -O2 -w -D_LARGEFILE64_SOURCE=1 -DHAVE_UNISTD_H -DHAVE_STDARG_H
 
 BUNDLED_LIBS := $(LIB_DIR)/libtbb.a $(LIB_DIR)/libz.a
-LIBS := $(STATIC_LDFLAGS) $(BUNDLED_LIBS) -pthread
+LIBS := $(STATIC_LDFLAGS) $(BUNDLED_LIBS) -pthread $(SYSTEM_LIBS)
 
 # Subdirectories
 SUBDIRS := datamodel solver io globalPlacer legalizer detailPlacer visualization util tcl geometry
@@ -85,7 +95,7 @@ SUBDIRS := datamodel solver io globalPlacer legalizer detailPlacer visualization
 LOCAL_SRCS := kt_place.cc kt_option.cc kt_flowMgr.cc kt_batch.cc kt_shell.cc kt_tclCmd.cc
 
 GUI ?= 0
-ifeq ($(GUI)$(STATIC),11)
+ifeq ($(SYSTEM)$(GUI)$(STATIC),Linux11)
   $(error GUI=1 cannot be combined with STATIC=1: the window loads X11 and OpenGL at run time)
 endif
 include gui/Master.make
@@ -108,17 +118,18 @@ ALL_OBJS := $(patsubst %.cc,$(OBJ_DIR)/%.o,$(LOCAL_SRCS) $(SUBDIR_SRCS))
 DEPS := $(ALL_OBJS:.o=.d)
 
 # Final targets
-TARGET := $(BIN_DIR)/ktplace
+TARGET := $(BIN_DIR)/ktplace$(EXE)
 STATIC_LIB := $(LIB_DIR)/libktplace.a
 
 # Engine objects without the entry point, so the library and the unit tests
 # can link against them (kt_place.cc owns main()).
 LIB_OBJS := $(filter-out $(OBJ_DIR)/kt_place.o,$(ALL_OBJS))
+MAIN_OBJS := $(OBJ_DIR)/kt_place.o $(if $(EXE),$(OBJ_DIR)/windows.o)
 
 # The executable is the engine plus main() plus one front end for --gui. A
 # stamp holding GUI relinks it when GUI changes and nothing else did.
 GUI_STAMP := $(OBJ_DIR)/gui.stamp
-$(shell mkdir -p $(OBJ_DIR) && (echo $(GUI) | cmp -s - $(GUI_STAMP) || echo $(GUI) > $(GUI_STAMP)))
+$(shell mkdir -p $(OBJ_DIR) && grep -qsx $(GUI) $(GUI_STAMP) || echo $(GUI) > $(GUI_STAMP))
 ifeq ($(GUI),1)
   FRONT := $(GUI_OBJS) $(GUI_LIBS)
 else
@@ -144,43 +155,27 @@ dirs:
 	@mkdir -p $(OBJ_DIR) $(BIN_DIR) $(LIB_DIR)
 
 # Main executable
-$(TARGET): $(LIB_OBJS) $(OBJ_DIR)/kt_place.o $(FRONT) $(BUNDLED_LIBS) $(GUI_STAMP) | dirs
+$(TARGET): $(LIB_OBJS) $(MAIN_OBJS) $(FRONT) $(BUNDLED_LIBS) $(GUI_STAMP) | dirs
 	@echo "Linking $@..."
-	@$(CXX) $(CXXFLAGS) -o $@ $(LIB_OBJS) $(OBJ_DIR)/kt_place.o $(FRONT) $(LIBS) $(COVERAGE_LDFLAGS)
+	@$(CXX) $(CXXFLAGS) -o $@ $(LIB_OBJS) $(MAIN_OBJS) $(FRONT) $(LIBS) $(COVERAGE_LDFLAGS)
 	@echo "Build complete: $@"
 
-# Environment helper scripts.
-#
-# Copied to the repository root only after a successful link, so they never
-# appear for a build that did not produce a binary. `cmp -s` keeps the copy
-# from touching the timestamp when nothing changed, so sourcing stays cheap
-# and make does not consider the target perpetually out of date.
+# The scripts that put ktplace on the PATH, copied to the repository root once
+# there is a program for them to find.
 TOP_DIR := $(abspath $(CURDIR)/..)
 ENV_SCRIPTS := $(TOP_DIR)/ktplace.sh $(TOP_DIR)/ktplace.csh
-ENV_SOURCES := $(TOP_DIR)/scripts/ktplace.sh $(TOP_DIR)/scripts/ktplace.csh
 
 .PHONY: env
 env: $(ENV_SCRIPTS)
 
-# One rule per script, each copying only itself.
-#
-# This was one rule with a loop over both, and that is a race under `make -j`:
-# make runs the recipe once per target, so two copies of the same loop run at
-# once and both try to create both files, and the loser fails with "cp: cannot
-# create regular file ... File exists". It only ever showed up once CI was given
-# a parallel build, and the build has no reason to be serial.
-$(TOP_DIR)/ktplace.sh: $(TOP_DIR)/scripts/ktplace.sh | $(TARGET)
-	@if cmp -s "$<" "$@"; then echo "  up to date: $@"; \
-	 else cp "$<" "$@" && echo "  generated: $@"; fi
-
-$(TOP_DIR)/ktplace.csh: $(TOP_DIR)/scripts/ktplace.csh | $(TARGET)
-	@if cmp -s "$<" "$@"; then echo "  up to date: $@"; \
-	 else cp "$<" "$@" && echo "  generated: $@"; fi
+$(ENV_SCRIPTS): $(TOP_DIR)/%: $(TOP_DIR)/scripts/% | $(TARGET)
+	@cp $< $@
+	@echo "  generated: $@"
 
 # Static library
 $(STATIC_LIB): $(LIB_OBJS) | dirs
 	@echo "Creating static library $@..."
-	@ar rcs $@ $(LIB_OBJS)
+	@$(AR) rcs $@ $(LIB_OBJS)
 	@echo "Library created: $@"
 
 # Compile local source files
@@ -192,11 +187,17 @@ $(OBJ_DIR)/%.o: %.cc
 	@echo "Compiling $<..."
 	@$(CXX) $(CXXFLAGS) $(INCLUDES) -MMD -MP -c $< -o $@
 
+# The program's icon on Windows, and the manifest that makes file names UTF-8.
+WINDRES ?= windres
+$(OBJ_DIR)/windows.o: $(wildcard ../scripts/windows/*)
+	@mkdir -p $(@D)
+	@$(WINDRES) -I ../scripts/windows ../scripts/windows/ktplace.rc $@
+
 # $(call bundledLibrary,archive,source directory,suffix,compiler and flags,sources)
 define bundledLibrary
 $(LIB_DIR)/lib$(1).a: $(5:%=$(OBJ_DIR)/third_party/$(1)/%.o)
 	@mkdir -p $$(@D)
-	@ar rcs $$@ $$^
+	@$(AR) rcs $$@ $$^
 
 $(OBJ_DIR)/third_party/$(1)/%.o: $(2)/%$(3)
 	@mkdir -p $$(@D)
@@ -219,7 +220,7 @@ $(eval $(call bundledLibrary,z,$(ZLIB_DIR),.c,$(CC) $(ZLIB_FLAGS),$(ZLIB_SRCS)))
 # (alias: `make check`) from the repository root.
 # ============================================================================
 
-TEST_LIBS := -lboost_unit_test_framework
+TEST_LIBS := -lboost_unit_test_framework$(if $(EXE),-mt)
 
 TEST_SRCS := datamodel/test/test_datamodel.cc datamodel/test/test_constraint.cc io/test/test_io.cc \
              test/test_flow.cc test/test_option.cc util/test/test_util.cc visualization/test/test_viz.cc \
@@ -248,7 +249,8 @@ test check: $(TEST_BINS)
 
 # Each test binary: its own source plus the engine objects (no main()). The Tcl
 # tests read the example scripts next to them, so they get the source tree's path.
-$(BIN_DIR)/test_tcl: TEST_DEFINES := -DKTPLACE_SOURCE_ROOT='"$(abspath $(CURDIR))"'
+SOURCE_ROOT := $(if $(EXE),$(shell cygpath -m $(CURDIR)),$(CURDIR))
+$(BIN_DIR)/test_tcl: TEST_DEFINES := -DKTPLACE_SOURCE_ROOT='"$(SOURCE_ROOT)"'
 
 define testBinary
 $(BIN_DIR)/$(basename $(notdir $(1))): $(1) $$(LIB_OBJS) $$(BUNDLED_LIBS) | dirs
@@ -277,9 +279,8 @@ ifneq ($(filter 1,$(GUI))$(filter gui-test %/test_gui %/gui_demo,$(MAKECMDGOALS)
   endif
 endif
 
-GLFW_SRCS := context init input monitor platform vulkan window egl_context glx_context osmesa_context \
-             null_init null_joystick null_monitor null_window linux_joystick posix_module posix_poll \
-             posix_thread posix_time x11_init x11_monitor x11_window xkb_unicode
+GLFW_SRCS := context init input monitor platform vulkan window egl_context osmesa_context \
+             null_init null_joystick null_monitor null_window
 IMGUI_SRCS := imgui imgui_draw imgui_tables imgui_widgets misc/cpp/imgui_stdlib \
               backends/imgui_impl_glfw backends/imgui_impl_opengl3
 
@@ -287,15 +288,24 @@ GUI_INCLUDES := -DGLFW_INCLUDE_NONE -isystem $(IMGUI_DIR) -isystem $(IMGUI_DIR)/
                 -isystem $(GLFW_DIR)/include
 GUI_LIB_FLAGS := -std=c++20 -O2 -w $(GUI_INCLUDES)
 
+ifeq ($(SYSTEM),Windows)
+  GLFW_SRCS += win32_init win32_joystick win32_module win32_monitor win32_thread win32_time \
+               win32_window wgl_context
+  GLFW_FLAGS := -O2 -w -D_GLFW_WIN32 -DUNICODE -D_UNICODE
+else
+  GLFW_SRCS += glx_context linux_joystick posix_module posix_poll posix_thread posix_time \
+               x11_init x11_monitor x11_window xkb_unicode
+
 # GLFW includes X11 headers, which X.Org keeps in one repository per library. A
 # plain clone leaves these submodules out; the first build of the window fetches
 # them. Xcursor.h is there as a template that only lacks the library's version,
 # which GLFW does not use.
-XORG_DIR := $(THIRD_PARTY)/xorg
-XORG_INCLUDES := $(patsubst %,$(XORG_DIR)/%/include,xorgproto libx11 libxcursor libxext libxfixes libxi \
-                                                    libxinerama libxrandr libxrender)
-XCURSOR_HEADER := $(OBJ_DIR)/xorg/X11/Xcursor/Xcursor.h
-GLFW_FLAGS := -O2 -w -D_GLFW_X11 -D_DEFAULT_SOURCE $(patsubst %,-isystem %,$(OBJ_DIR)/xorg $(XORG_INCLUDES))
+  XORG_DIR := $(THIRD_PARTY)/xorg
+  XORG_INCLUDES := $(patsubst %,$(XORG_DIR)/%/include,xorgproto libx11 libxcursor libxext libxfixes \
+                                                      libxi libxinerama libxrandr libxrender)
+  XCURSOR_HEADER := $(OBJ_DIR)/xorg/X11/Xcursor/Xcursor.h
+  GLFW_FLAGS := -O2 -w -D_GLFW_X11 -D_DEFAULT_SOURCE \
+                $(patsubst %,-isystem %,$(OBJ_DIR)/xorg $(XORG_INCLUDES))
 
 $(XORG_INCLUDES) &:
 	@echo "Fetching the X11 headers from X.Org..."
@@ -306,6 +316,7 @@ $(XCURSOR_HEADER): | $(XORG_INCLUDES)
 	@cp $(XORG_DIR)/libxcursor/include/X11/Xcursor/Xcursor.h.in $@
 
 $(GLFW_SRCS:%=$(OBJ_DIR)/third_party/glfw/%.o): $(XCURSOR_HEADER)
+endif
 $(eval $(call bundledLibrary,glfw,$(GLFW_DIR)/src,.c,$(CC) $(GLFW_FLAGS),$(GLFW_SRCS)))
 $(eval $(call bundledLibrary,imgui,$(IMGUI_DIR),.cpp,$(CXX) $(GUI_LIB_FLAGS),$(IMGUI_SRCS)))
 
@@ -314,7 +325,7 @@ $(filter-out %/fonts.o,$(GUI_OBJS)): $(IMGUI_DIR)/imgui.h
 
 $(OBJ_DIR)/gui/fonts.o: $(wildcard gui/fonts/*.ttf)
 	@mkdir -p $(@D)
-	@cd $(<D) && $(LD) -r -b binary -z noexecstack -o $(abspath $@) $(^F)
+	@cd $(<D) && $(LD) -r -b binary $(if $(EXE),,-z noexecstack) -o $(abspath $@) $(^F)
 
 .PHONY: gui-test
 gui-test: $(BIN_DIR)/test_gui
@@ -373,7 +384,7 @@ help:
 	@echo ""
 	@echo "Variables:"
 	@echo "  GUI=1     - Link the window in, for 'ktplace --gui'"
-	@echo "  STATIC=1  - Link glibc and libstdc++ in too (not with GUI=1)"
+	@echo "  STATIC=1  - Link glibc and libstdc++ in too (with GUI=1 only on Windows)"
 	@echo ""
 	@echo "Configuration:"
 	@echo "  CXX       = $(CXX)"

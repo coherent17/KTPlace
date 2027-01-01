@@ -120,7 +120,8 @@ private:
 
 void writeFrameSvg(const std::string &path, const FrameScene &scene, const CellPositions &cells,
                    const Snapshot &snapshot, std::size_t step, std::size_t numSteps) {
-    std::ofstream(path) << SvgFrame(scene, snapshot).getDocument(cells, step, numSteps);
+    std::ofstream(path, std::ios::binary)
+        << SvgFrame(scene, snapshot).getDocument(cells, step, numSteps);
 }
 
 }  // namespace ktplace

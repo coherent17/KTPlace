@@ -1,7 +1,7 @@
 # KTPlace Top-level Makefile
 # This is the entry point for building the entire project
 
-.PHONY: all clean rebuild test check gui-test help format format-check clang-format hooks compile-commands docs docs-build
+.PHONY: all clean rebuild release test check gui-test help format format-check clang-format hooks compile-commands docs docs-build
 
 # Default target - build from src directory
 all:
@@ -12,7 +12,7 @@ clean:
 	@$(MAKE) --no-print-directory -C src -f Master.make clean
 	@$(MAKE) --no-print-directory -C src -f Master.make STATIC=1 clean
 	@$(MAKE) --no-print-directory -C src -f Master.make COVERAGE=1 clean
-	@rm -rf site
+	@rm -rf site release
 
 .PHONY: distclean
 distclean: clean
@@ -22,6 +22,10 @@ distclean: clean
 # Rebuild
 rebuild:
 	@$(MAKE) -C src -f Master.make rebuild
+
+# Build and pack what a GitHub release holds for this system, into release/
+release:
+	@MAKEFLAGS= scripts/release.sh
 
 # Build and run the unit tests
 test:
@@ -89,7 +93,8 @@ help:
 	@echo "=============================="
 	@echo "Targets:"
 	@echo "  all               - Build build/bin/ktplace (default)"
-	@echo "  clean             - Remove every build tree (build/, build-static/, build-cov/) and site/"
+	@echo "  release           - Build and pack the files of a release for this system into release/"
+	@echo "  clean             - Remove every build tree (build/, build-static/, build-cov/), site/ and release/"
 	@echo "  distclean         - clean, plus compile_commands.json, clangd's .cache/, .venv/ and __pycache__/"
 	@echo "  rebuild           - Clean and rebuild"
 	@echo "  test              - Build and run the unit tests (alias: check)"
@@ -107,7 +112,7 @@ help:
 	@echo "Build variants:"
 	@echo "  make GUI=1        - Link the window in, for 'ktplace --gui'"
 	@echo "  make STATIC=1     - build-static/bin/ktplace, glibc and libstdc++ linked in"
-	@echo "                      (cannot be combined with GUI=1)"
+	@echo "                      (with GUI=1 only on Windows)"
 	@echo ""
 	@echo "Run 'make -C src -f Master.make help' for the compiler settings."
 

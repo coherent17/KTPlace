@@ -9,36 +9,36 @@
 #include "tcl/kt_tclValue.h"
 #include "util/kt_commandHistory.h"
 #include "util/kt_configMgr.h"
+#include "util/kt_log.h"
 
 #include <algorithm>
 #include <boost/test/unit_test.hpp>
-#include <boost/test/unit_test_suite.hpp>
-#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <random>
 #include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
-#include <sys/wait.h>
-#include <unistd.h>
 #include <vector>
 
 using namespace ktplace;
 namespace fs = std::filesystem;
 
 struct IsolatedHome {
+    fs::path home =
+        fs::temp_directory_path() / ("ktplace_home_" + std::to_string(std::random_device()()));
+    std::string variable = "HOME=" + home.string();
+
     IsolatedHome() {
-        const std::filesystem::path home =
-            std::filesystem::temp_directory_path() / ("ktplace_home_" + std::to_string(getpid()));
-        std::filesystem::create_directories(home);
-        setenv("HOME", home.c_str(), 1);
+        fs::create_directories(home);
+        putenv(variable.data());
     }
     ~IsolatedHome() {
         std::error_code ec;
-        std::filesystem::remove_all(std::getenv("HOME"), ec);
+        fs::remove_all(home, ec);
     }
 };
 BOOST_TEST_GLOBAL_FIXTURE(IsolatedHome);
@@ -133,60 +133,12 @@ End
 )");
 }
 
-bool isFatalChild() {
-    const auto &suite = boost::unit_test::framework::master_test_suite();
-    for (int i = 1; i < suite.argc; ++i) {
-        if (std::string(suite.argv[i]) == "--fatal-child") {
-            return true;
-        }
-    }
-    return false;
-}
-
-std::string expectFatalExit(const std::function<void()> &fn, const std::string &needle) {
-    if (isFatalChild()) {
-        fn();
-        std::fflush(nullptr);
-        ::_exit(EXIT_SUCCESS);
-    }
-    const std::string self = boost::unit_test::framework::master_test_suite().argv[0];
-    const std::string only =
-        "--run_test=" + boost::unit_test::framework::current_test_case().full_name();
-
-    int channel[2];
-    BOOST_REQUIRE_EQUAL(::pipe(channel), 0);
-
-    const pid_t pid = ::fork();
-    BOOST_REQUIRE(pid >= 0);
-    if (pid == 0) {
-        ::close(channel[0]);
-        ::dup2(channel[1], STDERR_FILENO);
-        ::close(channel[1]);
-        std::FILE *devNull = std::fopen("/dev/null", "w");
-        if (devNull != nullptr) {
-            ::dup2(::fileno(devNull), STDOUT_FILENO);
-        }
-        ::execl(self.c_str(), self.c_str(), only.c_str(), "--", "--fatal-child",
-                static_cast<char *>(nullptr));
-        ::_exit(127);
-    }
-
-    ::close(channel[1]);
-    std::string captured;
-    char buffer[512];
-    ssize_t got = 0;
-    while ((got = ::read(channel[0], buffer, sizeof(buffer))) > 0) {
-        captured.append(buffer, static_cast<std::size_t>(got));
-    }
-    ::close(channel[0]);
-
-    int status = 0;
-    ::waitpid(pid, &status, 0);
-    BOOST_CHECK(WIFEXITED(status));
-    BOOST_CHECK_EQUAL(WEXITSTATUS(status), EXIT_FAILURE);
-    BOOST_CHECK_MESSAGE(captured.find(needle) != std::string::npos,
-                        "stderr did not contain \"" << needle << "\"; got: " << captured);
-    return captured;
+void expectFatal(const std::function<void()> &run, const std::string &message) {
+    ktlog.throwOnFatal(true);
+    BOOST_CHECK_EXCEPTION(run(), FatalError, [&message](const FatalError &error) {
+        return std::string_view(error.what()).contains(message);
+    });
+    ktlog.throwOnFatal(false);
 }
 
 std::size_t countNonEmptyLines(const fs::path &file) {
@@ -352,7 +304,7 @@ END DESIGN
 BOOST_AUTO_TEST_CASE(flow_exits_on_an_unknown_algorithm) {
     const ScratchDir dir("badalgo");
     writeBookshelfDesign(dir);
-    expectFatalExit(
+    expectFatal(
         [&] {
             FlowMgr flow;
             ConfigMgr::getInstance().set(Component::Flow, "algorithm", std::string("no_such_algo"));
@@ -365,15 +317,18 @@ BOOST_AUTO_TEST_CASE(flow_exits_on_an_unknown_algorithm) {
 BOOST_AUTO_TEST_CASE(an_unknown_legalizer_stops_the_run_before_global_placement) {
     const ScratchDir dir("badlegalizer");
     writeBookshelfDesign(dir);
-    const std::string output = expectFatalExit(
+    std::vector<std::string> stages;
+    expectFatal(
         [&] {
             FlowMgr flow;
+            flow.setCommitHook([&](std::string_view stage, const ktDM &) {
+                stages.emplace_back(stage);
+            });
             ConfigMgr::getInstance().set(Component::Flow, "legalizer", std::string("no_such_algo"));
             flow.run(getOptionsFor(dir, getDesignDir(dir).string()));
         },
         "unknown legalizer 'no_such_algo'");
-    BOOST_TEST(output.contains("[load]"));
-    BOOST_TEST(!output.contains("[eplace]"));
+    BOOST_TEST(stages == std::vector<std::string>{"load"}, boost::test_tools::per_element());
 }
 
 BOOST_AUTO_TEST_CASE(flow_reads_the_placer_from_its_tcl_script) {
@@ -381,7 +336,7 @@ BOOST_AUTO_TEST_CASE(flow_reads_the_placer_from_its_tcl_script) {
     writeBookshelfDesign(dir);
     const fs::path script = fs::path(dir.getStr()) / "run.tcl";
     std::ofstream(script) << "add_option flow algorithm no_such_algo\n";
-    expectFatalExit(
+    expectFatal(
         [&] {
             FlowMgr flow;
             kt_option opt = getOptionsFor(dir, getDesignDir(dir).string());
@@ -530,7 +485,7 @@ BOOST_AUTO_TEST_CASE(flow_exits_on_a_broken_tcl_script) {
     writeBookshelfDesign(dir);
     const fs::path script = fs::path(dir.getStr()) / "run.tcl";
     std::ofstream(script) << "add_option nonesuch grid 64\n";
-    expectFatalExit(
+    expectFatal(
         [&] {
             FlowMgr flow;
             kt_option opt = getOptionsFor(dir, getDesignDir(dir).string());
@@ -542,7 +497,7 @@ BOOST_AUTO_TEST_CASE(flow_exits_on_a_broken_tcl_script) {
 
 BOOST_AUTO_TEST_CASE(flow_exits_when_the_input_directory_is_missing) {
     const ScratchDir dir("badinput");
-    expectFatalExit(
+    expectFatal(
         [&] {
             FlowMgr flow;
             flow.run(getOptionsFor(dir, dir.getStr() + "/no_such_dir"));
@@ -552,7 +507,7 @@ BOOST_AUTO_TEST_CASE(flow_exits_when_the_input_directory_is_missing) {
 
 BOOST_AUTO_TEST_CASE(flow_exits_when_the_design_files_are_missing) {
     const ScratchDir dir("nofiles");
-    expectFatalExit(
+    expectFatal(
         [&] {
             FlowMgr flow;
             flow.run(getOptionsFor(dir, dir.getStr()));

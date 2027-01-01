@@ -30,9 +30,9 @@
 #include <memory>
 #include <numeric>
 #include <optional>
+#include <random>
 #include <string>
 #include <thread>
-#include <unistd.h>
 #include <utility>
 #include <vector>
 
@@ -51,7 +51,8 @@ constexpr std::uint32_t block = 9;
 class ScratchDir {
 public:
     explicit ScratchDir(const std::string &tag)
-        : path(fs::temp_directory_path() / std::format("ktplace_gui_{}_{}", tag, getpid())) {
+        : path(fs::temp_directory_path() /
+               std::format("ktplace_gui_{}_{}", tag, std::random_device()())) {
         fs::create_directories(path);
     }
     ~ScratchDir() {
@@ -142,9 +143,10 @@ private:
 struct IsolatedHome {
     IsolatedHome() {
         ktlog.throwOnFatal(true);
-        setenv("HOME", home.getFile("").c_str(), 1);
+        putenv(variable.data());
     }
     ScratchDir home{"home"};
+    std::string variable = "HOME=" + home.getFile("").string();
 };
 BOOST_TEST_GLOBAL_FIXTURE(IsolatedHome);
 
@@ -443,7 +445,7 @@ BOOST_AUTO_TEST_CASE(a_run_streams_frames_and_writes_the_placement) {
     BOOST_TEST(!run.runner.start(run.request));
     const RunResult result = run.wait();
     BOOST_TEST((result.outcome == RunResult::Outcome::Placed));
-    BOOST_TEST(result.message == run.dir.getFile("work/placed.pl").string());
+    BOOST_TEST(result.message == (run.dir.getFile("work") / "placed.pl").string());
     BOOST_TEST(fs::exists(result.message));
     BOOST_TEST(fs::exists(run.dir.getFile("work/plots/placement.gif")));
 
@@ -766,7 +768,7 @@ BOOST_AUTO_TEST_CASE(the_settings_file_keeps_the_panels_and_recent_designs) {
         settings.width = 1234;
         settings.right = {.size = 300.0F, .isShown = false};
         settings.addRecentDesign("other");
-        settings.addRecentDesign(fs::relative(design).string());
+        settings.addRecentDesign((dir.getFile(".") / "tiny").string());
         settings.addRecentDesign("other");
         settings.addRecentDesign(design.string());
         BOOST_TEST(settings.getRecentDesigns() ==

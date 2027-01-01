@@ -48,13 +48,13 @@ public:
     ScratchDir &operator=(const ScratchDir &) = delete;
 
     [[nodiscard]] std::string getFile(const std::string &name) const {
-        return path / name;
+        return (path / name).string();
     }
     [[nodiscard]] std::set<std::string> getFiles() const {
         std::set<std::string> files;
         for (const auto &entry : std::filesystem::recursive_directory_iterator(path)) {
             if (entry.is_regular_file()) {
-                files.insert(std::filesystem::relative(entry.path(), path));
+                files.insert(std::filesystem::relative(entry.path(), path).generic_string());
             }
         }
         return files;

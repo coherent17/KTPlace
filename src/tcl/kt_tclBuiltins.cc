@@ -2,6 +2,7 @@
 #include "tcl/kt_tclExpr.h"
 #include "util/kt_glob.h"
 #include "util/kt_log.h"
+#include "util/kt_platform.h"
 
 #include <algorithm>
 #include <array>
@@ -9,7 +10,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <string>
@@ -56,7 +56,7 @@ Value runShellCommand(const std::string &command) {
         output.append(chunk.data(), got);
     }
     const int status = pclose(pipe);
-    output.erase(output.find_last_not_of('\n') + 1);
+    output.erase(output.find_last_not_of(" \n") + 1);
     if (status != 0) {
         throw Error(output.empty() ? std::format("exec: \"{}\" failed", command) : output);
     }
@@ -191,9 +191,7 @@ Value runInfo(Interpreter &self, Arguments args) {
 }
 
 Value changeDirectory(Interpreter &, Arguments args) {
-    const char *home = std::getenv("HOME");
-    const std::string dir =
-        args.empty() ? std::string(home != nullptr ? home : "") : args[0].asString();
+    const std::string dir = args.empty() ? getHomeDirectory() : args[0].asString();
     std::error_code failure;
     std::filesystem::current_path(dir, failure);
     if (failure) {
@@ -360,7 +358,7 @@ void registerSystemCommands(Interpreter &interpreter) {
                                  .summary = "list files, as the system ls does",
                                  .arity = {.min = 0, .max = Arity::unlimited}},
                                 [](Interpreter &, Arguments args) {
-                                    return runShellCommand("ls " + getJoined(args));
+                                    return runShellCommand(getListFilesCommand(getJoined(args)));
                                 });
     interpreter.registerCommand(
         {.name = "pwd", .usage = "pwd", .summary = "the current directory", .arity = {}},

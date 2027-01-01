@@ -12,11 +12,10 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <random>
 #include <sstream>
 #include <string>
 #include <string_view>
-#include <sys/wait.h>
-#include <unistd.h>
 #include <utility>
 #include <vector>
 
@@ -134,50 +133,6 @@ BOOST_AUTO_TEST_CASE(warning_accepts_a_preassembled_message) {
     ktlog.configure("", false);
 }
 
-BOOST_AUTO_TEST_CASE(fatal_is_red_and_exits) {
-    TempLog log;
-    const std::string transcript = log.getStr();
-
-    int channel[2];
-    BOOST_REQUIRE_EQUAL(::pipe(channel), 0);
-
-    const pid_t pid = ::fork();
-    BOOST_REQUIRE(pid >= 0);
-    if (pid == 0) {
-        ::close(channel[0]);
-        ::dup2(channel[1], STDERR_FILENO);
-        ::close(channel[1]);
-        ktlog.configure(transcript, false);
-        ktlog.fatal("cannot open {}", "x.nodes");
-        std::fflush(nullptr);
-        ::_exit(EXIT_SUCCESS);
-    }
-
-    ::close(channel[1]);
-    std::string console;
-    char buffer[512];
-    ssize_t got = 0;
-    while ((got = ::read(channel[0], buffer, sizeof(buffer))) > 0) {
-        console.append(buffer, static_cast<std::size_t>(got));
-    }
-    ::close(channel[0]);
-
-    int status = 0;
-    ::waitpid(pid, &status, 0);
-    BOOST_REQUIRE(WIFEXITED(status));
-    BOOST_REQUIRE(WEXITSTATUS(status) != 0);
-
-    BOOST_TEST(console.find(red) != std::string::npos);
-    BOOST_TEST(console.find("fatal") != std::string::npos);
-    BOOST_TEST(console.find("cannot open x.nodes") != std::string::npos);
-
-    const std::string file = log.getContents();
-    BOOST_TEST(file.find("fatal: ") != std::string::npos);
-    BOOST_TEST(file.find("cannot open x.nodes") != std::string::npos);
-    BOOST_TEST(file.find('\033') == std::string::npos);
-    ktlog.configure("", false);
-}
-
 BOOST_AUTO_TEST_CASE(a_sink_receives_every_record_with_its_level_and_step) {
     CaptureCerr console;
     std::vector<std::pair<Logger::Level, std::string>> records;
@@ -200,18 +155,27 @@ BOOST_AUTO_TEST_CASE(a_sink_receives_every_record_with_its_level_and_step) {
     ktlog.beginStep("ktplace");
 }
 
-BOOST_AUTO_TEST_CASE(fatal_throws_instead_of_exiting_when_asked) {
-    CaptureCerr console;
+BOOST_AUTO_TEST_CASE(fatal_is_red_and_throws_instead_of_exiting_when_asked) {
+    TempLog log;
+    ktlog.configure(log.getStr(), false);
     ktlog.throwOnFatal(true);
     std::string thrown;
-    try {
-        ktlog.fatal("cannot open {}", "y.nodes");
-    } catch (const FatalError &e) {
-        thrown = e.what();
+    std::string console;
+    {
+        CaptureCerr cap;
+        try {
+            ktlog.fatal("cannot open {}", "y.nodes");
+        } catch (const FatalError &e) {
+            thrown = e.what();
+        }
+        console = cap.getStr();
     }
     ktlog.throwOnFatal(false);
+    ktlog.configure("", false);
     BOOST_TEST(thrown == "cannot open y.nodes");
-    BOOST_TEST(console.getStr().find("cannot open y.nodes") != std::string::npos);
+    BOOST_TEST(console ==
+               "[ktplace] " + std::string(red) + "fatal: " + reset + "cannot open y.nodes\n");
+    BOOST_TEST(log.getContents() == "[ktplace] fatal: cannot open y.nodes\n");
 }
 
 BOOST_AUTO_TEST_CASE(the_trace_log_holds_every_level_and_the_log_all_but_trace) {
@@ -224,9 +188,8 @@ BOOST_AUTO_TEST_CASE(the_trace_log_holds_every_level_and_the_log_all_but_trace) 
         ktlog.trace("a trace");
     }
     ktlog.configure("", false);
-    std::ifstream in(Logger::tracePathFor(log.getStr()));
     std::ostringstream trace;
-    trace << in.rdbuf();
+    trace << std::ifstream(Logger::tracePathFor(log.getStr())).rdbuf();
     std::filesystem::remove(Logger::tracePathFor(log.getStr()));
 
     BOOST_TEST(log.getContents() == "[ktplace] an echo\n[ktplace] warning: a warning\n");
@@ -285,7 +248,8 @@ BOOST_AUTO_TEST_CASE(parallelism_of_an_unrun_timer_is_zero_not_a_division) {
 
 BOOST_AUTO_TEST_CASE(command_history_persists_across_sessions) {
     const std::filesystem::path file =
-        std::filesystem::temp_directory_path() / ("ktplace_history_" + std::to_string(getpid()));
+        std::filesystem::temp_directory_path() /
+        ("ktplace_history_" + std::to_string(std::random_device()()));
     std::filesystem::remove(file);
     {
         CommandHistory history(file.string());
@@ -304,8 +268,9 @@ BOOST_AUTO_TEST_CASE(command_history_persists_across_sessions) {
 }
 
 BOOST_AUTO_TEST_CASE(command_history_keeps_only_the_newest_entries) {
-    const std::filesystem::path file = std::filesystem::temp_directory_path() /
-                                       ("ktplace_history_cap_" + std::to_string(getpid()));
+    const std::filesystem::path file =
+        std::filesystem::temp_directory_path() /
+        ("ktplace_history_cap_" + std::to_string(std::random_device()()));
     {
         std::ofstream out(file);
         for (std::size_t i = 0; i < CommandHistory::capacity + 5; ++i) {

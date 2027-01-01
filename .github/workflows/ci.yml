@@ -189,12 +189,13 @@ jobs:
           cmp out/ibm01-a/placed.pl out/ibm01-b/placed.pl
           diff -r out/ibm01-a/plots out/ibm01-b/plots
 
-      - name: Upload the smoke placement
+      - name: Upload the placements
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: smoke-placement
+          name: linux-placements
           path: |
+            out/ibm01-a/placed.pl
             out/adaptec1-a/placed.pl
             adaptec1-a.log
             evaluate.log
@@ -236,9 +237,86 @@ jobs:
             benchmark/bookshelf/ICCAD04/ibm01 -w out/gui > gui.log 2>&1 &
           window=$!
           for _ in $(seq 1 120); do
-            grep -qs 'Placement completed successfully' out/gui/ktplace.log && break
-            grep -qs 'fatal' out/gui/ktplace.log gui.log && break
+            grep -qs 'Placement completed successfully\|fatal' out/gui/ktplace.log && break
+            kill -0 "$window" || break
             sleep 1
           done
+          cat gui.log
           kill "$window"
           test "$(wc -l < out/gui/placed.pl)" -eq 12752
+
+  windows:
+    name: Windows / Build, tests and placement
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            diffutils
+            make
+            mingw-w64-ucrt-x86_64-boost
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-mesa
+
+      - name: Build ktplace with its window
+        run: |
+          g++ --version | head -1
+          make -j"$(nproc)" GUI=1
+
+      - name: Unit tests
+        run: make -j"$(nproc)" test
+
+      - name: GUI tests
+        run: make -j"$(nproc)" gui-test
+
+      - name: Place ibm01 and adaptec1
+        run: |
+          build/bin/ktplace benchmark/bookshelf/ICCAD04/ibm01 -w out/ibm01
+          build/bin/ktplace benchmark/bookshelf/ISPD_2005/adaptec1 -w out/adaptec1
+
+      - name: ktplace --gui places a design
+        # The runner has no graphics card, so Mesa draws the window in software.
+        env:
+          GALLIUM_DRIVER: llvmpipe
+        run: |
+          cp /ucrt64/bin/{opengl32,libgallium_wgl}.dll build/bin/
+          build/bin/ktplace --gui benchmark/bookshelf/ICCAD04/ibm01 -w out/gui > gui.log 2>&1 &
+          window=$!
+          for _ in $(seq 1 120); do
+            grep -qs 'Placement completed successfully\|fatal' out/gui/ktplace.log && break
+            kill -0 "$window" || break
+            sleep 1
+          done
+          cat gui.log
+          kill "$window"
+          cmp out/gui/placed.pl out/ibm01/placed.pl
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-placements
+          path: out/*/placed.pl
+          retention-days: 1
+
+  same-result:
+    name: Linux and Windows write the same placements
+    needs: [placement, windows]
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*-placements'
+
+      - run: |
+          cmp linux-placements/out/ibm01-a/placed.pl windows-placements/ibm01/placed.pl
+          cmp linux-placements/out/adaptec1-a/placed.pl windows-placements/adaptec1/placed.pl

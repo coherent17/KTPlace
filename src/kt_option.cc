@@ -53,6 +53,9 @@ bool kt_option::parse(int argc, char *argv[]) {
         return false;
     }
 
+    if (all.empty() && closeDesktopConsole()) {
+        mode = Mode::Gui;
+    }
     std::vector<std::string_view> args;
     for (const std::string_view arg : all) {
         if (arg == "--gui" || arg == "--shell") {

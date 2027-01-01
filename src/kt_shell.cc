@@ -6,6 +6,7 @@
 #include "tcl/kt_tclParser.h"
 #include "util/kt_commandHistory.h"
 #include "util/kt_log.h"
+#include "util/kt_platform.h"
 
 #include <algorithm>
 #include <charconv>
@@ -16,35 +17,12 @@
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <termios.h>
-#include <unistd.h>
 #include <utility>
 #include <vector>
 
 namespace ktplace {
 
 namespace {
-
-class RawTerminal {
-public:
-    RawTerminal() {
-        tcgetattr(STDIN_FILENO, &saved);
-        termios raw = saved;
-        raw.c_lflag &= ~static_cast<tcflag_t>(ICANON | ECHO | ISIG | IEXTEN);
-        raw.c_iflag &= ~static_cast<tcflag_t>(IXON | ICRNL);
-        raw.c_cc[VMIN] = 1;
-        raw.c_cc[VTIME] = 0;
-        tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw);
-    }
-    ~RawTerminal() {
-        tcsetattr(STDIN_FILENO, TCSAFLUSH, &saved);
-    }
-    RawTerminal(const RawTerminal &) = delete;
-    RawTerminal &operator=(const RawTerminal &) = delete;
-
-private:
-    termios saved{};
-};
 
 namespace key {
 constexpr char ctrlA = 1;
@@ -58,14 +36,6 @@ constexpr char escape = 27;
 constexpr char del = 127;
 }  // namespace key
 
-std::optional<char> readByte() {
-    char c = 0;
-    if (::read(STDIN_FILENO, &c, 1) != 1) {
-        return std::nullopt;
-    }
-    return c;
-}
-
 class LineEditor {
 public:
     LineEditor(std::string promptText, const std::vector<std::string> &entries)
@@ -74,7 +44,7 @@ public:
     std::optional<std::string> read() {
         const RawTerminal raw;
         redraw();
-        while (const std::optional<char> c = readByte()) {
+        while (const std::optional<char> c = RawTerminal::readByte()) {
             if (*c == '\r' || *c == '\n') {
                 return endLine("", line);
             }
@@ -135,8 +105,8 @@ private:
     }
 
     bool handleEscape() {
-        const std::optional<char> kind = readByte();
-        const std::optional<char> code = readByte();
+        const std::optional<char> kind = RawTerminal::readByte();
+        const std::optional<char> code = RawTerminal::readByte();
         if (!kind || !code) {
             return false;
         }
@@ -168,7 +138,7 @@ private:
     }
 
     void handleTildeSequence(char code) {
-        const std::optional<char> tilde = readByte();
+        const std::optional<char> tilde = RawTerminal::readByte();
         if (!tilde || *tilde != '~') {
             return;
         }
@@ -275,8 +245,7 @@ int runShell(const kt_option &options, std::istream &in) {
             evaluateAndReport(flow, "source {" + options.tclFile + "}") && startedCleanly;
     }
 
-    const bool interactive =
-        &in == &std::cin && isatty(STDIN_FILENO) != 0 && isatty(STDERR_FILENO) != 0;
+    const bool interactive = &in == &std::cin && RawTerminal::isAvailable();
     CommandHistory history;
     ktlog.echo("Tcl shell: help lists the commands, exit leaves; history in {}",
                history.getFile().empty() ? std::string("memory only") : history.getFile());

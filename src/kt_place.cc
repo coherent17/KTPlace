@@ -4,7 +4,9 @@
 
 #include "gui/kt_gui.h"
 #include "util/kt_log.h"
+#include "util/kt_platform.h"
 
+#include <cstdlib>
 #include <exception>
 #include <iostream>
 #include <utility>
@@ -12,6 +14,7 @@
 using namespace ktplace;
 
 int main(int argc, char *argv[]) try {
+    prepareConsole();
     kt_option options;
     if (!options.parse(argc, argv)) {
         return 0;
@@ -25,8 +28,9 @@ int main(int argc, char *argv[]) try {
             return runGui(options);
     }
     std::unreachable();
+} catch (const FatalError &) {
+    return EXIT_FAILURE;
 } catch (const std::exception &e) {
+    ktlog.throwOnFatal(false);
     ktlog.fatal("Error: {}", e.what());
-} catch (...) {
-    ktlog.fatal("Error: unknown exception");
 }

@@ -45,12 +45,12 @@ THIRD_PARTY_INCLUDES = " ".join(
 
 
 def sources():
-    """Every tracked first-party translation unit."""
+    """Every tracked first-party translation unit that builds on Linux."""
     out = subprocess.run(
         ["git", "ls-files", "src/*.cc", "src/*/*.cc", "src/*/*/*.cc"],
         capture_output=True, text=True, cwd=ROOT,
     )
-    return [f for f in out.stdout.split() if f.endswith(".cc")]
+    return [f for f in out.stdout.split() if not f.endswith("Windows.cc")]
 
 
 def main():

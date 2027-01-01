@@ -11,7 +11,7 @@
   <a href="https://github.com/coherent17/KTPlace/releases"><img src="https://img.shields.io/github/v/release/coherent17/KTPlace" alt="Release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/C%2B%2B-23-00599C.svg" alt="C++23">
-  <img src="https://img.shields.io/badge/platform-Linux-lightgrey.svg" alt="Linux">
+  <img src="https://img.shields.io/badge/platform-Linux%20%7C%20Windows-lightgrey.svg" alt="Linux and Windows">
 </p>
 
 <p align="center">
@@ -38,13 +38,15 @@ placement. KT stands for *know thyself*: nothing in it is a black box.
 - **Explained.** Every algorithm is written from its paper, in readable C++, and the
   [guides](docs/README.md) explain each one from basic calculus up.
 - **Visible.** Watch a run in the window, or afterwards as a GIF.
-- **Reproducible.** The same input gives a byte-identical placement with any number of threads.
+- **Reproducible.** The same input gives a byte-identical placement with any number of threads, on Linux
+  and on Windows.
 - **Complete.** Movable macros, cells of several rows, fence regions, Bookshelf and LEF/DEF input, and a
   legality check that is independent of the placers.
 
 ## Quick start
 
-With g++ 13 or newer and GNU make (nothing else has to be installed):
+With g++ 13 or newer and GNU make (nothing else has to be installed), on Linux or in the UCRT64 shell of
+[MSYS2](https://www.msys2.org) on Windows (`pacman -S make mingw-w64-ucrt-x86_64-gcc`):
 
 ```sh
 git clone --recurse-submodules https://github.com/coherent17/KTPlace.git
@@ -190,16 +192,18 @@ SimPL then place the other cells again around them.
 
 ## Releases
 
-Each [release](https://github.com/coherent17/KTPlace/releases) has three programs for x86-64 Linux:
+Each [release](https://github.com/coherent17/KTPlace/releases) has these programs for x86-64, each with
+ibm01 to try it on:
 
 | file | runs on | has the window |
 | --- | --- | --- |
-| `…-linux-x86_64-static.tar.gz` | any Linux | no |
-| `…-linux-x86_64.tar.gz` | Ubuntu 24.04 or newer (glibc 2.38) | no |
+| `…-windows-x86_64.zip` | Windows 10 or newer | yes; a double click on `ktplace.exe` opens it |
 | `….AppImage` | Ubuntu 24.04, Debian 13, Fedora 39 or newer | yes; opens it when started without arguments |
+| `…-linux-x86_64.tar.gz` | the same | yes, with `ktplace --gui` |
+| `…-linux-x86_64-static.tar.gz` | any Linux | no |
 
 Unpack a tarball and `source` its `ktplace.sh`. Make the AppImage executable and start it; on a system
-without FUSE, set `APPIMAGE_EXTRACT_AND_RUN=1`.
+without FUSE, set `APPIMAGE_EXTRACT_AND_RUN=1`. `make release` builds the files for the system it runs on.
 
 ## Contributing
 
