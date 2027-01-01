@@ -20,7 +20,7 @@ constexpr double rowHeight = 10.0;
 void addRows(ktDM &db, int count, double width) {
     for (int r = 0; r < count; ++r) {
         const std::size_t row = db.addRow(r * rowHeight, rowHeight, 1.0, 1.0);
-        (void)db.addSubrow(row, 0.0, width);
+        db.addSubrow(row, 0.0, width);
     }
 }
 
@@ -32,7 +32,7 @@ std::size_t addCell(ktDM &db, const std::string &name, double width, const Point
 
 void addCells(ktDM &db, const std::string &prefix, int count, const Point &position) {
     for (int i = 0; i < count; ++i) {
-        (void)addCell(db, prefix + std::to_string(i), 1.0, position);
+        addCell(db, prefix + std::to_string(i), 1.0, position);
     }
 }
 
@@ -116,7 +116,7 @@ BOOST_AUTO_TEST_CASE(every_cell_ends_on_its_side_of_a_fence) {
     addCells(db, "o", 20, Point(30.0, 30.0));
     ConstraintMgr fences;
     const int region = fences.addRegion("f0", {Point(20.0, 20.0), Point(50.0, 60.0)});
-    (void)fences.assignByPrefix(region, "m", db.getGraph());
+    fences.assignByPrefix(region, "m", db.getGraph());
     db.setConstraints(std::move(fences));
     legalize(db);
     BOOST_TEST(db.getDefects().empty());

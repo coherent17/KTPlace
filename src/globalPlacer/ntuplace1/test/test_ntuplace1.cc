@@ -23,7 +23,7 @@ constexpr double rowWidth = 100.0;
 void addRows(ktDM &db) {
     for (int r = 0; r < rowCount; ++r) {
         const std::size_t row = db.addRow(r * rowHeight, rowHeight, 1.0, 1.0);
-        (void)db.addSubrow(row, 0.0, rowWidth);
+        db.addSubrow(row, 0.0, rowWidth);
     }
 }
 
@@ -43,9 +43,9 @@ std::vector<std::size_t> addCells(ktDM &db, const std::string &prefix, int n) {
 }
 
 void addNet(ktDM &db, const std::string &net, const std::vector<std::string> &cells) {
-    (void)db.addNet(net);
+    db.addNet(net);
     for (const std::string &c : cells) {
-        (void)db.addPin(c, net, Point(0.0, 0.0), true);
+        db.addPin(c, net, Point(0.0, 0.0));
     }
 }
 
@@ -193,7 +193,7 @@ BOOST_AUTO_TEST_CASE(fenced_cells_are_placed_in_their_region_and_others_kept_out
     {
         ConstraintMgr mgr;
         const int id = mgr.addRegion("f0", {Point(fx0, fy0), Point(fx1, fy1)});
-        (void)mgr.assignByPrefix(id, "m", db.getGraph());
+        mgr.assignByPrefix(id, "m", db.getGraph());
         db.setConstraints(std::move(mgr));
     }
 
@@ -213,7 +213,7 @@ BOOST_AUTO_TEST_CASE(fenced_cells_are_placed_in_their_region_and_others_kept_out
 BOOST_AUTO_TEST_CASE(frame_hook_sees_every_cut_and_does_not_change_the_placement) {
     ktDM db;
     addRows(db);
-    (void)addCells(db, "c", 40);
+    addCells(db, "c", 40);
     for (int i = 0; i + 1 < 40; ++i) {
         addNet(db, "n" + std::to_string(i), {"c" + std::to_string(i), "c" + std::to_string(i + 1)});
     }

@@ -1,53 +1,56 @@
 #define BOOST_TEST_MODULE ktplace_io
 #define BOOST_TEST_DYN_LINK
+#include "datamodel/kt_dm.h"
 #include "datamodel/kt_graph.h"
-#include "io/kt_bookshelfReader.h"
-#include "io/kt_lefDefReader.h"
+#include "geometry/kt_geometry.h"
+#include "io/kt_inputReader.h"
 
 #include <boost/test/unit_test.hpp>
 #include <filesystem>
 #include <fstream>
-#include <string>
+#include <memory>
+#include <stdexcept>
+#include <string_view>
 
 using namespace ktplace;
 namespace fs = std::filesystem;
 
 namespace {
 
-class ScratchDir {
+class DesignDir {
 public:
-    explicit ScratchDir(const std::string &tag) {
-        static int counter = 0;
-        path =
-            fs::temp_directory_path() / ("ktplace_test_" + tag + "_" + std::to_string(++counter));
+    explicit DesignDir(std::string_view name) : path(fs::temp_directory_path() / name) {
+        fs::remove_all(path);
         fs::create_directories(path);
     }
-    ~ScratchDir() {
-        std::error_code ec;
-        fs::remove_all(path, ec);
+    ~DesignDir() {
+        fs::remove_all(path);
     }
-    ScratchDir(const ScratchDir &) = delete;
-    ScratchDir &operator=(const ScratchDir &) = delete;
+    DesignDir(const DesignDir &) = delete;
+    DesignDir &operator=(const DesignDir &) = delete;
 
-    [[nodiscard]] std::string getStr() const {
-        return path.string();
-    }
-    [[nodiscard]] fs::path getFile(const std::string &name) const {
-        return path / name;
+    void write(std::string_view file, std::string_view text) const {
+        std::ofstream(path / file) << text;
     }
 
-    void write(const std::string &name, const std::string &content) const {
-        fs::create_directories(getFile(name).parent_path());
-        std::ofstream out(getFile(name));
-        BOOST_REQUIRE(out.is_open());
-        out << content;
+    [[nodiscard]] const InputFormat *getFormat() const {
+        return getInputFormat(path);
+    }
+    [[nodiscard]] std::unique_ptr<ktDM> read() const {
+        BOOST_REQUIRE(getFormat() != nullptr);
+        return getFormat()->read(path);
     }
 
 private:
     fs::path path;
 };
 
-constexpr const char *nodes = R"(UCLA nodes 1.0
+const Vertex &getCell(const ktDM &db, std::string_view name) {
+    return db.getGraph().getCell(db.getCellId(name));
+}
+
+constexpr std::string_view nodes = R"(UCLA nodes 1.0
+# Created : by hand
 
 NumNodes : 3
 NumTerminals : 1
@@ -57,41 +60,24 @@ NumTerminals : 1
 	pad0	1.0	2.0	terminal
 )";
 
-constexpr const char *nets = R"(UCLA nets 1.0
+constexpr std::string_view nets = R"(UCLA nets 1.0
 
-NumNets : 1
-NumPins : 3
+NumNets : 2
+NumPins : 5
 
 NetDegree : 3	n0
-	c0 I	: 0.0	0.0
+	c0 I	: 0.25	-0.5
 	c1 O	: 0.0	0.0
-	pad0 I	: 0.0	0.0
+	pad0 I
+NetDegree : 2
+	c0 I	: 0.0	0.0
+	ghost O	: 0.0	0.0
 )";
 
-constexpr const char *pl = R"(UCLA pl 1.0
-
-c0	0.0	0.0 : N
-c1	4.0	0.0 : N
-pad0	0.0	0.0 : N /FIXED
-)";
-
-constexpr const char *scl = R"(UCLA scl 1.0
-
-NumRows : 1
-
-CoreRow Horizontal
-  Coordinate   :  0
-  Height       :  2
-  Sitewidth    :  1
-  Sitespacing  :  1
-  SubrowOrigin :  0 NumSites :  10
-End
-)";
-
-constexpr const char *techLef = R"(VERSION 5.8 ;
-UNITS
-  DATABASE MICRONS 1000 ;
-END UNITS
+constexpr std::string_view techLef = R"(VERSION 5.8 ;
+PROPERTYDEFINITIONS
+  MACRO LEF57_EDGETYPE STRING ;
+END PROPERTYDEFINITIONS
 SITE core
   CLASS CORE ;
   SIZE 0.100 BY 0.900 ;
@@ -99,165 +85,40 @@ END core
 END LIBRARY
 )";
 
-constexpr const char *cellsLef = R"(VERSION 5.8 ;
+constexpr std::string_view cellsLef = R"(VERSION 5.8 ;
 MACRO NSTD
   CLASS CORE ;
   SIZE 0.200 BY 0.900 ;
+  SITE core ;
   PIN A
     DIRECTION INPUT ;
     PORT
-      RECT 0.000 0.000 0.050 0.100 ;
+      RECT 0.050 0.300 0.100 0.400 ;
     END
   END A
+  OBS
+    RECT 0.000 0.000 0.200 0.900 ;
+  END
 END NSTD
-MACRO MACRO1
+MACRO RAM
   CLASS BLOCK ;
   SIZE 10.000 BY 20.000 ;
-  PIN A
-    DIRECTION INPUT ;
-    PORT
-      RECT 0.000 0.000 0.100 0.100 ;
-    END
-  END A
-END MACRO1
+END RAM
 END LIBRARY
 )";
 
-constexpr const char *floorplanDef = R"(VERSION 5.8 ;
+constexpr std::string_view floorplanDef = R"(VERSION 5.8 ;
 UNITS DISTANCE MICRONS 1000 ;
 DIEAREA ( 0 0 ) ( 10000 20000 ) ;
-ROW row0 core 0 0 N DO 10 BY 1 STEP 100 0 ;
-COMPONENTS 2 ;
-	- u1 NSTD + PLACED ( 1000 2000 ) N ;
-	- m1 MACRO1 + FIXED ( 5000 5000 ) N ;
-END COMPONENTS
-PINS 1 ;
-	- p1 + NET n0 + PLACED ( 0 0 ) N ;
-END PINS
-NETS 1 ;
-	- n0 ( u1 A ) ( PIN p1 ) ;
-END NETS
-END DESIGN
-)";
-
-}  // namespace
-
-BOOST_AUTO_TEST_SUITE(Bookshelf)
-
-BOOST_AUTO_TEST_CASE(reads_a_minimal_design_from_a_directory) {
-    const ScratchDir dir("bs_dir");
-    dir.write("tiny/tiny.nodes", nodes);
-    dir.write("tiny/tiny.nets", nets);
-    dir.write("tiny/tiny.pl", pl);
-    dir.write("tiny/tiny.scl", scl);
-
-    BookshelfReader adapter;
-    BOOST_REQUIRE(adapter.readFromDirectory(dir.getFile("tiny").string()));
-
-    ktDM &db = adapter.getDM();
-    BOOST_TEST(db.getNumCells() == 3);
-    BOOST_TEST(db.getNumTerminals() == 1);
-    BOOST_TEST(db.getNumNets() == 1);
-    BOOST_TEST(db.getNumPins() == 3);
-    BOOST_TEST(db.getNumRows() == 1);
-    BOOST_TEST(db.hasCell("c0"));
-    BOOST_TEST(db.hasCell("pad0"));
-}
-
-BOOST_AUTO_TEST_CASE(reads_cell_geometry_and_terminal_flag) {
-    const ScratchDir dir("bs_geom");
-    dir.write("tiny/tiny.nodes", nodes);
-    dir.write("tiny/tiny.nets", nets);
-
-    BookshelfReader adapter;
-    BOOST_REQUIRE(adapter.readFromFiles(dir.getFile("tiny/tiny.nodes").string(),
-                                        dir.getFile("tiny/tiny.nets").string()));
-
-    ktDM &db = adapter.getDM();
-    const Graph &g = db.getGraph();
-    const Vertex &c1 = g.getCell(db.getCellId("c1"));
-    BOOST_TEST(c1.width == 3.0);
-    BOOST_TEST(c1.height == 2.0);
-    BOOST_TEST(!c1.isTerminal);
-    BOOST_TEST(g.getCell(db.getCellId("pad0")).isTerminal);
-}
-
-BOOST_AUTO_TEST_CASE(placement_file_marks_pads_fixed) {
-    const ScratchDir dir("bs_fixed");
-    dir.write("tiny/tiny.nodes", nodes);
-    dir.write("tiny/tiny.nets", nets);
-    dir.write("tiny/tiny.pl", pl);
-
-    BookshelfReader adapter;
-    BOOST_REQUIRE(adapter.readFromFiles(dir.getFile("tiny/tiny.nodes").string(),
-                                        dir.getFile("tiny/tiny.nets").string(),
-                                        dir.getFile("tiny/tiny.pl").string()));
-
-    ktDM &db = adapter.getDM();
-    BOOST_TEST(db.getGraph().getCell(db.getCellId("pad0")).isFixed);
-    BOOST_TEST(!db.getGraph().getCell(db.getCellId("c0")).isFixed);
-}
-
-BOOST_AUTO_TEST_CASE(terminals_are_fixed_even_without_a_pl_file) {
-    const ScratchDir dir("bs_term");
-    dir.write("tiny/tiny.nodes", nodes);
-    dir.write("tiny/tiny.nets", nets);
-
-    BookshelfReader adapter;
-    BOOST_REQUIRE(adapter.readFromFiles(dir.getFile("tiny/tiny.nodes").string(),
-                                        dir.getFile("tiny/tiny.nets").string()));
-
-    ktDM &db = adapter.getDM();
-    BOOST_TEST(db.getGraph().getCell(db.getCellId("pad0")).isFixed);
-    BOOST_TEST(!db.getGraph().getCell(db.getCellId("c0")).isFixed);
-}
-
-BOOST_AUTO_TEST_CASE(reads_row_structure) {
-    const ScratchDir dir("bs_rows");
-    dir.write("tiny/tiny.nodes", nodes);
-    dir.write("tiny/tiny.nets", nets);
-    dir.write("tiny/tiny.scl", scl);
-
-    BookshelfReader adapter;
-    BOOST_REQUIRE(adapter.readFromFiles(dir.getFile("tiny/tiny.nodes").string(),
-                                        dir.getFile("tiny/tiny.nets").string(), "",
-                                        dir.getFile("tiny/tiny.scl").string()));
-
-    BOOST_TEST(adapter.getDM().getNumRows() == 1);
-}
-
-BOOST_AUTO_TEST_CASE(fails_cleanly_on_a_missing_directory) {
-    BookshelfReader adapter;
-    BOOST_TEST(!adapter.readFromDirectory("/nonexistent/ktplace/path"));
-}
-
-BOOST_AUTO_TEST_SUITE_END()
-
-BOOST_AUTO_TEST_SUITE(LefDef)
-
-BOOST_AUTO_TEST_CASE(reads_macros_cells_pads_and_nets) {
-    const ScratchDir dir("ld_basic");
-    dir.write("tech.lef", techLef);
-    dir.write("cells.lef", cellsLef);
-    dir.write("floorplan.def", floorplanDef);
-
-    LefDefReader adapter;
-    BOOST_REQUIRE(adapter.readFromDirectory(dir.getStr()));
-
-    ktDM &db = adapter.getDM();
-    BOOST_TEST(db.getNumCells() == 3);
-    BOOST_TEST(db.getNumTerminals() == 1);
-    BOOST_TEST(db.getNumNets() == 1);
-    BOOST_TEST(db.hasCell("m1"));
-    BOOST_TEST(db.hasCell("u1"));
-}
-
-constexpr const char *shapedPinsDef = R"(VERSION 5.8 ;
-UNITS DISTANCE MICRONS 1000 ;
-DIEAREA ( 0 0 ) ( 10000 20000 ) ;
-ROW row0 core 0 0 N DO 10 BY 1 STEP 100 0 ;
-COMPONENTS 1 ;
-	- u1 NSTD + PLACED ( 1000 2000 ) N ;
+ROW row0 core 100 900 N DO 10 BY 1 STEP 100 0 ;
+REGIONS 1 ;
+	- fence ( 0 0 ) ( 3000 4000 ) + TYPE FENCE ;
+END REGIONS
+COMPONENTS 3 ;
+	- top/u[1] NSTD + PLACED ( 1000 2000 ) N ;
+	- top/u[2] NSTD
+	  + UNPLACED ;
+	- m1 RAM + FIXED ( 5000 5000 ) N ;
 END COMPONENTS
 PINS 2 ;
 	- east + NET n0
@@ -268,119 +129,156 @@ PINS 2 ;
 	  + LAYER metal3 ( 0 0 ) ( 510 100 ) ;
 END PINS
 NETS 1 ;
-	- n0 ( u1 A ) ( PIN east ) ( PIN south ) ;
+	- n0 ( top/u[1] A ) ( PIN south )
+	  + ROUTED metal1 ( 100 200 ) ( 300 200 ) ;
 END NETS
+GROUPS 1 ;
+	- g top/* m1 + REGION fence ;
+END GROUPS
 END DESIGN
 )";
 
-BOOST_AUTO_TEST_CASE(an_io_pin_takes_its_oriented_layer_shape) {
-    const ScratchDir dir("ld_pin_shape");
+std::unique_ptr<ktDM> readFloorplan() {
+    const DesignDir dir("ktplace_lefdef");
     dir.write("tech.lef", techLef);
     dir.write("cells.lef", cellsLef);
-    dir.write("floorplan.def", shapedPinsDef);
+    dir.write("floorplan.def", floorplanDef);
+    BOOST_TEST(dir.getFormat()->name == "lefdef");
+    return dir.read();
+}
 
-    LefDefReader adapter;
-    BOOST_REQUIRE(adapter.readFromDirectory(dir.getStr()));
-    const ktDM &db = adapter.getDM();
+}  // namespace
 
-    const Vertex &east = db.getGraph().getCell(db.getCellId("east"));
+BOOST_AUTO_TEST_SUITE(Bookshelf)
+
+BOOST_AUTO_TEST_CASE(reads_cells_nets_positions_and_rows) {
+    const DesignDir dir("ktplace_bookshelf");
+    dir.write("ktplace_bookshelf.nodes", nodes);
+    dir.write("ktplace_bookshelf.nets", nets);
+    dir.write("ktplace_bookshelf.wts", "UCLA wts 1.0\n\tn0 2.5\n");
+    dir.write("ktplace_bookshelf.pl", R"(UCLA pl 1.0
+
+c0	0.0	0.0 : N
+c1	4.0	6.0 : N /FIXED
+pad0	-5.0	0.0 : N
+)");
+    dir.write("ktplace_bookshelf.scl", R"(UCLA scl 1.0
+NumRows : 1
+CoreRow Horizontal
+  Coordinate   :  4
+  Height       :  2
+  SubrowOrigin :  1 NumSites :  10
+  SubrowOrigin :  20 Numsites :  0
+End
+)");
+    BOOST_TEST(dir.getFormat()->name == "bookshelf");
+    const std::unique_ptr<ktDM> db = dir.read();
+
+    BOOST_TEST(db->getNumCells() == 3);
+    BOOST_TEST(db->getNumTerminals() == 1);
+    BOOST_TEST(getCell(*db, "c1").width == 3.0);
+    BOOST_TEST(getCell(*db, "c1").position.y == 6.0);
+    BOOST_TEST(getCell(*db, "c1").isFixed);
+    BOOST_TEST(!getCell(*db, "c0").isFixed);
+    BOOST_TEST(getCell(*db, "pad0").isFixed);
+
+    const Graph &graph = db->getGraph();
+    BOOST_TEST(graph.getNumNets() == 2);
+    BOOST_TEST(graph.getNet(0).weight == 2.5);
+    BOOST_TEST(graph.getNet(1).name == "n1");
+    BOOST_TEST(graph.getNetPins(0).size() == 3);
+    BOOST_TEST(graph.getNetPins(0)[0].offset.x == 0.75);
+    BOOST_TEST(graph.getNetPins(0)[0].offset.y == 0.5);
+    BOOST_TEST(graph.getNetPins(0)[2].offset.y == 1.0);
+    BOOST_TEST(graph.getNetPins(1).size() == 1);
+
+    BOOST_TEST_REQUIRE(db->getNumRows() == 1);
+    BOOST_TEST(db->getRows()[0].coordinate == 4.0);
+    BOOST_TEST(db->getRows()[0].getPitch() == 1.0);
+    BOOST_TEST(db->getRows()[0].subrows.size() == 1);
+    BOOST_TEST(db->getRows()[0].getXhi() == 11.0);
+}
+
+BOOST_AUTO_TEST_CASE(a_pad_without_a_size_is_a_point) {
+    const DesignDir dir("ktplace_pads");
+    dir.write("ktplace_pads.nodes", "NumTerminals : 1\nc0 1 2 : Y X\npad terminal\n");
+    dir.write("ktplace_pads.nets", "NetDegree : 2 n0\nc0 I : 0 0\npad I : 0 450\n");
+    const std::unique_ptr<ktDM> db = dir.read();
+    BOOST_TEST(getCell(*db, "pad").isTerminal);
+    BOOST_TEST(getCell(*db, "pad").getArea() == 0.0);
+    BOOST_TEST(!getCell(*db, "c0").isTerminal);
+    BOOST_TEST(db->getGraph().getNetPins(0)[1].offset.y == 450.0);
+}
+
+BOOST_AUTO_TEST_CASE(a_missing_or_damaged_file_is_an_error) {
+    const DesignDir dir("ktplace_broken");
+    BOOST_TEST(dir.getFormat() == nullptr);
+    dir.write("ktplace_broken.nodes", nodes);
+    BOOST_CHECK_THROW((void)dir.read(), std::runtime_error);
+    dir.write("ktplace_broken.nets", "NetDegree : 1 n0\n\tc0 I : 1.5 wide\n");
+    BOOST_CHECK_EXCEPTION(
+        (void)dir.read(), std::runtime_error, [](const std::runtime_error &error) {
+            return std::string_view(error.what()).contains("\"wide\" is not a number");
+        });
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+BOOST_AUTO_TEST_SUITE(LefDef)
+
+BOOST_AUTO_TEST_CASE(reads_components_pins_nets_rows_and_fences) {
+    const std::unique_ptr<ktDM> db = readFloorplan();
+
+    BOOST_TEST(db->getNumCells() == 5);
+    BOOST_TEST(getCell(*db, "top/u[1]").width == 200.0);
+    BOOST_TEST(getCell(*db, "top/u[1]").height == 900.0);
+    BOOST_TEST(getCell(*db, "top/u[1]").position.y == 2000.0);
+    BOOST_TEST(!getCell(*db, "top/u[1]").isFixed);
+    BOOST_TEST(getCell(*db, "m1").width == 10000.0);
+    BOOST_TEST(getCell(*db, "m1").isFixed);
+
+    BOOST_TEST(db->getDie().getDieArea().upperRight.y == 20000.0);
+    BOOST_TEST_REQUIRE(db->getNumRows() == 1);
+    BOOST_TEST(db->getRows()[0].coordinate == 900.0);
+    BOOST_TEST(db->getRows()[0].height == 900.0);
+    BOOST_TEST(db->getRows()[0].getXlo() == 100.0);
+    BOOST_TEST(db->getRows()[0].getXhi() == 1100.0);
+
+    BOOST_TEST(db->getConstraints().getNumRegions() == 1);
+    BOOST_TEST(getCell(*db, "top/u[2]").regionId == 0);
+    BOOST_TEST(getCell(*db, "m1").regionId == 0);
+    BOOST_TEST(getCell(*db, "east").regionId == noRegion);
+
+    const Graph &graph = db->getGraph();
+    BOOST_TEST_REQUIRE(graph.getNumPins() == 2);
+    BOOST_TEST(graph.getPin(0).offset.x == 50.0);
+    BOOST_TEST(graph.getPin(0).offset.y == 300.0);
+}
+
+BOOST_AUTO_TEST_CASE(an_io_pin_takes_its_oriented_layer_shape) {
+    const std::unique_ptr<ktDM> db = readFloorplan();
+
+    const Vertex &east = getCell(*db, "east");
     BOOST_TEST(east.isIoPin);
+    BOOST_TEST(east.isTerminal);
     BOOST_TEST(east.width == 510.0);
     BOOST_TEST(east.height == 100.0);
     BOOST_TEST(east.position.x == 9490.0);
     BOOST_TEST(east.position.y == 300.0);
 
-    const std::size_t southId = db.getCellId("south");
-    const Vertex &south = db.getGraph().getCell(southId);
+    const Vertex &south = getCell(*db, "south");
     BOOST_TEST(south.width == 510.0);
-    BOOST_TEST(south.height == 100.0);
     BOOST_TEST(south.position.x == 3490.0);
     BOOST_TEST(south.position.y == 500.0);
-    const Pin &pin = db.getGraph().getPin(db.getGraph().getCellPins(southId).front());
+    const Pin &pin = db->getGraph().getPin(1);
     BOOST_TEST(south.position.x + pin.offset.x == 4000.0);
     BOOST_TEST(south.position.y + pin.offset.y == 600.0);
 }
 
-BOOST_AUTO_TEST_CASE(scales_lef_microns_by_the_def_units) {
-    const ScratchDir dir("ld_units");
-    dir.write("tech.lef", techLef);
-    dir.write("cells.lef", cellsLef);
-    dir.write("floorplan.def", floorplanDef);
-
-    LefDefReader adapter;
-    BOOST_REQUIRE(adapter.readFromDirectory(dir.getStr()));
-
-    ktDM &db = adapter.getDM();
-    const Graph &g = db.getGraph();
-    const Vertex &macro = g.getCell(db.getCellId("m1"));
-    BOOST_TEST(macro.width == 10000.0);
-    BOOST_TEST(macro.height == 20000.0);
-    const Vertex &std = g.getCell(db.getCellId("u1"));
-    BOOST_TEST(std.width == 200.0);
-    BOOST_TEST(std.height == 900.0);
-}
-
-BOOST_AUTO_TEST_CASE(keeps_macro_and_placed_component_coordinates) {
-    const ScratchDir dir("ld_pos");
-    dir.write("tech.lef", techLef);
-    dir.write("cells.lef", cellsLef);
-    dir.write("floorplan.def", floorplanDef);
-
-    LefDefReader adapter;
-    BOOST_REQUIRE(adapter.readFromDirectory(dir.getStr()));
-
-    ktDM &db = adapter.getDM();
-    const auto [mx, my] = db.getCellPosition("m1");
-    BOOST_TEST(mx == 5000.0);
-    BOOST_TEST(my == 5000.0);
-    BOOST_TEST(db.getGraph().getCell(db.getCellId("m1")).isFixed);
-
-    const auto [ux, uy] = db.getCellPosition("u1");
-    BOOST_TEST(ux == 1000.0);
-    BOOST_TEST(uy == 2000.0);
-    BOOST_TEST(!db.getGraph().getCell(db.getCellId("u1")).isFixed);
-}
-
-BOOST_AUTO_TEST_CASE(reads_die_area_and_rows) {
-    const ScratchDir dir("ld_die");
-    dir.write("tech.lef", techLef);
-    dir.write("cells.lef", cellsLef);
-    dir.write("floorplan.def", floorplanDef);
-
-    LefDefReader adapter;
-    BOOST_REQUIRE(adapter.readFromDirectory(dir.getStr()));
-
-    ktDM &db = adapter.getDM();
-    const BBox &die = db.getDie().getDieArea();
-    BOOST_TEST(die.lowerLeft.x == 0.0);
-    BOOST_TEST(die.lowerLeft.y == 0.0);
-    BOOST_TEST(die.upperRight.x == 10000.0);
-    BOOST_TEST(die.upperRight.y == 20000.0);
-    BOOST_TEST(db.getNumRows() == 1);
-}
-
-BOOST_AUTO_TEST_CASE(renames_def_components_containing_slashes) {
-    const ScratchDir dir("ld_sanitize");
-    dir.write("tech.lef", techLef);
-    dir.write("cells.lef", cellsLef);
-    dir.write("floorplan.def", R"(VERSION 5.8 ;
-UNITS DISTANCE MICRONS 1000 ;
-COMPONENTS 1 ;
-	- u/1 NSTD + PLACED ( 0 0 ) N ;
-END COMPONENTS
-END DESIGN
-)");
-
-    LefDefReader adapter;
-    BOOST_REQUIRE(adapter.readFromDirectory(dir.getStr()));
-    BOOST_TEST(adapter.getDM().hasCell("u_1"));
-}
-
-BOOST_AUTO_TEST_CASE(fails_cleanly_without_a_def_file) {
-    const ScratchDir dir("ld_empty");
-    dir.write("tech.lef", techLef);
-    LefDefReader adapter;
-    BOOST_TEST(!adapter.readFromDirectory(dir.getStr()));
+BOOST_AUTO_TEST_CASE(a_component_needs_its_macro) {
+    const DesignDir dir("ktplace_nolef");
+    dir.write("floorplan.def", "UNITS DISTANCE MICRONS 1000 ;\nCOMPONENTS 1 ;\n- u1 NSTD ;\n");
+    BOOST_CHECK_THROW((void)dir.read(), std::runtime_error);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

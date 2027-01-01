@@ -1,18 +1,22 @@
 #include "io/kt_lefDefReader.h"
 
+#include "datamodel/kt_constraintMgr.h"
+#include "datamodel/kt_dm.h"
+#include "datamodel/kt_graph.h"
 #include "geometry/kt_geometry.h"
-#include "util/kt_gzipFile.h"
+#include "io/kt_inputReader.h"
 #include "util/kt_log.h"
-#include "util/kt_scopedTimer.h"
 
 #include <algorithm>
-#include <array>
-#include <cctype>
 #include <cstddef>
 #include <filesystem>
-#include <istream>
+#include <format>
+#include <functional>
+#include <iterator>
+#include <memory>
+#include <oneapi/tbb/parallel_invoke.h>
 #include <optional>
-#include <sstream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -23,823 +27,387 @@ namespace ktplace {
 
 namespace {
 
-bool tryDouble(const std::string &s, double &out) {
-    try {
-        std::size_t used = 0;
-        out = std::stod(s, &used);
-        return used > 0;
-    } catch (const std::exception &) {
-        return false;
+namespace fs = std::filesystem;
+
+struct NameHash {
+    using is_transparent = void;
+    [[nodiscard]] std::size_t operator()(std::string_view name) const noexcept {
+        return std::hash<std::string_view>{}(name);
     }
+};
+
+template <typename Value>
+using ByName = std::unordered_map<std::string, Value, NameHash, std::equal_to<>>;
+
+struct Macro {
+    double width = 0.0;
+    double height = 0.0;
+    ByName<Point> pins;
+};
+
+struct Library {
+    ByName<Macro> sites;
+    ByName<Macro> macros;
+};
+
+std::vector<fs::path> getFiles(const fs::path &directory, std::string_view extension) {
+    std::vector<fs::path> files;
+    for (const fs::directory_entry &entry : fs::directory_iterator(directory)) {
+        const std::string name = entry.path().filename().string();
+        if (name.ends_with(extension) || name.ends_with(std::format("{}.gz", extension))) {
+            files.push_back(entry.path());
+        }
+    }
+    std::ranges::stable_sort(files);
+    return files;
 }
 
-Point getOriented(const Point &p, const std::string &orient) {
-    const auto [x, y] = p;
-    if (orient == "S") {
-        return Point(-x, -y);
+fs::path getDefFile(const fs::path &directory) {
+    const std::vector<fs::path> files = getFiles(directory, ".def");
+    const auto floorplan = std::ranges::find_if(files, [](const fs::path &file) {
+        return file.filename().string().contains("floorplan");
+    });
+    return floorplan == files.end() ? files.front() : *floorplan;
+}
+
+void readLef(const fs::path &file, Library &library) {
+    const std::string text = readText(file).value();
+    std::string_view blockName;
+    Macro *block = nullptr;
+    Point *pin = nullptr;
+    forEachEntry(text, '\n', [&](std::string_view line) {
+        const std::string_view key = takeWord(line);
+        const std::string_view value = takeWord(line);
+        if ((key == "MACRO" || key == "SITE") && takeWord(line).empty()) {
+            ByName<Macro> &blocks = key == "MACRO" ? library.macros : library.sites;
+            block = &blocks[std::string(value)];
+            blockName = value;
+            pin = nullptr;
+        } else if (block == nullptr) {
+            return;
+        } else if (key == "SIZE") {
+            block->width = getNumber(value);
+            takeWord(line);
+            block->height = getNumber(takeWord(line));
+        } else if (key == "PIN") {
+            pin = &block->pins[std::string(value)];
+        } else if (key == "RECT" && pin != nullptr) {
+            *pin = Point(getNumber(value), getNumber(takeWord(line)));
+        } else if (key == "END" && !value.empty()) {
+            if (pin == nullptr && value == blockName) {
+                block = nullptr;
+            }
+            pin = nullptr;
+        }
+    });
+}
+
+const Macro &getNamed(const ByName<Macro> &macros, std::string_view name) {
+    const auto found = macros.find(name);
+    if (found == macros.end()) {
+        throw std::runtime_error(std::format("no LEF file defines {}", name));
     }
-    if (orient == "W") {
-        return Point(-y, x);
+    return found->second;
+}
+
+std::string_view takeSection(std::string_view &text, std::string_view name) {
+    const std::size_t length = std::min(text.find(std::format("\nEND {}", name)), text.size());
+    const std::string_view section = text.substr(0, length);
+    text.remove_prefix(length);
+    return section;
+}
+
+std::optional<Point> takePoint(std::string_view &text) {
+    takeUntil(text, '(');
+    if (text.empty()) {
+        return std::nullopt;
     }
-    if (orient == "E") {
-        return Point(y, -x);
-    }
-    if (orient == "FN") {
-        return Point(-x, y);
-    }
-    if (orient == "FS") {
-        return Point(x, -y);
-    }
-    if (orient == "FW") {
-        return Point(-y, -x);
-    }
-    if (orient == "FE") {
-        return Point(y, x);
-    }
+    const double x = getNumber(takeWord(text));
+    const double y = getNumber(takeWord(text));
+    takeUntil(text, ')');
     return Point(x, y);
 }
 
-BBox getOrientedBox(const BBox &shape, const std::string &orient) {
-    BBox box = BBox::getEmpty();
-    box.extend(getOriented(shape.lowerLeft, orient));
-    box.extend(getOriented(shape.upperRight, orient));
-    return box;
+bool isPlacement(std::string_view word) {
+    return word == "PLACED" || word == "FIXED" || word == "COVER";
 }
 
-bool readPoint(const std::vector<std::string> &tokens, std::size_t &i, Point &p) {
-    if (i < tokens.size() && tokens[i] == "(") {
-        ++i;
+Point getOriented(const Point &p, std::string_view orientation) {
+    if (orientation == "S") {
+        return Point(-p.x, -p.y);
     }
-    if (i + 1 >= tokens.size() || !tryDouble(tokens[i], p.x) || !tryDouble(tokens[i + 1], p.y)) {
-        return false;
+    if (orientation == "W") {
+        return Point(-p.y, p.x);
     }
-    i += 2;
-    if (i < tokens.size() && tokens[i] == ")") {
-        ++i;
+    if (orientation == "E") {
+        return Point(p.y, -p.x);
     }
-    return true;
+    if (orientation == "FN") {
+        return Point(-p.x, p.y);
+    }
+    if (orientation == "FS") {
+        return Point(p.x, -p.y);
+    }
+    if (orientation == "FW") {
+        return Point(-p.y, -p.x);
+    }
+    if (orientation == "FE") {
+        return Point(p.y, p.x);
+    }
+    return p;
 }
 
-void readStep(const std::vector<std::string> &tokens, std::size_t at, double &x, double &y) {
-    tryDouble(tokens[at + 1], x);
-    if (at + 2 < tokens.size()) {
-        tryDouble(tokens[at + 2], y);
-    }
+class DefReader {
+public:
+    DefReader(ktDM &design, const Library &lefLibrary) : db(design), library(lefLibrary) {}
+
+    void read(std::string_view text);
+
+private:
+    struct Component {
+        std::string_view name;
+        const Macro *macro = nullptr;
+        Point position;
+        bool isFixed = false;
+    };
+
+    struct PinSource {
+        const Macro *macro = nullptr;
+        Point origin;
+    };
+
+    void setDieArea(std::string_view statement);
+    void addRow(std::string_view statement);
+    [[nodiscard]] std::vector<Component> parseComponents(std::string_view text) const;
+    void addComponents(std::string_view section);
+    void addIoPin(std::string_view statement);
+    [[nodiscard]] Point getPinOffset(std::size_t cellId, std::string_view pin) const;
+    [[nodiscard]] ParsedNets parseNets(std::string_view text) const;
+    void addRegion(std::string_view statement);
+    void addGroup(std::string_view statement);
+
+    ktDM &db;
+    const Library &library;
+    double unitsPerMicron = 1.0;
+    std::vector<PinSource> pinSources;
+    ConstraintMgr fences;
+    std::size_t numFencedCells = 0;
+};
+
+void forEachItem(std::string_view section, const auto &visit) {
+    forEachEntry(section, ';', [&](std::string_view statement) {
+        if (takeWord(statement) == "-") {
+            visit(statement);
+        }
+    });
 }
 
-std::vector<double> getNumbers(const std::vector<std::string> &tokens) {
-    std::vector<double> numbers;
-    for (std::size_t i = 1; i < tokens.size(); ++i) {
-        if (double value = 0.0; tryDouble(tokens[i], value)) {
-            numbers.push_back(value);
+void DefReader::read(std::string_view text) {
+    while (!text.empty()) {
+        std::string_view statement = takeUntil(text, ';');
+        std::string_view key = takeWord(statement);
+        if (key == "END") {
+            takeWord(statement);
+            key = takeWord(statement);
+        }
+        if (key == "UNITS") {
+            takeWord(statement);
+            takeWord(statement);
+            unitsPerMicron = getNumber(takeWord(statement));
+        } else if (key == "DIEAREA") {
+            setDieArea(statement);
+        } else if (key == "ROW") {
+            addRow(statement);
+        } else if (key == "PROPERTYDEFINITIONS") {
+            takeSection(text, key);
+        } else if (key == "COMPONENTS") {
+            addComponents(takeSection(text, key));
+        } else if (key == "PINS") {
+            forEachItem(takeSection(text, key), std::bind_front(&DefReader::addIoPin, this));
+        } else if (key == "NETS") {
+            const auto parse = std::bind_front(&DefReader::parseNets, this);
+            addNets(db.getGraph(), parseInPieces(takeSection(text, key), ";", parse));
+        } else if (key == "REGIONS") {
+            forEachItem(takeSection(text, key), std::bind_front(&DefReader::addRegion, this));
+        } else if (key == "GROUPS") {
+            forEachItem(takeSection(text, key), std::bind_front(&DefReader::addGroup, this));
         }
     }
-    return numbers;
+    if (fences.getNumRegions() > 0) {
+        ktlog.echo("regions: {} fence(s), {} instance(s) constrained", fences.getNumRegions(),
+                   numFencedCells);
+    }
+    db.setConstraints(std::move(fences));
 }
 
-void scanPinTokens(const std::vector<std::string> &tokens, bool &placed, Point &position,
-                   std::string &orient, bool &shaped, BBox &shape) {
-    for (std::size_t i = 0; i < tokens.size(); ++i) {
-        if (tokens[i] == "PLACED" || tokens[i] == "FIXED") {
-            std::size_t at = i + 1;
-            if (readPoint(tokens, at, position)) {
-                placed = true;
-                if (at < tokens.size() && tokens[at] != "+" && tokens[at] != ";") {
-                    orient = tokens[at];
-                }
+void DefReader::setDieArea(std::string_view statement) {
+    BBox area = BBox::getEmpty();
+    while (const std::optional<Point> corner = takePoint(statement)) {
+        area.extend(*corner);
+    }
+    db.setDieArea(area);
+}
+
+void DefReader::addRow(std::string_view statement) {
+    takeWord(statement);
+    const Macro &site = getNamed(library.sites, takeWord(statement));
+    const double x = getNumber(takeWord(statement));
+    const double y = getNumber(takeWord(statement));
+    double numSites = 1.0;
+    double pitch = site.width * unitsPerMicron;
+    for (std::string_view word = takeWord(statement); !word.empty(); word = takeWord(statement)) {
+        if (word == "DO") {
+            numSites = getNumber(takeWord(statement));
+        } else if (word == "STEP") {
+            pitch = getNumber(takeWord(statement));
+        }
+    }
+    db.addSubrow(db.addRow(y, site.height * unitsPerMicron, pitch, pitch), x, numSites);
+}
+
+std::vector<DefReader::Component> DefReader::parseComponents(std::string_view text) const {
+    std::vector<Component> components;
+    forEachItem(text, [&](std::string_view statement) {
+        Component component;
+        component.name = takeWord(statement);
+        component.macro = &getNamed(library.macros, takeWord(statement));
+        for (std::string_view word = takeWord(statement); !word.empty();
+             word = takeWord(statement)) {
+            if (isPlacement(word)) {
+                component.position = takePoint(statement).value();
+                component.isFixed = word != "PLACED";
             }
-        } else if (tokens[i] == "LAYER" && !shaped) {
-            std::size_t at = i + 2;
-            Point a;
-            Point b;
-            if (readPoint(tokens, at, a) && readPoint(tokens, at, b)) {
-                shaped = true;
-                shape = BBox::getEmpty();
-                shape.extend(a);
-                shape.extend(b);
+        }
+        components.push_back(component);
+    });
+    return components;
+}
+
+void DefReader::addComponents(std::string_view section) {
+    const auto parse = std::bind_front(&DefReader::parseComponents, this);
+    for (const std::vector<Component> &components : parseInPieces(section, ";", parse)) {
+        for (const Component &component : components) {
+            const Macro &macro = *component.macro;
+            const std::size_t id = db.addCell(component.name, macro.width * unitsPerMicron,
+                                              macro.height * unitsPerMicron);
+            db.setCellPosition(id, component.position);
+            db.setCellFixed(id, component.isFixed);
+            pinSources.push_back({.macro = &macro, .origin = Point()});
+        }
+    }
+}
+
+void DefReader::addIoPin(std::string_view statement) {
+    const std::string_view name = takeWord(statement);
+    Point position;
+    std::string_view orientation;
+    std::optional<BBox> shape;
+    for (std::string_view word = takeWord(statement); !word.empty(); word = takeWord(statement)) {
+        if (isPlacement(word)) {
+            position = takePoint(statement).value();
+            orientation = takeWord(statement);
+        } else if (word == "LAYER" && !shape) {
+            const Point corner = takePoint(statement).value();
+            shape = BBox(corner, corner);
+            shape->extend(takePoint(statement).value());
+        }
+    }
+    BBox box = BBox::getEmpty();
+    box.extend(getOriented(shape.value_or(BBox()).lowerLeft, orientation));
+    box.extend(getOriented(shape.value_or(BBox()).upperRight, orientation));
+    Vertex &pin = db.getGraph().getCell(db.addCell(name, box.getWidth(), box.getHeight(), true));
+    pin.isIoPin = true;
+    pin.position = Point(position.x + box.lowerLeft.x, position.y + box.lowerLeft.y);
+    pinSources.push_back({.macro = nullptr, .origin = Point(-box.lowerLeft.x, -box.lowerLeft.y)});
+}
+
+Point DefReader::getPinOffset(std::size_t cellId, std::string_view pin) const {
+    const auto &[macro, origin] = pinSources[cellId];
+    if (macro == nullptr) {
+        return origin;
+    }
+    const auto found = macro->pins.find(pin);
+    return found == macro->pins.end()
+               ? Point()
+               : Point(found->second.x * unitsPerMicron, found->second.y * unitsPerMicron);
+}
+
+ParsedNets DefReader::parseNets(std::string_view text) const {
+    ParsedNets parsed;
+    forEachItem(text, [&](std::string_view statement) {
+        parsed.nets.push_back({.name = takeWord(statement)});
+        while (takeWord(statement) == "(") {
+            const std::string_view owner = takeWord(statement);
+            const std::string_view pin = takeWord(statement);
+            takeUntil(statement, ')');
+            if (const auto cellId = db.getGraph().getCellNamed(owner == "PIN" ? pin : owner)) {
+                parsed.addPin(*cellId, getPinOffset(*cellId, pin));
+            } else {
+                ++parsed.numUnknownPins;
             }
+        }
+    });
+    return parsed;
+}
+
+void DefReader::addRegion(std::string_view statement) {
+    const std::string_view name = takeWord(statement);
+    std::vector<Point> corners;
+    while (const std::optional<Point> corner = takePoint(statement)) {
+        corners.push_back(*corner);
+    }
+    fences.addRegion(std::string(name), corners);
+}
+
+void DefReader::addGroup(std::string_view statement) {
+    takeWord(statement);
+    std::vector<std::string_view> members;
+    std::string_view word = takeWord(statement);
+    for (; !word.empty() && word != "+"; word = takeWord(statement)) {
+        members.push_back(word);
+    }
+    if (takeWord(statement) != "REGION") {
+        return;
+    }
+    const std::vector<Region> &regions = fences.getRegions();
+    const auto region = std::ranges::find(regions, takeWord(statement), &Region::name);
+    if (region == regions.end()) {
+        return;
+    }
+    const auto regionId = static_cast<int>(std::distance(regions.begin(), region));
+    Graph &graph = db.getGraph();
+    for (const std::string_view member : members) {
+        if (member.ends_with('*')) {
+            numFencedCells +=
+                fences.assignByPrefix(regionId, member.substr(0, member.size() - 1), graph);
+        } else if (const std::optional<std::size_t> cellId = graph.getCellNamed(member)) {
+            graph.getCell(*cellId).regionId = regionId;
+            ++numFencedCells;
         }
     }
 }
 
 }  // namespace
 
-std::vector<std::string> LefDefReader::tokenize(const std::string &line) {
-    std::vector<std::string> tokens;
-    std::istringstream iss(line);
-    std::string tok;
-    while (iss >> tok) {
-        tokens.push_back(tok);
-    }
-    return tokens;
+bool isLefDefDesign(const fs::path &directory) {
+    return !getFiles(directory, ".def").empty();
 }
 
-std::string LefDefReader::sanitizeName(const std::string &name) {
-    std::string out = name;
-    if (!out.empty() && out[0] == '\\') {
-        out.erase(0, 1);
-    }
-    for (char &i : out) {
-        const char c = i;
-        if (c == '/' || c == '.' || c == '[' || c == ']' || c == '\\' || c == '(' || c == ')' ||
-            c == '{' || c == '}') {
-            i = '_';
-        }
-    }
-    return out;
-}
-
-LefDefReader::LefDefReader(std::unique_ptr<ktDM> database)
-    : db(database ? std::move(database) : std::make_unique<ktDM>()) {}
-
-LefDefReader::~LefDefReader() = default;
-
-LefDefReader::LefDefReader(LefDefReader &&) noexcept = default;
-LefDefReader &LefDefReader::operator=(LefDefReader &&) noexcept = default;
-
-bool LefDefReader::isRecognised(const std::string &dirPath) const {
-    namespace fs = std::filesystem;
-    std::error_code ec;
-    for (fs::directory_iterator it(dirPath, fs::directory_options::skip_permission_denied, ec), end;
-         !ec && it != end; it.increment(ec)) {
-        const fs::path &path = it->path();
-        if (path.extension() == ".def" ||
-            (path.extension() == ".gz" && path.stem().extension() == ".def")) {
-            return true;
-        }
-    }
-    return false;
-}
-
-std::unique_ptr<ktDM> LefDefReader::read(const std::string &dirPath) {
-    if (!readFromDirectory(dirPath)) {
-        return nullptr;
-    }
-    std::unique_ptr<ktDM> database = releaseDM();
-    database->setConstraints(std::move(fences));
-    return database;
-}
-
-bool LefDefReader::readFromDirectory(const std::string &dirPath) {
-    namespace fs = std::filesystem;
-
-    std::string defFile;
-    std::vector<std::string> lefFiles;
-    std::error_code ec;
-    fs::directory_iterator it(dirPath, fs::directory_options::skip_permission_denied, ec);
-    const fs::directory_iterator end;
-    for (; !ec && it != end; it.increment(ec)) {
-        const std::string name = it->path().filename().string();
-        const std::string lower = [&]() {
-            std::string l = name;
-            std::transform(l.begin(), l.end(), l.begin(), [](unsigned char c) {
-                return static_cast<char>(std::tolower(c));
-            });
-            return l;
-        }();
-        if ((lower.size() >= 4 && lower.compare(lower.size() - 4, 4, ".def") == 0) ||
-            (lower.size() >= 7 && lower.compare(lower.size() - 7, 7, ".def.gz") == 0)) {
-            if (defFile.empty() || lower.find("floorplan") != std::string::npos) {
-                defFile = it->path().string();
-            }
-        }
-        if ((lower.size() >= 4 && lower.compare(lower.size() - 4, 4, ".lef") == 0) ||
-            (lower.size() >= 7 && lower.compare(lower.size() - 7, 7, ".lef.gz") == 0)) {
-            lefFiles.push_back(it->path().string());
-        }
-    }
-    if (ec) {
-        ktlog.warning("cannot scan the LEF/DEF directory {}", dirPath);
-        return false;
-    }
-    if (defFile.empty()) {
-        ktlog.warning("no .def file found in {}", dirPath);
-        return false;
-    }
-    return readFromFiles(defFile, lefFiles);
-}
-
-bool LefDefReader::readFromFiles(const std::string &defFile,
-                                 const std::vector<std::string> &lefFiles) {
-    {
-        ScopedTimer timer("lefdef-units");
-        peekDefUnits(defFile);
-    }
-
-    if (!lefFiles.empty()) {
-        ScopedTimer timer("lefdef-lef");
-        for (const std::string &lef : lefFiles) {
-            if (!parseLefFile(lef)) {
-                return false;
-            }
-        }
-    }
-
-    ScopedTimer timer("lefdef-def");
-    return parseDefFile(defFile);
-}
-
-void LefDefReader::peekDefUnits(const std::string &filePath) {
-    GzipInputFile file(filePath);
-    if (!file) {
-        return;
-    }
-    unitsPerMicron = 1.0;
-    std::string line;
-    while (std::getline(file, line)) {
-        if (line.find("UNITS") == std::string::npos && line.find("MICRONS") == std::string::npos) {
-            continue;
-        }
-        const auto tokens = tokenize(line);
-        for (std::size_t i = 0; i + 1 < tokens.size(); ++i) {
-            if (tokens[i] == "MICRONS") {
-                double v = 1.0;
-                if (tryDouble(tokens[i + 1], v) && v > 0.0) {
-                    unitsPerMicron = v;
-                }
-                return;
-            }
-        }
-        return;
-    }
-}
-
-class LefDefReader::LefParser {
-public:
-    explicit LefParser(LefDefReader &owner) : reader(owner) {}
-
-    void parse(std::istream &file);
-
-private:
-    enum class Block { None, PropertyDefinitions, Site, Macro };
-
-    void parseLine(const std::vector<std::string> &tokens);
-    void enterBlock(const std::vector<std::string> &tokens);
-    void parseSiteLine(const std::vector<std::string> &tokens);
-    void parseMacroLine(const std::vector<std::string> &tokens);
-    void endMacroBlock(const std::string &name);
-
-    LefDefReader &reader;
-    Block block = Block::None;
-    std::string macroName;
-    MacroRec macro;
-    std::optional<std::string> pin;
-};
-
-void LefDefReader::LefParser::parse(std::istream &file) {
-    std::string line;
-    while (std::getline(file, line)) {
-        if (const std::vector<std::string> tokens = tokenize(line); !tokens.empty()) {
-            parseLine(tokens);
-        }
-    }
-}
-
-void LefDefReader::LefParser::parseLine(const std::vector<std::string> &tokens) {
-    if (block != Block::PropertyDefinitions && tokens[0] == "PROPERTYDEFINITIONS") {
-        block = Block::PropertyDefinitions;
-        return;
-    }
-    switch (block) {
-        case Block::None:
-            enterBlock(tokens);
-            break;
-        case Block::PropertyDefinitions:
-            if (tokens[0] == "END" && tokens.size() >= 2 && tokens[1] == "PROPERTYDEFINITIONS") {
-                block = Block::None;
-            }
-            break;
-        case Block::Site:
-            parseSiteLine(tokens);
-            break;
-        case Block::Macro:
-            parseMacroLine(tokens);
-            break;
-    }
-}
-
-void LefDefReader::LefParser::enterBlock(const std::vector<std::string> &tokens) {
-    if (tokens.size() < 2) {
-        return;
-    }
-    if (tokens[0] == "SITE") {
-        block = Block::Site;
-    } else if (tokens[0] == "MACRO") {
-        block = Block::Macro;
-        macroName = sanitizeName(tokens[1]);
-        macro = MacroRec();
-        pin.reset();
-    }
-}
-
-void LefDefReader::LefParser::parseSiteLine(const std::vector<std::string> &tokens) {
-    if (tokens[0] == "SIZE" && tokens.size() >= 4) {
-        tryDouble(tokens[1], reader.siteWidthMicrons);
-        tryDouble(tokens[3], reader.siteHeightMicrons);
-    } else if (tokens[0] == "END") {
-        block = Block::None;
-    }
-}
-
-void LefDefReader::LefParser::parseMacroLine(const std::vector<std::string> &tokens) {
-    if (tokens[0] == "SIZE" && tokens.size() >= 4) {
-        tryDouble(tokens[1], macro.widthMicrons);
-        tryDouble(tokens[3], macro.heightMicrons);
-    } else if (tokens[0] == "PIN" && tokens.size() >= 2) {
-        pin = sanitizeName(tokens[1]);
-    } else if (tokens[0] == "DIRECTION" && pin && tokens.size() >= 2) {
-        macro.pinIsInput[*pin] = tokens[1] != "OUTPUT";
-    } else if (tokens[0] == "RECT" && pin && tokens.size() >= 5) {
-        Point corner;
-        tryDouble(tokens[1], corner.x);
-        tryDouble(tokens[2], corner.y);
-        macro.pinOffset[*pin] = corner;
-    } else if (tokens[0] == "END" && tokens.size() >= 2) {
-        endMacroBlock(sanitizeName(tokens[1]));
-    }
-}
-
-void LefDefReader::LefParser::endMacroBlock(const std::string &name) {
-    if (pin == name) {
-        pin.reset();
-    } else if (name == macroName) {
-        reader.macros[macroName] = std::move(macro);
-        block = Block::None;
-    }
-}
-
-bool LefDefReader::parseLefFile(const std::string &filePath) {
-    GzipInputFile file(filePath);
-    if (!file) {
-        ktlog.warning("cannot open the LEF file {}", filePath);
-        return false;
-    }
-    LefParser(*this).parse(file);
-    return true;
-}
-
-class LefDefReader::DefParser {
-public:
-    explicit DefParser(LefDefReader &owner) : reader(owner), db(*owner.db) {}
-
-    void parse(std::istream &in);
-
-private:
-    enum class Section { None, Components, Pins, Nets, Regions, Groups };
-    using Tokens = std::vector<std::string>;
-
-    struct Component {
-        std::string name;
-        std::string macro;
-        Point position;
-        bool isPlaced = false;
-        bool isFixed = false;
+std::unique_ptr<ktDM> readLefDef(const fs::path &directory) {
+    std::string def;
+    Library library;
+    const auto readDef = [&] {
+        def = readText(getDefFile(directory)).value();
     };
-
-    struct IoPin {
-        std::string name;
-        Point position;
-        std::string orient = "N";
-        BBox shape;
-        bool isPlaced = false;
-        bool isShaped = false;
+    const auto readLibrary = [&] {
+        for (const fs::path &file : getFiles(directory, ".lef")) {
+            readLef(file, library);
+        }
     };
-
-    struct RowSegment {
-        double numSites = 0.0;
-        double stepX = 0.0;
-        double stepY = 0.0;
-    };
-
-    struct NetPin {
-        std::string cell;
-        Point offset;
-        bool isInput = false;
-    };
-
-    LefDefReader &reader;
-    ktDM &db;
-    Section section = Section::None;
-    std::optional<Component> component;
-    std::optional<IoPin> ioPin;
-    std::unordered_map<std::string, Point> ioPinOffset;
-    Tokens statement;
-    Tokens netTokens;
-    std::vector<std::pair<std::string, std::string>> groupPatterns;
-    std::size_t numRegions = 0;
-
-    void parseLine(const Tokens &tokens);
-    [[nodiscard]] bool changeSection(const Tokens &tokens);
-    void enter(Section next);
-    void addRow(const Tokens &tokens);
-    [[nodiscard]] static std::vector<RowSegment> getRowSegments(const Tokens &tokens,
-                                                                const RowSegment &whole);
-    void setDieArea(const Tokens &tokens);
-    void parseComponent(const Tokens &tokens);
-    void addComponent();
-    void parsePin(const Tokens &tokens);
-    void addIoPin();
-    void parseStatements(const Tokens &tokens);
-    void addRegion();
-    void addGroup();
-    void addNets();
-    void addNet(std::string name, const std::vector<NetPinRef> &pins);
-    [[nodiscard]] NetPin getNetPin(const NetPinRef &ref) const;
-    void assignGroups();
-};
-
-void LefDefReader::DefParser::parse(std::istream &in) {
-    std::string line;
-    while (std::getline(in, line)) {
-        if (const Tokens tokens = tokenize(line); !tokens.empty()) {
-            parseLine(tokens);
-        }
-    }
-    addComponent();
-    addIoPin();
-    addNets();
-    assignGroups();
-}
-
-void LefDefReader::DefParser::parseLine(const Tokens &tokens) {
-    if (tokens[0] == "ROW" && tokens.size() >= 13) {
-        addRow(tokens);
-        return;
-    }
-    if (tokens[0] == "DIEAREA") {
-        setDieArea(tokens);
-        return;
-    }
-    if (section == Section::Regions || section == Section::Groups) {
-        parseStatements(tokens);
-        return;
-    }
-    if (changeSection(tokens)) {
-        return;
-    }
-    if (section == Section::Components) {
-        parseComponent(tokens);
-    } else if (section == Section::Pins) {
-        parsePin(tokens);
-    } else if (section == Section::Nets) {
-        netTokens.insert(netTokens.end(), tokens.begin(), tokens.end());
-    }
-}
-
-bool LefDefReader::DefParser::changeSection(const Tokens &tokens) {
-    constexpr std::array<std::pair<std::string_view, Section>, 5> sections{{
-        {"REGIONS", Section::Regions},
-        {"GROUPS", Section::Groups},
-        {"COMPONENTS", Section::Components},
-        {"PINS", Section::Pins},
-        {"NETS", Section::Nets},
-    }};
-    for (const auto &[keyword, next] : sections) {
-        if (tokens[0] == keyword) {
-            enter(next);
-            return true;
-        }
-        if (tokens[0] == "END" && tokens.size() >= 2 && tokens[1] == keyword && section == next) {
-            enter(Section::None);
-            return true;
-        }
-    }
-    if (tokens[0] == "END" && tokens.size() >= 2 && tokens[1] == "DESIGN") {
-        enter(Section::None);
-        return true;
-    }
-    return false;
-}
-
-void LefDefReader::DefParser::enter(Section next) {
-    addComponent();
-    addIoPin();
-    statement.clear();
-    if (next == Section::Nets) {
-        netTokens.clear();
-    }
-    section = next;
-}
-
-void LefDefReader::DefParser::addRow(const Tokens &tokens) {
-    Point origin;
-    RowSegment whole{.numSites = 0.0, .stepX = 200.0, .stepY = 0.0};
-    tryDouble(tokens[3], origin.x);
-    tryDouble(tokens[4], origin.y);
-    tryDouble(tokens[7], whole.numSites);
-    for (std::size_t i = 8; i + 1 < tokens.size(); ++i) {
-        if (tokens[i] == "STEP") {
-            readStep(tokens, i, whole.stepX, whole.stepY);
-        }
-    }
-    const double siteHeight = reader.siteHeightMicrons * reader.unitsPerMicron;
-    const double siteWidth =
-        whole.stepX > 0.0 ? whole.stepX : reader.siteWidthMicrons * reader.unitsPerMicron;
-    const double pitch = siteWidth > 0.0 ? siteWidth : 1.0;
-
-    const std::vector<RowSegment> segments = getRowSegments(tokens, whole);
-    const double step = segments.front().stepY > 0.0 ? segments.front().stepY : whole.stepY;
-    const std::size_t rowId = db.addRow(origin.y, step > 0.0 ? step : siteHeight, pitch, pitch);
-    double x = origin.x;
-    for (const RowSegment &segment : segments) {
-        if (segment.numSites > 0.0) {
-            (void)db.addSubrow(rowId, x, segment.numSites);
-            x += segment.numSites * pitch;
-        }
-    }
-}
-
-std::vector<LefDefReader::DefParser::RowSegment> LefDefReader::DefParser::getRowSegments(
-    const Tokens &tokens, const RowSegment &whole) {
-    std::vector<RowSegment> segments;
-    for (std::size_t i = 6; i + 1 < tokens.size(); ++i) {
-        if (tokens[i] != "DO") {
-            continue;
-        }
-        RowSegment segment{.numSites = 0.0, .stepX = whole.stepX, .stepY = whole.stepY};
-        tryDouble(tokens[i + 1], segment.numSites);
-        for (std::size_t j = i; j + 1 < tokens.size(); ++j) {
-            if (tokens[j] == "STEP") {
-                readStep(tokens, j, segment.stepX, segment.stepY);
-                i = j;
-                break;
-            }
-        }
-        segments.push_back(segment);
-    }
-    if (segments.empty()) {
-        segments.push_back(whole);
-    }
-    return segments;
-}
-
-void LefDefReader::DefParser::setDieArea(const Tokens &tokens) {
-    const std::vector<double> box = getNumbers(tokens);
-    if (box.size() < 4) {
-        return;
-    }
-    const Point low(box[0], box[1]);
-    Point high(box[2], box[3]);
-    if (high.x <= low.x || high.y <= low.y) {
-        high = Point(std::max(high.x, low.x + 1.0), std::max(high.y, low.y + 1.0));
-    }
-    db.setDieArea(BBox(low, high));
-}
-
-void LefDefReader::DefParser::parseComponent(const Tokens &tokens) {
-    if (tokens[0] == "-" && tokens.size() >= 3) {
-        addComponent();
-        component.emplace();
-        component->name = tokens[1];
-        component->macro = tokens[2];
-        for (std::size_t i = 3; i < tokens.size(); ++i) {
-            if (tokens[i] == "PLACED" || tokens[i] == "FIXED") {
-                std::size_t at = i + 1;
-                Point position;
-                if (readPoint(tokens, at, position)) {
-                    component->isPlaced = true;
-                    component->isFixed = tokens[i] == "FIXED";
-                    component->position = position;
-                }
-            } else if (tokens[i] == "UNPLACED") {
-                component->isPlaced = false;
-            }
-        }
-        return;
-    }
-    if (tokens[0] != "+" || tokens.size() < 2 || !component) {
-        return;
-    }
-    if (tokens[1] == "UNPLACED") {
-        component->isPlaced = false;
-    } else if ((tokens[1] == "PLACED" || tokens[1] == "FIXED") && tokens.size() >= 6) {
-        component->isPlaced = true;
-        component->isFixed = component->isFixed || tokens[1] == "FIXED";
-        tryDouble(tokens[3], component->position.x);
-        tryDouble(tokens[4], component->position.y);
-    }
-}
-
-void LefDefReader::DefParser::addComponent() {
-    if (!component) {
-        return;
-    }
-    const std::string name = sanitizeName(component->name);
-    const std::string macro = sanitizeName(component->macro);
-    double width = reader.unitsPerMicron;
-    double height = reader.unitsPerMicron;
-    if (const auto found = reader.macros.find(macro); found != reader.macros.end()) {
-        width = found->second.widthMicrons * reader.unitsPerMicron;
-        height = found->second.heightMicrons * reader.unitsPerMicron;
-    }
-    (void)db.addCell(name, width, height, false);
-    if (component->isPlaced) {
-        db.setCellPosition(name, component->position);
-    }
-    if (component->isFixed) {
-        db.setCellFixed(name, true);
-    }
-    reader.instMacro[name] = macro;
-    component.reset();
-}
-
-void LefDefReader::DefParser::parsePin(const Tokens &tokens) {
-    if (tokens[0] == "-" && tokens.size() >= 2) {
-        addIoPin();
-        ioPin.emplace().name = tokens[1];
-    }
-    if (ioPin) {
-        scanPinTokens(tokens, ioPin->isPlaced, ioPin->position, ioPin->orient, ioPin->isShaped,
-                      ioPin->shape);
-    }
-}
-
-void LefDefReader::DefParser::addIoPin() {
-    if (!ioPin) {
-        return;
-    }
-    const std::string name = sanitizeName(ioPin->name);
-    double width = std::max(reader.unitsPerMicron, 1.0);
-    double height = std::max(reader.unitsPerMicron, 1.0);
-    Point low;
-    if (const auto found = reader.macros.find(name); found != reader.macros.end()) {
-        width = found->second.widthMicrons * reader.unitsPerMicron;
-        height = found->second.heightMicrons * reader.unitsPerMicron;
-    } else if (ioPin->isShaped) {
-        const BBox shape = getOrientedBox(ioPin->shape, ioPin->orient);
-        low = shape.lowerLeft;
-        width = shape.getWidth();
-        height = shape.getHeight();
-    }
-    (void)db.addCell(name, width, height, true);
-    db.markIoPin(name);
-    if (ioPin->isPlaced) {
-        db.setCellPosition(name, Point(ioPin->position.x + low.x, ioPin->position.y + low.y));
-    }
-    ioPinOffset[name] = Point(-low.x, -low.y);
-    ioPin.reset();
-}
-
-void LefDefReader::DefParser::parseStatements(const Tokens &tokens) {
-    const bool isRegions = section == Section::Regions;
-    for (const std::string &token : tokens) {
-        if (token == ";") {
-            isRegions ? addRegion() : addGroup();
-            statement.clear();
-        } else if (isRegions || (token != "-" && token != "+" && token != "REGION")) {
-            statement.push_back(token);
-        }
-    }
-    if (tokens[0] == "END" && tokens.size() >= 2 &&
-        tokens[1] == (isRegions ? "REGIONS" : "GROUPS")) {
-        enter(Section::None);
-    }
-}
-
-void LefDefReader::DefParser::addRegion() {
-    if (statement.size() < 2) {
-        return;
-    }
-    const std::vector<double> numbers = getNumbers(statement);
-    std::vector<Point> polygon;
-    for (std::size_t i = 0; i + 1 < numbers.size(); i += 2) {
-        polygon.emplace_back(numbers[i], numbers[i + 1]);
-    }
-    if (reader.fences.addRegion(statement[1], std::move(polygon)) != noRegion) {
-        ++numRegions;
-    }
-}
-
-void LefDefReader::DefParser::addGroup() {
-    if (statement.size() < 2) {
-        return;
-    }
-    const std::string region = sanitizeName(statement[0]);
-    for (std::size_t i = 1; i < statement.size(); ++i) {
-        std::string pattern = statement[i];
-        if (pattern.ends_with('*')) {
-            pattern.pop_back();
-        }
-        if (!pattern.empty()) {
-            groupPatterns.emplace_back(region, sanitizeName(pattern));
-        }
-    }
-}
-
-void LefDefReader::DefParser::addNets() {
-    std::string name;
-    std::vector<NetPinRef> pins;
-    Tokens group;
-    bool isInNet = false;
-    bool isInGroup = false;
-    const auto finishNet = [&] {
-        if (isInNet && !name.empty()) {
-            addNet(name, pins);
-            pins.clear();
-        }
-        name.clear();
-        isInNet = false;
-        isInGroup = false;
-    };
-    for (const std::string &token : netTokens) {
-        if (token == "-") {
-            finishNet();
-            isInNet = true;
-        } else if (token == ";") {
-            finishNet();
-        } else if (token == "(") {
-            isInGroup = true;
-            group.clear();
-        } else if (token == ")") {
-            isInGroup = false;
-            if (group.size() >= 2) {
-                const std::string second = sanitizeName(group[1]);
-                pins.push_back(
-                    group[0] == "PIN"
-                        ? NetPinRef{.inst = {}, .pin = {}, .ioPin = second}
-                        : NetPinRef{.inst = sanitizeName(group[0]), .pin = second, .ioPin = {}});
-            }
-            group.clear();
-        } else if (token == "+") {
-            continue;
-        } else if (isInGroup) {
-            group.push_back(token);
-        } else if (isInNet) {
-            name += name.empty() ? token : "_" + token;
-        }
-    }
-    finishNet();
-}
-
-void LefDefReader::DefParser::addNet(std::string name, const std::vector<NetPinRef> &pins) {
-    while (db.hasCell(name)) {
-        name += "__NET";
-    }
-    if (!db.hasNet(name)) {
-        (void)db.addNet(name, 1.0);
-    }
-    for (const NetPinRef &ref : pins) {
-        const NetPin pin = getNetPin(ref);
-        if (pin.cell.empty() || !db.hasCell(pin.cell)) {
-            continue;
-        }
-        try {
-            (void)db.addPin(pin.cell, name, pin.offset, pin.isInput);
-        } catch (const std::exception &e) {
-            ktlog.warning("DEF net '{}' pin '{}' skipped: {}", name, pin.cell, e.what());
-        }
-    }
-}
-
-LefDefReader::DefParser::NetPin LefDefReader::DefParser::getNetPin(const NetPinRef &ref) const {
-    if (ref.inst.empty()) {
-        const auto found = ioPinOffset.find(ref.ioPin);
-        return {.cell = ref.ioPin, .offset = found != ioPinOffset.end() ? found->second : Point()};
-    }
-    NetPin pin;
-    pin.cell = ref.inst;
-    const auto instance = reader.instMacro.find(ref.inst);
-    if (instance == reader.instMacro.end()) {
-        return pin;
-    }
-    const auto macro = reader.macros.find(instance->second);
-    if (macro == reader.macros.end()) {
-        return pin;
-    }
-    const MacroRec &record = macro->second;
-    if (const auto at = record.pinOffset.find(ref.pin); at != record.pinOffset.end()) {
-        pin.offset =
-            Point(at->second.x * reader.unitsPerMicron, at->second.y * reader.unitsPerMicron);
-    }
-    if (const auto input = record.pinIsInput.find(ref.pin); input != record.pinIsInput.end()) {
-        pin.isInput = input->second;
-    }
-    return pin;
-}
-
-void LefDefReader::DefParser::assignGroups() {
-    std::size_t numCells = 0;
-    for (const auto &[name, pattern] : groupPatterns) {
-        for (int id = 0; id < static_cast<int>(reader.fences.getNumRegions()); ++id) {
-            if (reader.fences.getRegion(id)->name == name) {
-                numCells += reader.fences.assignByPrefix(id, pattern, db.getGraph());
-                break;
-            }
-        }
-    }
-    if (numRegions > 0) {
-        ktlog.echo("regions: {} fence(s), {} instance(s) constrained", numRegions, numCells);
-    }
-}
-
-bool LefDefReader::parseDefFile(const std::string &filePath) {
-    GzipInputFile file(filePath);
-    if (!file) {
-        ktlog.warning("cannot open the DEF file {}", filePath);
-        return false;
-    }
-    DefParser(*this).parse(file);
-    return true;
+    tbb::parallel_invoke(readDef, readLibrary);
+    auto db = std::make_unique<ktDM>();
+    DefReader(*db, library).read(def);
+    return db;
 }
 
 }  // namespace ktplace

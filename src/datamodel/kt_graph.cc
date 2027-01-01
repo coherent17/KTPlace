@@ -1,104 +1,122 @@
 #include "datamodel/kt_graph.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <functional>
+#include <iterator>
+#include <numeric>
+#include <optional>
+#include <ranges>
 #include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace ktplace {
 
-Graph::Graph() = default;
-Graph::~Graph() = default;
+namespace {
 
-std::size_t Graph::addCell(const std::string &name) {
-    if (cellByName.find(name) != cellByName.end()) {
-        throw std::runtime_error("Cell " + name + " already exists");
-    }
-    Vertex cell;
-    cell.name = name;
-    cells.push_back(std::move(cell));
-    cellPinIds.emplace_back();
-    cellByName[name] = cells.size() - 1;
-    return cells.size() - 1;
+std::uint32_t getHash(std::string_view name) {
+    return static_cast<std::uint32_t>(std::hash<std::string_view>{}(name));
 }
 
-bool Graph::hasCell(const std::string &name) const {
-    return cellByName.find(name) != cellByName.end();
-}
+}  // namespace
 
-std::size_t Graph::getCellId(const std::string &name) const {
-    const auto it = cellByName.find(name);
-    if (it == cellByName.end()) {
-        throw std::runtime_error("Vertex " + name + " not found");
+std::size_t Graph::addCell(std::string_view name) {
+    if (2 * cells.size() >= nameSlots.size()) {
+        growNameSlots();
     }
-    return it->second;
-}
-
-std::size_t Graph::addNet(const std::string &name, double weight) {
-    if (netByName.find(name) != netByName.end()) {
-        throw std::runtime_error("Net " + name + " already exists");
+    const std::size_t id = cells.size();
+    const std::uint32_t hash = getHash(name);
+    NameSlot &slot = nameSlots[getSlotOf(name, hash)];
+    if (slot.cellId != noCell) {
+        throw std::runtime_error(std::format("cell {} already exists", name));
     }
-    Net net;
-    net.name = name;
-    net.weight = weight;
-    nets.push_back(std::move(net));
-    firstPinOfNet.push_back(pins.size());
-    netByName[name] = nets.size() - 1;
-    return nets.size() - 1;
-}
-
-bool Graph::hasNet(const std::string &name) const {
-    return netByName.find(name) != netByName.end();
-}
-
-std::size_t Graph::getNetId(const std::string &name) const {
-    const auto it = netByName.find(name);
-    if (it == netByName.end()) {
-        throw std::runtime_error("Net " + name + " not found");
-    }
-    return it->second;
-}
-
-std::size_t Graph::addPin(std::size_t cellId, std::size_t netId, PinRole role,
-                          const Point &offset) {
-    if (cellId >= cells.size()) {
-        throw std::runtime_error("Vertex " + std::to_string(cellId) + " not found");
-    }
-    if (netId >= nets.size()) {
-        throw std::runtime_error("Net " + std::to_string(netId) + " not found");
-    }
-    const std::size_t id = firstPinOfNet[netId + 1];
-    if (id < pins.size()) {
-        shiftPinIds(id);
-    }
-    pins.insert(pins.begin() + static_cast<std::ptrdiff_t>(id),
-                Pin{.cellId = static_cast<std::uint32_t>(cellId),
-                    .netId = static_cast<std::uint32_t>(netId),
-                    .role = role,
-                    .offset = offset});
-    std::for_each(firstPinOfNet.begin() + static_cast<std::ptrdiff_t>(netId) + 1,
-                  firstPinOfNet.end(), [](std::size_t &first) {
-                      ++first;
-                  });
-    std::vector<std::size_t> &pinsOfCell = cellPinIds[cellId];
-    pinsOfCell.insert(std::ranges::lower_bound(pinsOfCell, id), id);
+    slot = {.hash = hash, .cellId = static_cast<std::uint32_t>(id)};
+    cells.emplace_back().name = name;
     return id;
 }
 
-void Graph::shiftPinIds(std::size_t first) {
-    for (std::vector<std::size_t> &ids : cellPinIds) {
-        for (auto id = std::ranges::lower_bound(ids, first); id != ids.end(); ++id) {
-            ++*id;
+std::size_t Graph::getSlotOf(std::string_view name, std::uint32_t hash) const {
+    const std::size_t mask = nameSlots.size() - 1;
+    std::size_t at = hash & mask;
+    while (nameSlots[at].cellId != noCell &&
+           (nameSlots[at].hash != hash || cells[nameSlots[at].cellId].name != name)) {
+        at = (at + 1) & mask;
+    }
+    return at;
+}
+
+void Graph::growNameSlots() {
+    const std::vector<NameSlot> previous =
+        std::exchange(nameSlots, std::vector<NameSlot>(2 * nameSlots.size()));
+    const std::size_t mask = nameSlots.size() - 1;
+    for (const NameSlot &slot : previous) {
+        if (slot.cellId != noCell) {
+            std::size_t at = slot.hash & mask;
+            while (nameSlots[at].cellId != noCell) {
+                at = (at + 1) & mask;
+            }
+            nameSlots[at] = slot;
         }
     }
 }
 
-void Graph::clear() {
-    cells.clear();
-    nets.clear();
-    pins.clear();
-    cellByName.clear();
-    netByName.clear();
-    firstPinOfNet.assign(1, 0);
-    cellPinIds.clear();
+std::optional<std::size_t> Graph::getCellNamed(std::string_view name) const {
+    const std::uint32_t cellId = nameSlots[getSlotOf(name, getHash(name))].cellId;
+    return cellId == noCell ? std::nullopt : std::optional<std::size_t>(cellId);
+}
+
+std::size_t Graph::getCellId(std::string_view name) const {
+    if (const std::optional<std::size_t> id = getCellNamed(name)) {
+        return *id;
+    }
+    throw std::runtime_error(std::format("there is no cell {}", name));
+}
+
+std::size_t Graph::addNet(std::string_view name, double weight) {
+    nets.push_back({.name = std::string(name), .weight = weight});
+    firstPinOfNet.push_back(pins.size());
+    return nets.size() - 1;
+}
+
+std::size_t Graph::getNetId(std::string_view name) const {
+    const auto newestFirst = nets | std::views::reverse;
+    const auto found = std::ranges::find(newestFirst, name, &Net::name);
+    if (found == newestFirst.end()) {
+        throw std::runtime_error(std::format("there is no net {}", name));
+    }
+    return static_cast<std::size_t>(std::distance(found, newestFirst.end())) - 1;
+}
+
+std::size_t Graph::addPin(std::size_t cellId, std::size_t netId, const Point &offset) {
+    if (netId + 1 != nets.size()) {
+        throw std::logic_error("the pins of a net are added before the next net");
+    }
+    if (cellId >= cells.size()) {
+        throw std::logic_error("a pin needs a cell of the design");
+    }
+    const std::size_t id = pins.size();
+    pins.push_back({.cellId = static_cast<std::uint32_t>(cellId),
+                    .netId = static_cast<std::uint32_t>(netId),
+                    .offset = offset});
+    ++firstPinOfNet.back();
+    return id;
+}
+
+PinsByCell::PinsByCell(const Graph &graph)
+    : firstOfCell(graph.getNumCells() + 1, 0), pinIds(graph.getNumPins()) {
+    for (const Pin &pin : graph.getPins()) {
+        ++firstOfCell[pin.cellId + 1];
+    }
+    std::partial_sum(firstOfCell.begin(), firstOfCell.end(), firstOfCell.begin());
+    std::vector<std::uint32_t> next(firstOfCell.begin(), firstOfCell.end() - 1);
+    for (std::uint32_t id = 0; id < pinIds.size(); ++id) {
+        pinIds[next[graph.getPin(id).cellId]++] = id;
+    }
 }
 
 }  // namespace ktplace

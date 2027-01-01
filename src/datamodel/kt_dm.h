@@ -11,7 +11,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
-#include <utility>
+#include <string_view>
 #include <vector>
 
 namespace ktplace {
@@ -43,11 +43,9 @@ public:
     [[nodiscard]] Solution getSolution() const;
     void setSolution(const Solution &solution);
 
-    void markIoPin(const std::string &name);
-    [[nodiscard]] std::size_t addCell(const std::string &name, double width, double height,
-                                      bool isTerminal = false);
-    [[nodiscard]] bool hasCell(const std::string &name) const;
-    [[nodiscard]] std::size_t getCellId(const std::string &name) const;
+    std::size_t addCell(std::string_view name, double width, double height,
+                        bool isTerminal = false);
+    [[nodiscard]] std::size_t getCellId(std::string_view name) const;
     [[nodiscard]] std::size_t getNumCells() const;
     [[nodiscard]] std::size_t getNumTerminals() const;
     [[nodiscard]] std::size_t getNumMovableCells() const;
@@ -55,26 +53,23 @@ public:
     [[nodiscard]] std::vector<BBox> getFixedCellBoxes() const;
     [[nodiscard]] std::vector<BBox> getFixedCellAndIoPinBoxes() const;
 
-    [[nodiscard]] std::size_t addNet(const std::string &name, double weight = 1.0);
-    [[nodiscard]] bool hasNet(const std::string &name) const;
-    [[nodiscard]] std::size_t getNetId(const std::string &name) const;
+    std::size_t addNet(std::string_view name, double weight = 1.0);
+    [[nodiscard]] std::size_t getNetId(std::string_view name) const;
     [[nodiscard]] std::size_t getNumNets() const;
 
-    [[nodiscard]] std::size_t addPin(const std::string &cellName, const std::string &netName,
-                                     const Point &offset, bool isInput);
+    std::size_t addPin(std::string_view cellName, std::string_view netName, const Point &offset);
     [[nodiscard]] std::size_t getNumPins() const;
 
     void setCellPosition(std::size_t cellId, const Point &position);
-    void setCellPosition(const std::string &cellName, const Point &position);
+    void setCellPosition(std::string_view cellName, const Point &position);
     [[nodiscard]] Point getCellPosition(std::size_t cellId) const;
-    [[nodiscard]] Point getCellPosition(const std::string &cellName) const;
+    [[nodiscard]] Point getCellPosition(std::string_view cellName) const;
 
     void setCellFixed(std::size_t cellId, bool fixed);
-    void setCellFixed(const std::string &cellName, bool fixed);
+    void setCellFixed(std::string_view cellName, bool fixed);
 
-    [[nodiscard]] std::size_t addRow(double coordinate, double height, double sitewidth,
-                                     double sitespacing);
-    [[nodiscard]] std::size_t addSubrow(std::size_t rowId, double originX, double numSites);
+    std::size_t addRow(double coordinate, double height, double sitewidth, double sitespacing);
+    std::size_t addSubrow(std::size_t rowId, double originX, double numSites);
     [[nodiscard]] std::size_t getNumRows() const;
     [[nodiscard]] const std::vector<RowInfo> &getRows() const;
 
@@ -97,8 +92,6 @@ public:
     [[nodiscard]] const Graph &getGraph() const {
         return graph;
     }
-
-    void clear();
 
     void report() const;
     void reportStatistics() const;

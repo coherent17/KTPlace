@@ -5,21 +5,13 @@
 #include "datamodel/kt_graph.h"
 #include "datamodel/kt_rows.h"
 
-#include <algorithm>
 #include <boost/test/unit_test.hpp>
 #include <cstdint>
-#include <ostream>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 using namespace ktplace;
-
-namespace ktplace {
-std::ostream &operator<<(std::ostream &os, PinRole value) {
-    return os << (value == PinRole::Driver ? "Driver" : "Receiver");
-}
-}  // namespace ktplace
 
 std::size_t addCell(ktDM &db, const std::string &name, double x, double y,
                     bool isTerminal = false) {
@@ -35,21 +27,12 @@ std::size_t addNet(ktDM &db, const std::string &name, double weight = 1.0) {
     return id;
 }
 
-std::size_t addPin(ktDM &db, const std::string &cell, const std::string &net, double x, double y,
-                   bool isInput) {
+std::size_t addPin(ktDM &db, const std::string &cell, const std::string &net, double x, double y) {
     const std::size_t before = db.getNumPins();
-    const std::size_t id = db.addPin(cell, net, Point(x, y), isInput);
+    const std::size_t id = db.addPin(cell, net, Point(x, y));
     const std::size_t after = db.getNumPins();
     BOOST_TEST(id < after);
     BOOST_TEST(after == before + 1);
-    return id;
-}
-
-std::size_t addSubrow(ktDM &db, std::size_t row, double x, double numSites) {
-    const std::size_t before = db.getRows()[row].subrows.size();
-    const std::size_t id = db.addSubrow(row, x, numSites);
-    BOOST_TEST(id == before);
-    BOOST_TEST(db.getRows()[row].subrows.size() == before + 1);
     return id;
 }
 
@@ -69,8 +52,8 @@ BOOST_AUTO_TEST_CASE(two_pin_net_creates_two_edges) {
     addCell(db, "c0", 1.0, 1.0);
     addCell(db, "c1", 1.0, 1.0);
     addNet(db, "n0");
-    addPin(db, "c0", "n0", 0.0, 0.0, true);
-    addPin(db, "c1", "n0", 0.0, 0.0, false);
+    addPin(db, "c0", "n0", 0.0, 0.0);
+    addPin(db, "c1", "n0", 0.0, 0.0);
 
     BOOST_TEST(db.getNumNets() == 1);
     BOOST_TEST(db.getNumPins() == 2);
@@ -82,49 +65,17 @@ BOOST_AUTO_TEST_CASE(net_and_cell_pin_lists_are_consistent) {
     ktDM db;
     addCell(db, "c0", 1.0, 1.0);
     addNet(db, "n0");
-    const std::size_t pin = addPin(db, "c0", "n0", 0.0, 0.0, true);
-    BOOST_TEST(db.getGraph().getCellPins(db.getCellId("c0")).size() == 1);
+    const std::size_t pin = addPin(db, "c0", "n0", 0.0, 0.0);
+    BOOST_TEST(PinsByCell(db.getGraph()).getPinIds(db.getCellId("c0")).size() == 1);
     BOOST_TEST(db.getGraph().getFirstPin(db.getNetId("n0")) == pin);
-}
-
-BOOST_AUTO_TEST_CASE(the_pins_of_a_net_stay_together_in_any_order_they_are_added) {
-    ktDM db;
-    addCell(db, "c0", 1.0, 1.0);
-    addCell(db, "c1", 1.0, 1.0);
-    addNet(db, "n0");
-    addNet(db, "n1");
-    addPin(db, "c1", "n1", 3.0, 0.0, true);
-    addPin(db, "c0", "n0", 1.0, 0.0, true);
-    addPin(db, "c0", "n1", 4.0, 0.0, true);
-    addPin(db, "c1", "n0", 2.0, 0.0, true);
-
-    const Graph &graph = db.getGraph();
-    for (std::size_t n = 0; n < 2; ++n) {
-        BOOST_TEST(graph.getNetPins(n).size() == 2u);
-        for (const Pin &pin : graph.getNetPins(n)) {
-            BOOST_TEST(pin.netId == n);
-        }
-    }
-    double x = 0.0;
-    for (const Pin &pin : graph.getPins()) {
-        BOOST_TEST(pin.offset.x == ++x);
-    }
-    for (std::size_t c = 0; c < 2; ++c) {
-        const std::vector<std::size_t> &pins = graph.getCellPins(c);
-        BOOST_TEST(pins.size() == 2u);
-        BOOST_TEST(std::ranges::is_sorted(pins));
-        for (const std::size_t pin : pins) {
-            BOOST_TEST(graph.getPin(pin).cellId == c);
-        }
-    }
 }
 
 BOOST_AUTO_TEST_CASE(rejects_pins_on_unknown_vertices) {
     ktDM db;
     addCell(db, "c0", 1.0, 1.0);
     addNet(db, "n0");
-    BOOST_CHECK_THROW(addPin(db, "ghost", "n0", 0.0, 0.0, true), std::runtime_error);
-    BOOST_CHECK_THROW(addPin(db, "c0", "ghost", 0.0, 0.0, true), std::runtime_error);
+    BOOST_CHECK_THROW(addPin(db, "ghost", "n0", 0.0, 0.0), std::runtime_error);
+    BOOST_CHECK_THROW(addPin(db, "c0", "ghost", 0.0, 0.0), std::runtime_error);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
@@ -135,35 +86,25 @@ BOOST_AUTO_TEST_CASE(a_pin_joins_a_cell_to_a_net) {
     Graph g;
     const std::size_t cell = g.addCell("c0");
     const std::size_t net = g.addNet("n0");
-    const std::size_t pin = g.addPin(cell, net, PinRole::Driver, Point(1.5, 2.5));
+    const std::size_t pin = g.addPin(cell, net, Point(1.5, 2.5));
 
     BOOST_TEST(g.getCellId("c0") == cell);
     BOOST_TEST(g.getNetId("n0") == net);
     BOOST_TEST(g.getPin(pin).cellId == cell);
     BOOST_TEST(g.getPin(pin).netId == net);
-    BOOST_TEST(g.getPin(pin).role == PinRole::Driver);
     BOOST_TEST(g.getPin(pin).offset.x == 1.5);
-    BOOST_TEST(g.getCellPins(cell).size() == 1);
+    BOOST_TEST(PinsByCell(g).getPinIds(cell).size() == 1);
     BOOST_TEST(g.getNetPins(net).size() == 1);
 }
 
 BOOST_AUTO_TEST_CASE(cell_and_net_ids_are_separate_spaces) {
     Graph g;
-    (void)g.addCell("c0");
-    (void)g.addNet("n0");
+    g.addCell("c0");
+    g.addNet("n0");
     BOOST_TEST(g.getNumCells() == 1);
     BOOST_TEST(g.getNumNets() == 1);
     BOOST_TEST(g.getCellId("c0") == 0);
     BOOST_TEST(g.getNetId("n0") == 0);
-}
-
-BOOST_AUTO_TEST_CASE(clear_resets_the_id_counters) {
-    Graph g;
-    (void)g.addCell("c0");
-    (void)g.addNet("n0");
-    g.clear();
-    BOOST_TEST(g.addCell("again") == 0);
-    BOOST_TEST(g.addNet("again") == 0);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
@@ -173,8 +114,8 @@ BOOST_AUTO_TEST_CASE(the_checksum_follows_the_placement) {
         addCell(db, "c0", 2.0, 1.0);
         addCell(db, "c1", 3.0, 1.0);
         addNet(db, "n0");
-        addPin(db, "c0", "n0", 0.5, 0.5, true);
-        addPin(db, "c1", "n0", 0.0, 0.0, false);
+        addPin(db, "c0", "n0", 0.5, 0.5);
+        addPin(db, "c1", "n0", 0.0, 0.0);
         db.setCellPosition("c0", Point(4.0, 0.0));
     };
     ktDM a;
@@ -186,23 +127,6 @@ BOOST_AUTO_TEST_CASE(the_checksum_follows_the_placement) {
     BOOST_TEST(a.getChecksum() != b.getChecksum());
     a.setCellPosition("c1", Point(1.0, 0.0));
     BOOST_TEST(a.getChecksum() == b.getChecksum());
-}
-
-BOOST_AUTO_TEST_CASE(ktDM_clear_resets_everything) {
-    ktDM db;
-    addCell(db, "c0", 1.0, 1.0);
-    addNet(db, "n0");
-    addPin(db, "c0", "n0", 0.0, 0.0, true);
-    const std::size_t row = db.addRow(0.0, 1.0, 1.0, 1.0);
-    addSubrow(db, row, 0.0, 10.0);
-
-    db.clear();
-
-    BOOST_TEST(db.getNumCells() == 0);
-    BOOST_TEST(db.getNumNets() == 0);
-    BOOST_TEST(db.getNumPins() == 0);
-    BOOST_TEST(db.getNumRows() == 0);
-    BOOST_TEST(db.getRows().empty());
 }
 
 BOOST_AUTO_TEST_SUITE(row_fences)
@@ -267,12 +191,12 @@ BOOST_AUTO_TEST_CASE(adjacent_rectangles_of_one_region_merge_and_rows_without_fe
 BOOST_AUTO_TEST_CASE(fenced_rows_label_each_piece_with_its_region) {
     ktDM db;
     const std::size_t row = db.addRow(0.0, 10.0, 1.0, 1.0);
-    (void)db.addSubrow(row, 0.0, 100.0);
+    db.addSubrow(row, 0.0, 100.0);
     const std::size_t cell = db.addCell("m0", 1.0, 10.0);
     (void)cell;
     ConstraintMgr mgr;
     const int id = mgr.addRegion("f0", {Point(20.0, 0.0), Point(50.0, 10.0)});
-    (void)mgr.assignByPrefix(id, "m", db.getGraph());
+    mgr.assignByPrefix(id, "m", db.getGraph());
     db.setConstraints(std::move(mgr));
 
     const std::vector<Row> rows = db.getFencedRows();
@@ -329,7 +253,7 @@ namespace {
 struct TwoRows {
     TwoRows() {
         for (const double y : {0.0, 10.0}) {
-            (void)db.addSubrow(db.addRow(y, 10.0, 1.0, 1.0), 0.0, 200.0);
+            db.addSubrow(db.addRow(y, 10.0, 1.0, 1.0), 0.0, 200.0);
         }
     }
 
@@ -367,7 +291,7 @@ BOOST_FIXTURE_TEST_CASE(a_cell_must_stand_on_a_row_and_a_site, TwoRows) {
 }
 
 BOOST_FIXTURE_TEST_CASE(rows_at_one_height_are_joined, TwoRows) {
-    (void)db.addSubrow(db.addRow(0.0, 10.0, 1.0, 1.0), 300.0, 50.0);
+    db.addSubrow(db.addRow(0.0, 10.0, 1.0, 1.0), 300.0, 50.0);
     const std::vector<Row> rows = db.getFencedRows();
     BOOST_TEST_REQUIRE(rows.size() == 2u);
     BOOST_TEST_REQUIRE(rows.front().subrows.size() == 2u);

@@ -54,9 +54,9 @@ Geomean gap to DREAMPlace 3.0: -8.3% over 8 design(s).
 
 | design | ours | legal | time | Kraftwerk2 | NTUplace3 | ours vs K2 |
 |---|---|---|---|---|---|---|
-| dma | 3.807e+08 | PASS | 5.1 s | – | – | – |
-| dsp1 | 8.044e+08 | PASS | 6.9 s | – | – | – |
-| dsp2 | 7.762e+08 | PASS | 7.5 s | – | – | – |
+| dma | 4.207e+08 | PASS | 7.8 s | – | – | – |
+| dsp1 | 1.000e+09 | PASS | 11.0 s | – | – | – |
+| dsp2 | 9.244e+08 | PASS | 10.9 s | – | – | – |
 | ibm01 | 2.358e+06 | PASS | 1.9 s | 2.240e+06 | 2.170e+06 | +5.3% |
 | ibm02 | 5.060e+06 | PASS | 5.1 s | 4.900e+06 | 4.630e+06 | +3.3% |
 | ibm03 | 6.646e+06 | PASS | 5.5 s | 6.610e+06 | 6.650e+06 | +0.5% |
@@ -75,10 +75,12 @@ Geomean gap to DREAMPlace 3.0: -8.3% over 8 design(s).
 | ibm16 | 5.517e+07 | PASS | 61.0 s | 5.417e+07 | 5.759e+07 | +1.9% |
 | ibm17 | 6.590e+07 | PASS | 73.2 s | 6.663e+07 | 6.673e+07 | -1.1% |
 | ibm18 | 4.146e+07 | PASS | 43.7 s | 4.236e+07 | 4.158e+07 | -2.1% |
-| risc1 | 1.324e+09 | PASS | 17.8 s | – | – | – |
-| risc2 | 1.391e+09 | PASS | 6.9 s | – | – | – |
+| risc1 | 1.538e+09 | PASS | 12.3 s | – | – | – |
+| risc2 | 1.377e+09 | PASS | 24.9 s | – | – | – |
 
 Geomean gap to Kraftwerk2: -0.3% over 18 design(s).
+
+The I/O pads of `dma`, `dsp1`, `dsp2`, `risc1` and `risc2` have no size in their files and are read as points; results from before the pads were read are shorter and not comparable.
 
 ## Sources
 

@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <utility>
 #include <vector>
 
 namespace ktplace {
@@ -53,14 +52,11 @@ public:
         return area;
     }
 
-    [[nodiscard]] std::size_t addRow(double coordinate, double height, double sitewidth,
-                                     double sitespacing);
-    [[nodiscard]] std::size_t addSubrow(std::size_t rowId, double originX, double numSites);
+    std::size_t addRow(double coordinate, double height, double sitewidth, double sitespacing);
+    std::size_t addSubrow(std::size_t rowId, double originX, double numSites);
 
     [[nodiscard]] const std::vector<RowInfo> &getRows() const;
     [[nodiscard]] std::size_t getNumRows() const;
-
-    void clear();
 
 private:
     BBox area;

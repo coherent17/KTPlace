@@ -21,7 +21,7 @@ constexpr double rowWidth = 120.0;
 void makeMixedClump(ktDM &db) {
     for (int r = 0; r < rowCount; ++r) {
         const std::size_t row = db.addRow(r * rowHeight, rowHeight, 1.0, 1.0);
-        (void)db.addSubrow(row, 0.0, rowWidth);
+        db.addSubrow(row, 0.0, rowWidth);
     }
     std::uint64_t state = 99;
     const auto next = [&state] {
@@ -36,9 +36,9 @@ void makeMixedClump(ktDM &db) {
     }
     for (int i = 0; i < 160; ++i) {
         const std::string net = "n" + std::to_string(i);
-        (void)db.addNet(net);
-        (void)db.addPin("c" + std::to_string(i), net, Point(0.5, 0.5), false);
-        (void)db.addPin("c" + std::to_string((i * 37 + 11) % 160), net, Point(0.5, 0.5), true);
+        db.addNet(net);
+        db.addPin("c" + std::to_string(i), net, Point(0.5, 0.5));
+        db.addPin("c" + std::to_string((i * 37 + 11) % 160), net, Point(0.5, 0.5));
     }
 }
 

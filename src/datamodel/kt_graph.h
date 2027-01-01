@@ -4,17 +4,13 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
-#include <unordered_map>
+#include <string_view>
 #include <vector>
 
 namespace ktplace {
-
-enum class PinRole {
-    Driver,
-    Receiver,
-};
 
 class Vertex {
 public:
@@ -51,38 +47,32 @@ class Pin {
 public:
     std::uint32_t cellId = 0;
     std::uint32_t netId = 0;
-    PinRole role = PinRole::Receiver;
-
     Point offset;
 };
 
 class Graph {
 public:
-    Graph();
-    ~Graph();
-
-    Graph(const Graph &) = delete;
-    Graph &operator=(const Graph &) = delete;
-
-    Graph(Graph &&) noexcept = default;
-    Graph &operator=(Graph &&) noexcept = default;
-
-    [[nodiscard]] std::size_t addCell(const std::string &name);
-    [[nodiscard]] bool hasCell(const std::string &name) const;
-    [[nodiscard]] std::size_t getCellId(const std::string &name) const;
+    std::size_t addCell(std::string_view name);
+    [[nodiscard]] std::optional<std::size_t> getCellNamed(std::string_view name) const;
+    [[nodiscard]] std::size_t getCellId(std::string_view name) const;
     [[nodiscard]] Vertex &getCell(std::size_t id) {
         return cells.at(id);
     }
     [[nodiscard]] const Vertex &getCell(std::size_t id) const {
         return cells.at(id);
     }
+    [[nodiscard]] std::span<Vertex> getCells() noexcept {
+        return cells;
+    }
+    [[nodiscard]] std::span<const Vertex> getCells() const noexcept {
+        return cells;
+    }
     [[nodiscard]] std::size_t getNumCells() const noexcept {
         return cells.size();
     }
 
-    [[nodiscard]] std::size_t addNet(const std::string &name, double weight = 1.0);
-    [[nodiscard]] bool hasNet(const std::string &name) const;
-    [[nodiscard]] std::size_t getNetId(const std::string &name) const;
+    std::size_t addNet(std::string_view name, double weight = 1.0);
+    [[nodiscard]] std::size_t getNetId(std::string_view name) const;
     [[nodiscard]] const Net &getNet(std::size_t id) const {
         return nets.at(id);
     }
@@ -90,8 +80,7 @@ public:
         return nets.size();
     }
 
-    [[nodiscard]] std::size_t addPin(std::size_t cellId, std::size_t netId, PinRole role,
-                                     const Point &offset);
+    std::size_t addPin(std::size_t cellId, std::size_t netId, const Point &offset);
     [[nodiscard]] const std::vector<Pin> &getPins() const noexcept {
         return pins;
     }
@@ -110,24 +99,37 @@ public:
         return std::span(pins).subspan(first, firstPinOfNet.at(netId + 1) - first);
     }
 
-    [[nodiscard]] const std::vector<std::size_t> &getCellPins(std::size_t cellId) const {
-        return cellPinIds.at(cellId);
-    }
-
-    void clear();
-
 private:
-    void shiftPinIds(std::size_t first);
+    static constexpr std::uint32_t noCell = static_cast<std::uint32_t>(-1);
+
+    struct NameSlot {
+        std::uint32_t hash = 0;
+        std::uint32_t cellId = noCell;
+    };
+
+    [[nodiscard]] std::size_t getSlotOf(std::string_view name, std::uint32_t hash) const;
+    void growNameSlots();
 
     std::vector<Vertex> cells;
     std::vector<Net> nets;
     std::vector<Pin> pins;
 
-    std::unordered_map<std::string, std::size_t> cellByName;
-    std::unordered_map<std::string, std::size_t> netByName;
-
     std::vector<std::size_t> firstPinOfNet{0};
-    std::vector<std::vector<std::size_t>> cellPinIds;
+    std::vector<NameSlot> nameSlots = std::vector<NameSlot>(16);
+};
+
+class PinsByCell {
+public:
+    explicit PinsByCell(const Graph &graph);
+
+    [[nodiscard]] std::span<const std::uint32_t> getPinIds(std::size_t cellId) const {
+        const std::size_t first = firstOfCell[cellId];
+        return std::span(pinIds).subspan(first, firstOfCell.at(cellId + 1) - first);
+    }
+
+private:
+    std::vector<std::uint32_t> firstOfCell;
+    std::vector<std::uint32_t> pinIds;
 };
 
 }  // namespace ktplace

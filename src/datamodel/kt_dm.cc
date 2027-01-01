@@ -12,10 +12,10 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <format>
 #include <functional>
 #include <iterator>
@@ -25,6 +25,7 @@
 #include <oneapi/tbb/parallel_reduce.h>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -134,8 +135,8 @@ private:
 std::size_t getCellsOutside(const Graph &graph, const BBox &die) {
     constexpr double tolerance = 1e-6;
     std::size_t outside = 0;
-    for (std::size_t v = 0; v < graph.getNumCells(); ++v) {
-        const BBox box = graph.getCell(v).getBox();
+    for (const Vertex &cell : graph.getCells()) {
+        const BBox box = cell.getBox();
         const bool inside = box.lowerLeft.x >= die.lowerLeft.x - tolerance &&
                             box.lowerLeft.y >= die.lowerLeft.y - tolerance &&
                             box.upperRight.x <= die.upperRight.x + tolerance &&
@@ -155,8 +156,7 @@ FenceDefects getFenceDefects(const Graph &graph, const ConstraintMgr &fences) {
     if (fences.getNumRegions() == 0) {
         return defects;
     }
-    for (std::size_t v = 0; v < graph.getNumCells(); ++v) {
-        const Vertex &cell = graph.getCell(v);
+    for (const Vertex &cell : graph.getCells()) {
         const BBox box = cell.getBox();
         if (cell.regionId != noRegion) {
             defects.outsideOwn += fences.containsBox(cell.regionId, box) ? 0 : 1;
@@ -300,7 +300,7 @@ void measureStatistics(RoutingDemand &map) {
 
 }  // namespace
 
-std::size_t ktDM::addCell(const std::string &name, double width, double height, bool isTerminal) {
+std::size_t ktDM::addCell(std::string_view name, double width, double height, bool isTerminal) {
     const std::size_t id = graph.addCell(name);
     Vertex &v = graph.getCell(id);
     v.width = width;
@@ -309,15 +309,7 @@ std::size_t ktDM::addCell(const std::string &name, double width, double height, 
     return id;
 }
 
-void ktDM::markIoPin(const std::string &name) {
-    graph.getCell(graph.getCellId(name)).isIoPin = true;
-}
-
-bool ktDM::hasCell(const std::string &name) const {
-    return graph.hasCell(name);
-}
-
-std::size_t ktDM::getCellId(const std::string &name) const {
+std::size_t ktDM::getCellId(std::string_view name) const {
     return graph.getCellId(name);
 }
 
@@ -326,31 +318,15 @@ std::size_t ktDM::getNumCells() const {
 }
 
 std::size_t ktDM::getNumTerminals() const {
-    const Graph &g = graph;
-    return tbb::parallel_reduce(
-        tbb::blocked_range<std::size_t>(0, g.getNumCells()), std::size_t(0),
-        [&](const tbb::blocked_range<std::size_t> &r, std::size_t acc) {
-            for (std::size_t i = r.begin(); i < r.end(); ++i) {
-                if (g.getCell(i).isTerminal) {
-                    ++acc;
-                }
-            }
-            return acc;
-        },
-        [](std::size_t a, std::size_t b) {
-            return a + b;
-        });
+    return static_cast<std::size_t>(
+        std::ranges::count(graph.getCells(), true, &Vertex::isTerminal));
 }
 
-std::size_t ktDM::addNet(const std::string &name, double weight) {
+std::size_t ktDM::addNet(std::string_view name, double weight) {
     return graph.addNet(name, weight);
 }
 
-bool ktDM::hasNet(const std::string &name) const {
-    return graph.hasNet(name);
-}
-
-std::size_t ktDM::getNetId(const std::string &name) const {
+std::size_t ktDM::getNetId(std::string_view name) const {
     return graph.getNetId(name);
 }
 
@@ -358,11 +334,8 @@ std::size_t ktDM::getNumNets() const {
     return graph.getNumNets();
 }
 
-std::size_t ktDM::addPin(const std::string &cellName, const std::string &netName,
-                         const Point &offset, bool isInput) {
-    const std::size_t cellId = getCellId(cellName);
-    const std::size_t netId = getNetId(netName);
-    return graph.addPin(cellId, netId, isInput ? PinRole::Receiver : PinRole::Driver, offset);
+std::size_t ktDM::addPin(std::string_view cellName, std::string_view netName, const Point &offset) {
+    return graph.addPin(getCellId(cellName), getNetId(netName), offset);
 }
 
 std::size_t ktDM::getNumPins() const {
@@ -373,7 +346,7 @@ void ktDM::setCellPosition(std::size_t cellId, const Point &position) {
     graph.getCell(cellId).position = position;
 }
 
-void ktDM::setCellPosition(const std::string &cellName, const Point &position) {
+void ktDM::setCellPosition(std::string_view cellName, const Point &position) {
     setCellPosition(getCellId(cellName), position);
 }
 
@@ -381,7 +354,7 @@ Point ktDM::getCellPosition(std::size_t cellId) const {
     return graph.getCell(cellId).position;
 }
 
-Point ktDM::getCellPosition(const std::string &cellName) const {
+Point ktDM::getCellPosition(std::string_view cellName) const {
     return getCellPosition(getCellId(cellName));
 }
 
@@ -389,7 +362,7 @@ void ktDM::setCellFixed(std::size_t cellId, bool fixed) {
     graph.getCell(cellId).isFixed = fixed;
 }
 
-void ktDM::setCellFixed(const std::string &cellName, bool fixed) {
+void ktDM::setCellFixed(std::string_view cellName, bool fixed) {
     setCellFixed(getCellId(cellName), fixed);
 }
 
@@ -399,11 +372,6 @@ std::size_t ktDM::addRow(double coordinate, double height, double sitewidth, dou
 
 std::size_t ktDM::addSubrow(std::size_t rowId, double originX, double numSites) {
     return dieInfo.addSubrow(rowId, originX, numSites);
-}
-
-void ktDM::clear() {
-    graph.clear();
-    dieInfo.clear();
 }
 
 std::size_t ktDM::getNumRows() const {
@@ -437,8 +405,7 @@ bool ktDM::hasFences() const {
 void ktDM::reportUtilisation() const {
     double movableArea = 0.0;
     double fixedArea = 0.0;
-    for (std::size_t c = 0; c < getNumCells(); ++c) {
-        const Vertex &cell = graph.getCell(c);
+    for (const Vertex &cell : graph.getCells()) {
         (cell.isMovable() ? movableArea : fixedArea) += cell.getArea();
     }
     double rowArea = 0.0;
@@ -472,16 +439,13 @@ void ktDM::reportUtilisation() const {
 void ktDM::report() const {
     std::size_t moved = 0;
     BBox box = BBox::getEmpty();
-    const Graph &g = getGraph();
-    for (std::size_t v = 0; v < g.getNumCells(); ++v) {
-        const Vertex &vert = g.getCell(v);
-        box.extend(vert.position);
-        moved += (vert.position.x != 0.0 || vert.position.y != 0.0) ? 1 : 0;
+    for (const Vertex &cell : graph.getCells()) {
+        box.extend(cell.position);
+        moved += cell.position == Point() ? 0 : 1;
     }
     ktlog.echo(
         "Loaded placement: {}/{} cells carry a position, bbox x[{:.1f},{:.1f}] y[{:.1f},{:.1f}]",
-        moved, g.getNumCells(), box.lowerLeft.x, box.upperRight.x, box.lowerLeft.y,
-        box.upperRight.y);
+        moved, getNumCells(), box.lowerLeft.x, box.upperRight.x, box.lowerLeft.y, box.upperRight.y);
     ktlog.echo("Loaded: {} cells ({} terminals), {} nets, {} pins, {} rows", getNumCells(),
                getNumTerminals(), getNumNets(), getNumPins(), getNumRows());
 }
@@ -515,9 +479,9 @@ Solution ktDM::getSolution() const {
     Solution solution;
     solution.x.reserve(getNumCells());
     solution.y.reserve(getNumCells());
-    for (std::size_t v = 0; v < getNumCells(); ++v) {
-        solution.x.push_back(graph.getCell(v).position.x);
-        solution.y.push_back(graph.getCell(v).position.y);
+    for (const Vertex &cell : graph.getCells()) {
+        solution.x.push_back(cell.position.x);
+        solution.y.push_back(cell.position.y);
     }
     return solution;
 }
@@ -565,11 +529,12 @@ std::vector<std::size_t> ktDM::getCellsTallerThan(std::size_t rows) const {
 
 std::vector<Row> ktDM::getFencedRows() const {
     std::vector<FenceRect> rects;
-    const ConstraintMgr &mgr = getConstraints();
-    for (int id = 0; id < static_cast<int>(mgr.getNumRegions()); ++id) {
-        for (const BBox &rc : mgr.getRegion(id)->rects) {
-            rects.push_back(FenceRect{.box = rc, .region = id});
+    int id = 0;
+    for (const Region &region : fences.getRegions()) {
+        for (const BBox &box : region.rects) {
+            rects.push_back(FenceRect{.box = box, .region = id});
         }
+        ++id;
     }
     std::vector<Row> out;
     out.reserve(getRows().size());
@@ -595,8 +560,7 @@ std::vector<Row> ktDM::getFencedRows() const {
 
 int ktDM::getRegionOf(std::size_t cellId) const {
     const int region = graph.getCell(cellId).regionId;
-    return region >= 0 && static_cast<std::size_t>(region) < fences.getNumRegions() ? region
-                                                                                    : noRegion;
+    return fences.getRegion(region) != nullptr ? region : noRegion;
 }
 
 std::size_t ktDM::getNumMovableCells() const {
@@ -615,9 +579,9 @@ std::vector<std::size_t> ktDM::getMovableCells() const {
 
 std::vector<BBox> ktDM::getFixedCellBoxes() const {
     std::vector<BBox> boxes;
-    for (std::size_t v = 0; v < getNumCells(); ++v) {
-        if (graph.getCell(v).isFixed) {
-            boxes.push_back(graph.getCell(v).getBox());
+    for (const Vertex &cell : graph.getCells()) {
+        if (cell.isFixed) {
+            boxes.push_back(cell.getBox());
         }
     }
     return boxes;
@@ -625,8 +589,7 @@ std::vector<BBox> ktDM::getFixedCellBoxes() const {
 
 std::vector<BBox> ktDM::getFixedCellAndIoPinBoxes() const {
     std::vector<BBox> boxes;
-    for (std::size_t v = 0; v < getNumCells(); ++v) {
-        const Vertex &cell = graph.getCell(v);
+    for (const Vertex &cell : graph.getCells()) {
         if (!cell.isMovable() && cell.width > 0.0 && cell.height > 0.0) {
             boxes.push_back(cell.getBox());
         }
@@ -653,45 +616,42 @@ void ktDM::checkPlacement() const {
 }
 
 std::uint32_t ktDM::getChecksum() const {
-    std::uint32_t h = 2166136261U;
-    const auto mix = [&h](const auto &value) {
-        unsigned char bytes[sizeof(value)];
-        std::memcpy(bytes, &value, sizeof(value));
-        for (const unsigned char b : bytes) {
-            h = (h ^ b) * 16777619U;
-        }
+    std::uint64_t hash = 0;
+    const auto mix = [&hash](std::uint64_t word) {
+        hash = (hash ^ word) * 0x9E3779B97F4A7C15U;
+        hash ^= hash >> 32;
     };
-    const Graph &g = getGraph();
-    mix(g.getNumCells());
-    for (std::size_t v = 0; v < g.getNumCells(); ++v) {
-        const Vertex &cell = g.getCell(v);
-        mix(cell.position.x);
-        mix(cell.position.y);
-        mix(cell.width);
-        mix(cell.height);
-        mix(static_cast<std::uint8_t>(cell.isFixed));
+    const auto mixPair = [&mix](double a, double b) {
+        mix(std::bit_cast<std::uint64_t>(a));
+        mix(std::bit_cast<std::uint64_t>(b));
+    };
+    mix(graph.getNumCells());
+    for (const Vertex &cell : graph.getCells()) {
+        mixPair(cell.position.x, cell.position.y);
+        mixPair(cell.width, cell.height);
+        mix(cell.isFixed ? 1 : 0);
     }
-    mix(g.getNumNets());
-    for (const Pin &pin : g.getPins()) {
-        mix(static_cast<std::uint64_t>(pin.cellId));
-        mix(static_cast<std::uint64_t>(pin.netId));
-        mix(pin.offset.x);
-        mix(pin.offset.y);
+    mix(graph.getNumNets());
+    for (const Pin &pin : graph.getPins()) {
+        mix(pin.cellId);
+        mix(pin.netId);
+        mixPair(pin.offset.x, pin.offset.y);
     }
-    return h;
+    return static_cast<std::uint32_t>(hash);
 }
 
 void ktDM::reportStatistics() const {
-    const Graph &g = getGraph();
     const double rowHeight = getRows().empty() ? 0.0 : getRows().front().height;
-    std::size_t movable = 0, fixed = 0, macros = 0;
-    double movableWidth = 0.0, macroArea = 0.0;
-    for (std::size_t v = 0; v < g.getNumCells(); ++v) {
-        const Vertex &cell = g.getCell(v);
+    std::size_t movable = 0;
+    std::size_t fixed = 0;
+    std::size_t macros = 0;
+    double movableWidth = 0.0;
+    double macroArea = 0.0;
+    for (const Vertex &cell : graph.getCells()) {
         if (!cell.isMovable()) {
             if (cell.height > rowHeight) {
                 ++macros;
-                macroArea += cell.width * cell.height;
+                macroArea += cell.getArea();
             }
             ++fixed;
             continue;
@@ -703,8 +663,8 @@ void ktDM::reportStatistics() const {
     constexpr std::array<std::size_t, 5> degreeTop{1, 2, 3, 10, 100};
     std::array<std::size_t, degreeTop.size() + 1> byDegree{};
     std::size_t maxDegree = 0;
-    for (std::size_t n = 0; n < g.getNumNets(); ++n) {
-        const std::size_t d = g.getNetPins(n).size();
+    for (std::size_t n = 0; n < getNumNets(); ++n) {
+        const std::size_t d = graph.getNetPins(n).size();
         maxDegree = std::max(maxDegree, d);
         std::size_t bucket = 0;
         while (bucket < degreeTop.size() && d > degreeTop[bucket]) {
@@ -722,7 +682,7 @@ void ktDM::reportStatistics() const {
         }
     }
     const BBox box = getPlacementDieBox();
-    const double nets = static_cast<double>(std::max<std::size_t>(g.getNumNets(), 1));
+    const double nets = static_cast<double>(std::max<std::size_t>(getNumNets(), 1));
 
     ReportTable t("Design statistics");
     t.setHeaders({"measure", "value"});
@@ -731,16 +691,16 @@ void ktDM::reportStatistics() const {
     t.addRow({"rows / sites", std::format("{} / {}", getNumRows(), sites)});
     t.addRow({"row height / site width", std::format("{:g} / {:g}", rowHeight, siteWidth)});
     t.addRow(
-        {"cells (movable / fixed)", std::format("{} ({} / {})", g.getNumCells(), movable, fixed)});
+        {"cells (movable / fixed)", std::format("{} ({} / {})", getNumCells(), movable, fixed)});
     t.addRow({"fixed cells taller than a row (macros)", std::format("{}", macros)});
     t.addRow({"macro area", std::format("{:.6e}", macroArea)});
     t.addRow(
         {"mean movable width",
          std::format("{:.2f}", movable > 0 ? movableWidth / static_cast<double>(movable) : 0.0)});
     t.addRow({"movable cells taller than a row", std::format("{}", getCellsTallerThan(1).size())});
-    t.addRow({"nets / pins", std::format("{} / {}", g.getNumNets(), g.getNumPins())});
+    t.addRow({"nets / pins", std::format("{} / {}", getNumNets(), getNumPins())});
     t.addRow({"pins per net (mean / max)",
-              std::format("{:.2f} / {}", static_cast<double>(g.getNumPins()) / nets, maxDegree)});
+              std::format("{:.2f} / {}", static_cast<double>(getNumPins()) / nets, maxDegree)});
     t.addRow({"nets with 1 / 2 / 3 pins",
               std::format("{} / {} / {}", byDegree[0], byDegree[1], byDegree[2])});
     t.addRow({"nets with 4-10 / 11-100 / >100 pins",

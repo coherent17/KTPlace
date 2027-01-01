@@ -1,38 +1,10 @@
 #pragma once
 
-#include <array>
-#include <istream>
-#include <streambuf>
+#include <optional>
 #include <string>
 
 namespace ktplace {
 
-class GzipFileBuf : public std::streambuf {
-public:
-    explicit GzipFileBuf(const std::string &path);
-    ~GzipFileBuf() override;
+[[nodiscard]] std::optional<std::string> readGzipFile(const std::string &path);
 
-    GzipFileBuf(const GzipFileBuf &) = delete;
-    GzipFileBuf &operator=(const GzipFileBuf &) = delete;
-
-    [[nodiscard]] bool isOpen() const noexcept {
-        return file != nullptr;
-    }
-
-protected:
-    int_type underflow() override;
-
-private:
-    void *file = nullptr;
-    std::array<char, 1 << 16> buffer{};
-};
-
-class GzipInputFile : public std::istream {
-public:
-    explicit GzipInputFile(const std::string &path);
-
-private:
-    GzipFileBuf buf;
-};
-
-}  // namespace ktplace
+}

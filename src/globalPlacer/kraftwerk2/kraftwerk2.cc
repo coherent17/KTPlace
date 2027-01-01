@@ -96,6 +96,7 @@ private:
     const ktDM &db;
     FrameHook onFrame;
     const Graph &graph = db.getGraph();
+    const PinsByCell pinsByCell = PinsByCell(graph);
     const std::vector<std::size_t> cells = db.getMovableCells();
     std::vector<std::size_t> indexOfCell;
     const std::vector<BBox> fixedBoxes = db.getFixedCellBoxes();
@@ -153,7 +154,7 @@ void Kraftwerk2Placer::buildSystem(bool horizontal, bool withRhs, SparseSystem &
     });
     const double lengthFloor = horizontal ? floorX : floorY;
     const auto forEachEdge = [&](std::size_t cell, auto &&visit) {
-        for (const std::size_t id : graph.getCellPins(cells[cell])) {
+        for (const std::uint32_t id : pinsByCell.getPinIds(cells[cell])) {
             const std::size_t k = graph.getPin(id).netId;
             const std::size_t q = id - graph.getFirstPin(k);
             const std::span<const Pin> pins = graph.getNetPins(k);

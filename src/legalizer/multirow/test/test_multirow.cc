@@ -20,7 +20,7 @@ constexpr double rowHeight = 10.0;
 void addRows(ktDM &db, double originX = 0.0) {
     for (int r = 0; r < 10; ++r) {
         const std::size_t row = db.addRow(r * rowHeight, rowHeight, 1.0, 1.0);
-        (void)db.addSubrow(row, originX, 100.0);
+        db.addSubrow(row, originX, 100.0);
     }
 }
 
@@ -43,7 +43,7 @@ BOOST_AUTO_TEST_CASE(a_pile_of_tall_cells_becomes_legal_and_small_cells_stay) {
     ktDM db;
     addRows(db);
     for (int i = 0; i < 40; ++i) {
-        (void)addCell(db, "c" + std::to_string(i), 4.0, 2 + i % 4, Point(40.3, 33.0));
+        addCell(db, "c" + std::to_string(i), 4.0, 2 + i % 4, Point(40.3, 33.0));
     }
     placeTallCells(db);
     BOOST_TEST(db.getDefects().empty());
@@ -71,7 +71,7 @@ BOOST_AUTO_TEST_CASE(tall_cells_end_on_their_side_of_a_fence) {
     const std::size_t other = addCell(db, "o", 20.0, 5, Point(20.0, 20.0));
     ConstraintMgr fences;
     const int region = fences.addRegion("f0", {Point(0.0, 0.0), Point(50.0, 100.0)});
-    (void)fences.assignByPrefix(region, "m", db.getGraph());
+    fences.assignByPrefix(region, "m", db.getGraph());
     db.setConstraints(std::move(fences));
     placeTallCells(db);
     BOOST_TEST((db.getCellPosition(member) == Point(30.0, 20.0)));

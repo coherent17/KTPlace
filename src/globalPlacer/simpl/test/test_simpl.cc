@@ -37,7 +37,7 @@ struct Built {
 void addRows(ktDM &db) {
     for (int r = 0; r < rowCount; ++r) {
         const std::size_t row = db.addRow(r * rowHeight, rowHeight, 1.0, 1.0);
-        (void)db.addSubrow(row, 0.0, rowWidth);
+        db.addSubrow(row, 0.0, rowWidth);
     }
 }
 
@@ -58,9 +58,9 @@ Built buildDesign(ktDM &db, bool withFence, bool pullOthersIn = false) {
     int net = 0;
     const auto addNet = [&](const std::string &a, const std::string &c) {
         const std::string name = "n" + std::to_string(net++);
-        (void)db.addNet(name);
-        (void)db.addPin(a, name, Point(0.0, 0.0), true);
-        (void)db.addPin(c, name, Point(0.0, 0.0), false);
+        db.addNet(name);
+        db.addPin(a, name, Point(0.0, 0.0));
+        db.addPin(c, name, Point(0.0, 0.0));
     };
     for (int i = 0; i + 1 < 60; ++i) {
         addNet("m" + std::to_string(i), "m" + std::to_string(i + 1));
@@ -86,7 +86,7 @@ Built buildDesign(ktDM &db, bool withFence, bool pullOthersIn = false) {
     if (withFence) {
         ConstraintMgr mgr;
         const int id = mgr.addRegion("f0", {Point(fx0, fy0), Point(fx1, fy1)});
-        (void)mgr.assignByPrefix(id, "m", db.getGraph());
+        mgr.assignByPrefix(id, "m", db.getGraph());
         db.setConstraints(std::move(mgr));
     }
     return b;

@@ -1,13 +1,12 @@
 #pragma once
 
 #include "datamodel/kt_graph.h"
-#include "datamodel/kt_rows.h"
 #include "geometry/kt_geometry.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <string>
-#include <unordered_map>
+#include <string_view>
 #include <vector>
 
 namespace ktplace {
@@ -17,7 +16,6 @@ struct Region {
     std::vector<BBox> rects;
     double area = 0.0;
     BBox bounds;
-    std::size_t cellCount = 0;
 
     [[nodiscard]] bool contains(const Point &p) const {
         return bounds.contains(p) && std::ranges::any_of(rects, [&](const BBox &r) {
@@ -28,11 +26,9 @@ struct Region {
 
 class ConstraintMgr {
 public:
-    ConstraintMgr() = default;
-
     int addRegion(std::string name, const std::vector<Point> &points);
 
-    std::size_t assignByPrefix(int regionId, const std::string &prefix, Graph &graph);
+    std::size_t assignByPrefix(int regionId, std::string_view prefix, Graph &graph);
 
     [[nodiscard]] std::size_t getNumRegions() const {
         return regionList.size();
@@ -61,7 +57,6 @@ private:
     [[nodiscard]] double getEscapeEpsilon() const;
 
     std::vector<Region> regionList;
-    std::unordered_map<std::string, int> idByName;
 };
 
 }  // namespace ktplace

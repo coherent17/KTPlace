@@ -5,7 +5,6 @@
 
 #include "datamodel/kt_dm.h"
 #include "globalPlacer/kraftwerk2/kraftwerk2.h"
-#include "util/kt_configMgr.h"
 
 #include <boost/test/unit_test.hpp>
 #include <string>
@@ -27,15 +26,15 @@ std::string getMeshCell(int c, int r) {
 }
 
 void connect(ktDM &db, const std::string &net, const std::string &a, const std::string &b) {
-    (void)db.addNet(net);
-    (void)db.addPin(a, net, Point(1.0, 2.0), false);
-    (void)db.addPin(b, net, Point(0.5, 0.5), true);
+    db.addNet(net);
+    db.addPin(a, net, Point(1.0, 2.0));
+    db.addPin(b, net, Point(0.5, 0.5));
 }
 
 void makeMesh(ktDM &db) {
     for (int r = 0; r < static_cast<int>(side / rowHeight); ++r) {
         const std::size_t row = db.addRow(r * rowHeight, rowHeight, 1.0, 1.0);
-        (void)db.addSubrow(row, 0.0, side);
+        db.addSubrow(row, 0.0, side);
     }
     const Point corners[4] = {Point(40.0, 40.0), Point(60.0, 40.0), Point(40.0, 60.0),
                               Point(60.0, 60.0)};
