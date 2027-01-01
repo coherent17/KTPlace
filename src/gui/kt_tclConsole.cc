@@ -15,8 +15,7 @@ namespace ktplace::gui {
 namespace {
 
 constexpr int maxLines = 20000;
-const QColor commandColour(0xff, 0xd5, 0x4f);
-const QColor errorColour(0xf2, 0x6b, 0x6b);
+const QColor errorColour(0xc0, 0x20, 0x20);
 
 }  // namespace
 
@@ -73,7 +72,7 @@ void TclConsole::submit(const QString &command) {
 void TclConsole::append(const QString &text, Kind kind) {
     QTextCharFormat format;
     if (kind == Kind::Command) {
-        format.setForeground(commandColour);
+        format.setFontWeight(QFont::Bold);
     } else if (kind == Kind::Error) {
         format.setForeground(errorColour);
     }

@@ -340,6 +340,7 @@ void play(MainWindow &window, Recorder &recorder, const QString &design) {
 
     recorder.caption = QStringLiteral("Click a high-fanout cell: gplace pulls its nets together");
     if (const std::optional<std::uint32_t> cell = selectHighFanoutCell(view)) {
+        view.showConnectivity();
         recorder.follow = [&view, &origin, id = *cell] {
             return origin + cellCentre(view, id);
         };
@@ -368,6 +369,7 @@ void play(MainWindow &window, Recorder &recorder, const QString &design) {
     recorder.command(QStringLiteral("check_placement"), 1.8);
     zoomSteps(recorder, view, 22, 1.0 / 1.15, selected, 0.06);
     view.zoomFit();
+    view.hideConnectivity();
     view.selectAt(QPointF(12, view.height() * 0.5));
     recorder.hold(0.8);
 
