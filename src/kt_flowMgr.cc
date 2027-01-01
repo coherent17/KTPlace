@@ -6,6 +6,7 @@
 #include "datamodel/kt_dm.h"
 #include "datamodel/kt_solution.h"
 #include "detailPlacer/fastdp/fastdp.h"
+#include "globalPlacer/cluster/cluster.h"
 #include "globalPlacer/eplace/eplace.h"
 #include "globalPlacer/kraftwerk2/kraftwerk2.h"
 #include "globalPlacer/ntuplace1/ntuplace1.h"
@@ -57,55 +58,46 @@ Solution run(const ktDM &db, const ProgressHooks &hooks) {
     return place(db, options, hooks);
 }
 
+using Placer = Solution (*)(const ktDM &db, const ProgressHooks &hooks);
+
 struct AlgorithmEntry {
     std::string_view name;
-    std::string_view heading;
-    Solution (*run)(const ktDM &db, const ProgressHooks &hooks) = nullptr;
-    const AlgorithmEntry *aroundMacros = nullptr;
+    std::string_view title;
+    Placer run = nullptr;
+    Placer resume = nullptr;
     bool placesTallCells = false;
 };
 
-constexpr AlgorithmEntry eplaceAroundMacros{.name = "eplace",
-                                            .heading = "Placement around macros - ePlace",
-                                            .run = run<eplace::resumeEplace, EplaceOptions>};
-
-constexpr AlgorithmEntry simplAroundMacros{.name = "simpl",
-                                           .heading = "Placement around macros - SimPL",
-                                           .run = run<simpl::resumeSimpl, SimplOptions>};
-
 constexpr std::array globalPlacers{
     AlgorithmEntry{.name = "eplace",
-                   .heading = "Global placement - ePlace",
+                   .title = "ePlace",
                    .run = run<eplace::runEplace, EplaceOptions>,
-                   .aroundMacros = &eplaceAroundMacros},
+                   .resume = run<eplace::resumeEplace, EplaceOptions>},
     AlgorithmEntry{.name = "simpl",
-                   .heading = "Global placement - SimPL",
+                   .title = "SimPL",
                    .run = run<simpl::runSimpl, SimplOptions>,
-                   .aroundMacros = &simplAroundMacros},
+                   .resume = run<simpl::resumeSimpl, SimplOptions>},
     AlgorithmEntry{.name = "ntuplace1",
-                   .heading = "Global placement - NTUplace1",
+                   .title = "NTUplace1",
                    .run = run<ntuplace1::runNtuplace1, Ntuplace1Options>},
     AlgorithmEntry{.name = "kraftwerk2",
-                   .heading = "Global placement - Kraftwerk2",
+                   .title = "Kraftwerk2",
                    .run = run<kraftwerk2::runKraftwerk2, Kraftwerk2Options>},
 };
 
 constexpr std::array legalizers{
-    AlgorithmEntry{.name = "abacus",
-                   .heading = "Legalization - Abacus",
-                   .run = run<abacus::runAbacus, AbacusOptions>},
-    AlgorithmEntry{.name = "tetris",
-                   .heading = "Legalization - Tetris",
-                   .run = run<tetris::runTetris, TetrisOptions>},
+    AlgorithmEntry{
+        .name = "abacus", .title = "Abacus", .run = run<abacus::runAbacus, AbacusOptions>},
+    AlgorithmEntry{
+        .name = "tetris", .title = "Tetris", .run = run<tetris::runTetris, TetrisOptions>},
     AlgorithmEntry{.name = "ripplelg",
-                   .heading = "Legalization - RippleLG",
+                   .title = "RippleLG",
                    .run = run<ripplelg::runRipplelg, RipplelgOptions>,
                    .placesTallCells = true},
 };
 
-constexpr AlgorithmEntry detailedPlacer{.name = "fastdp",
-                                        .heading = "Detailed placement - FastDP",
-                                        .run = run<fastdp::runFastdp, FastdpOptions>};
+constexpr AlgorithmEntry detailedPlacer{
+    .name = "fastdp", .title = "FastDP", .run = run<fastdp::runFastdp, FastdpOptions>};
 
 std::string getNameList(std::span<const AlgorithmEntry> entries) {
     std::string list(entries.front().name);
@@ -223,7 +215,10 @@ private:
     void runDetailedPlacement();
     void chooseAlgorithms();
     void runStage(std::string_view name, const std::function<void()> &work);
-    void run(const AlgorithmEntry &algorithm);
+    void run(const AlgorithmEntry &algorithm, std::string_view heading, Placer place);
+    void placeClusters(const ClusterOptions &clusterOptions);
+    ProgressHooks getHooks(const AlgorithmEntry &algorithm, std::string_view heading,
+                           std::function<Solution(const Solution &)> getCells = std::identity());
     void savePlacement(const std::string &outputPath) const;
     void drawPictures();
     void commit(std::string_view stageName);
@@ -464,15 +459,22 @@ void FlowMgr::Impl::chooseAlgorithms() {
     legalizer = &getChosen(legalizers, chosen.legalizer, "legalizer");
 }
 
-void FlowMgr::Impl::run(const AlgorithmEntry &algorithm) {
+void FlowMgr::Impl::run(const AlgorithmEntry &algorithm, std::string_view heading, Placer place) {
+    db->setSolution(place(*db, getHooks(algorithm, heading)));
+}
+
+ProgressHooks FlowMgr::Impl::getHooks(const AlgorithmEntry &algorithm, std::string_view heading,
+                                      std::function<Solution(const Solution &)> getCells) {
     const double hpwlBefore = committed.size() > 1 ? committed.back().hpwl : 0.0;
-    plots.beginStage(algorithm.name, algorithm.heading, hpwlBefore);
+    plots.beginStage(algorithm.name, std::format("{} - {}", heading, algorithm.title), hpwlBefore);
     ProgressHooks hooks;
     hooks.onBounds = [this](std::span<const BoundsPoint> curve) {
         plots.recordBounds(curve);
     };
     if (plots.isRecordingFrames() || frameHook) {
-        hooks.onFrame = [this](const Solution &solution, const FrameInfo &info) {
+        hooks.onFrame = [this, getCells = std::move(getCells)](const Solution &placed,
+                                                               const FrameInfo &info) {
+            const Solution solution = getCells(placed);
             const CellPositions cells{.x = {solution.x.begin(), solution.x.end()},
                                       .y = {solution.y.begin(), solution.y.end()}};
             const double hpwl = db->getHpwl(solution);
@@ -482,7 +484,20 @@ void FlowMgr::Impl::run(const AlgorithmEntry &algorithm) {
             }
         };
     }
-    db->setSolution(algorithm.run(*db, hooks));
+    return hooks;
+}
+
+void FlowMgr::Impl::placeClusters(const ClusterOptions &clusterOptions) {
+    if (globalPlacer->resume == nullptr) {
+        ktlog.fatal("{} cannot place the cells from where the clusters are; use eplace or simpl",
+                    globalPlacer->title);
+    }
+    const cluster::ClusteredDesign clusters(*db, clusterOptions);
+    const auto getCells = [&clusters](const Solution &placed) {
+        return clusters.getCellPositions(placed);
+    };
+    db->setSolution(getCells(globalPlacer->run(
+        clusters.getDesign(), getHooks(*globalPlacer, "Placement of clusters", getCells))));
 }
 
 void FlowMgr::Impl::runStage(std::string_view name, const std::function<void()> &work) {
@@ -496,8 +511,16 @@ void FlowMgr::Impl::runStage(std::string_view name, const std::function<void()> 
 
 void FlowMgr::Impl::runGlobalPlacement() {
     plots.prepare(options.getPlotDir());
-    runStage("global placement", [this] {
-        run(*globalPlacer);
+    const auto clusterOptions = loadOptions<ClusterOptions>();
+    const bool usesClusters = clusterOptions.algorithm != "none";
+    if (usesClusters) {
+        runStage("placement of clusters", [&] {
+            placeClusters(clusterOptions);
+        });
+    }
+    runStage("global placement", [&] {
+        run(*globalPlacer, "Global placement",
+            usesClusters ? globalPlacer->resume : globalPlacer->run);
     });
     const std::vector<std::size_t> macros =
         db->getCellsTallerThan(loadOptions<FlowOptions>().macroRows);
@@ -508,10 +531,10 @@ void FlowMgr::Impl::runGlobalPlacement() {
         ktlog.beginStep("macros");
         db->setSolution(multirow::placeMacros(*db, macros));
     });
-    if (globalPlacer->aroundMacros != nullptr) {
+    if (globalPlacer->resume != nullptr) {
         runStage("placement around macros", [&] {
             const CellsHeldFixed held(*db, macros);
-            run(*globalPlacer->aroundMacros);
+            run(*globalPlacer, "Placement around macros", globalPlacer->resume);
         });
     }
 }
@@ -526,7 +549,7 @@ void FlowMgr::Impl::runLegalization() {
             db->setSolution(multirow::placeTallCells(*db, tallCells));
         }
         const CellsHeldFixed held(*db, tallCells);
-        run(*legalizer);
+        run(*legalizer, "Legalization", legalizer->run);
     });
     db->checkPlacement();
 }
@@ -534,7 +557,7 @@ void FlowMgr::Impl::runLegalization() {
 void FlowMgr::Impl::runDetailedPlacement() {
     plots.prepare(options.getPlotDir());
     runStage("detailed placement", [this] {
-        run(detailedPlacer);
+        run(detailedPlacer, "Detailed placement", detailedPlacer.run);
     });
     db->checkPlacement();
 }

@@ -3,6 +3,7 @@
 #include "kt_flowMgr.h"
 
 #include "detailPlacer/fastdp/fastdp_options.h"
+#include "globalPlacer/cluster/cluster_options.h"
 #include "globalPlacer/eplace/eplace_options.h"
 #include "globalPlacer/kraftwerk2/kraftwerk2_options.h"
 #include "globalPlacer/ntuplace1/ntuplace1_options.h"
@@ -243,6 +244,8 @@ void registerCommands(tcl::Interpreter &interpreter) {
 
 std::vector<OptionRow> getOptionRowsOf(Component component) {
     switch (component) {
+        case Component::Cluster:
+            return getOptionRows(loadOptions<ClusterOptions>());
         case Component::Simpl:
             return getOptionRows(loadOptions<SimplOptions>());
         case Component::NtuPlace1:
