@@ -1,6 +1,7 @@
 #include "gui/kt_fileDialog.h"
 
 #include "gui/kt_theme.h"
+#include "gui/kt_widgets.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -21,16 +22,16 @@ namespace {
 
 namespace fs = std::filesystem;
 
-const char *getWindowTitle(FileDialog::Kind kind) {
+const char *getTitle(FileDialog::Kind kind) {
     switch (kind) {
         case FileDialog::Kind::Design:
-            return "Open a design###files";
+            return "Open a design";
         case FileDialog::Kind::Script:
-            return "Choose a Tcl script###files";
+            return "Choose a Tcl script";
         case FileDialog::Kind::Image:
             break;
     }
-    return "Save the view as an image###files";
+    return "Save the view as an image";
 }
 
 std::string getDesignFormat(const fs::path &directory) {
@@ -104,35 +105,22 @@ void FileDialog::choose(const fs::path &path) {
 void FileDialog::drawEntries() {
     std::optional<fs::path> next;
     std::optional<fs::path> chosen;
-    const float footer = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;
-    if (ImGui::BeginTable("entries", 2, ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg,
-                          ImVec2(0.0F, -footer))) {
-        ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch, 2.0F);
-        ImGui::TableSetupColumn("kind", ImGuiTableColumnFlags_WidthStretch, 1.0F);
+    if (ImGui::BeginChild("entries", ImVec2(0.0F, -getPixels(42.0F)))) {
         for (std::size_t k = 0; k < entries.size(); ++k) {
             const Entry &entry = entries[k];
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            const float side = ImGui::GetTextLineHeight();
-            const ImVec2 corner = ImGui::GetCursorScreenPos();
-            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 1.5F * side);
-            if (ImGui::Selectable(
-                    entry.name.c_str(), marked == k,
-                    ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick)) {
+            if (drawRow({.icon = entry.isDirectory ? Icon::Folder : Icon::File,
+                         .iconColor = entry.isChoice ? Theme::accent : Theme::faint,
+                         .text = entry.name,
+                         .note = entry.description,
+                         .isMarked = marked == k})) {
                 marked = k;
                 if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                     (entry.isChoice ? chosen : next) = folder / entry.name;
                 }
             }
-            if (entry.isDirectory) {
-                drawIcon(*ImGui::GetWindowDrawList(), Icon::Open, corner, side,
-                         ImGui::GetColorU32(entry.isChoice ? Theme::accent : Theme::muted));
-            }
-            ImGui::TableNextColumn();
-            drawHeading(entry.description);
         }
-        ImGui::EndTable();
     }
+    ImGui::EndChild();
     if (next) {
         enter(*next);
     } else if (chosen) {
@@ -140,20 +128,41 @@ void FileDialog::drawEntries() {
     }
 }
 
-void FileDialog::draw() {
-    if (wantsOpen) {
-        ImGui::OpenPopup("###files");
-        wantsOpen = false;
+void FileDialog::drawFooter() {
+    const bool isImage = kind == Kind::Image;
+    if (isImage) {
+        ImGui::SetNextItemWidth(getPixels(300.0F));
+        ImGui::InputText("##name", &fileName);
+        ImGui::SameLine();
     }
-    const float unit = ImGui::GetFontSize();
-    ImGui::SetNextWindowSize(ImVec2(44.0F * unit, 32.0F * unit), ImGuiCond_Appearing);
+    drawAligned("answers", 1.0F, [&] {
+        if (drawButton({.label = "Cancel", .look = ButtonLook::Soft})) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (drawButton(
+                {.label = isImage ? "Save" : "Open",
+                 .look = ButtonLook::Primary,
+                 .isEnabled = isImage ? !fileName.empty() : marked && entries[*marked].isChoice})) {
+            choose(folder / (isImage ? fileName : entries[*marked].name));
+        }
+    });
+}
+
+void FileDialog::draw() {
+    if (std::exchange(wantsOpen, false)) {
+        ImGui::OpenPopup("files");
+    }
+    ImGui::SetNextWindowSize(ImVec2(getPixels(700.0F), getPixels(540.0F)), ImGuiCond_Appearing);
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing,
                             ImVec2(0.5F, 0.5F));
-    bool isOpen = true;
-    if (!ImGui::BeginPopupModal(getWindowTitle(kind), &isOpen)) {
+    if (!ImGui::BeginPopupModal("files", nullptr,
+                                ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize)) {
         return;
     }
-    if (ImGui::Button("Up")) {
+    drawStrong(getTitle(kind), 20.0F);
+    ImGui::Spacing();
+    if (drawButton({.icon = Icon::ArrowUp, .hint = {"Up one folder"}, .look = ButtonLook::Soft})) {
         enter(folder.parent_path());
     }
     ImGui::SameLine();
@@ -162,22 +171,7 @@ void FileDialog::draw() {
         enter(folderText);
     }
     drawEntries();
-    if (kind == Kind::Image) {
-        ImGui::SetNextItemWidth(18.0F * unit);
-        ImGui::InputText("##name", &fileName);
-        ImGui::SameLine();
-    }
-    const bool canChoose =
-        kind == Kind::Image ? !fileName.empty() : marked && entries[*marked].isChoice;
-    ImGui::BeginDisabled(!canChoose);
-    if (ImGui::Button(kind == Kind::Image ? "Save" : "Open")) {
-        choose(folder / (kind == Kind::Image ? fileName : entries[*marked].name));
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (ImGui::Button("Cancel") || ImGui::Shortcut(ImGuiKey_Escape)) {
-        ImGui::CloseCurrentPopup();
-    }
+    drawFooter();
     ImGui::EndPopup();
 }
 

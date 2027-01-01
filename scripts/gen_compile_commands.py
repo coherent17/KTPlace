@@ -40,8 +40,7 @@ SRC = os.path.join(ROOT, "src")
 FLAGS = "-std=c++2b -Wall -Wextra -Wpedantic -Wshadow -O2 -g -pthread -ffp-contract=off"
 THIRD_PARTY_INCLUDES = " ".join(
     "-isystem %s" % os.path.join(ROOT, "third_party", folder)
-    for folder in ("oneTBB/include", "zlib", "CImg", "imgui", "imgui/backends", "implot",
-                   "glfw/include")
+    for folder in ("oneTBB/include", "zlib", "CImg", "imgui", "imgui/backends", "glfw/include")
 )
 
 

@@ -7,10 +7,12 @@
 #include "gui/kt_layoutStyle.h"
 #include "gui/kt_selectionSet.h"
 #include "gui/kt_theme.h"
+#include "gui/kt_widgets.h"
 #include "visualization/kt_frame.h"
 #include "visualization/kt_png.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -42,6 +44,9 @@ constexpr std::size_t maxNetsShownByPicking = 20000;
 constexpr std::size_t demandBins = 256;
 constexpr float minLabelHeight = 13.0F;
 constexpr float scaleBarWidth = 130.0F;
+constexpr float footerInset = 20.0F;
+constexpr float footerHeight = 54.0F;
+constexpr float leastForNotes = 700.0F;
 
 class CanvasTexture {
 public:
@@ -111,6 +116,13 @@ struct Shown {
     friend bool operator==(const Shown &, const Shown &) = default;
 };
 
+void drawNote(ImDrawList &canvas, const ImVec2 &start, const ImVec2 &end) {
+    const float inset = getPixels(7.0F);
+    canvas.AddRectFilled(ImVec2(start.x - inset, start.y - inset),
+                         ImVec2(end.x + inset, end.y + inset), getPaint(Theme::ground, 0.78F),
+                         inset);
+}
+
 double getRoundLength(double length) {
     const double power = std::pow(10.0, std::floor(std::log10(length)));
     const double lead = length / power;
@@ -166,13 +178,12 @@ private:
     void zoomAt(double factor, const Point &anchor);
     void handleMouse();
     void handleClick(const ImVec2 &mouse);
-    void drawMenu();
     void redraw();
     void markSelection();
     void drawLabels(ImDrawList &canvas) const;
     void drawLabel(ImDrawList &canvas, std::uint32_t cell) const;
     void drawScaleBar(ImDrawList &canvas) const;
-    void drawWelcome() const;
+    void drawCursorPlace(ImDrawList &canvas) const;
 
     std::unique_ptr<LayoutRenderer> renderer;
     std::vector<std::uint32_t> largeCells;
@@ -294,10 +305,12 @@ BBox LayoutView::Impl::getSelectedBounds() const {
 
 void LayoutView::Impl::aimAt(const BBox &area) {
     const double least = 4.0 * frame->geometry->typicalWidth;
-    camera.center = area.getCenter();
+    const double footer = std::min(getPixels(footerHeight), 0.25F * size.y);
     camera.scale = std::min(size.x / std::max(area.getWidth(), least),
-                            size.y / std::max(area.getHeight(), least)) /
+                            (size.y - footer) / std::max(area.getHeight(), least)) /
                    marginAroundDie;
+    const Point middle = area.getCenter();
+    camera.center = Point(middle.x, middle.y - 0.5 * footer / camera.scale);
 }
 
 void LayoutView::Impl::zoomTo(const BBox &area) {
@@ -370,30 +383,6 @@ void LayoutView::Impl::handleMouse() {
         io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] < 16.0F) {
         handleClick(io.MousePos);
     }
-}
-
-void LayoutView::Impl::drawMenu() {
-    if (!ImGui::BeginPopupContextItem("layout menu", ImGuiPopupFlags_MouseButtonRight)) {
-        return;
-    }
-    if (ImGui::MenuItem("Show connectivity", "Ctrl+E", false, !selection.getCells().empty())) {
-        showConnectivity();
-    }
-    if (ImGui::MenuItem("Hide connectivity", "Ctrl+Shift+E", false, !selection.getNets().empty())) {
-        selection.markNets({});
-    }
-    if (ImGui::MenuItem("Zoom to selection", "Z", false, !selection.empty())) {
-        zoomTo(getSelectedBounds());
-    }
-    ImGui::Separator();
-    ImGui::MenuItem("Short nets", nullptr, &style[Layer::ShortNets].isShown);
-    ImGui::MenuItem("Long nets", nullptr, &style[Layer::LongNets].isShown);
-    ImGui::MenuItem("Routing demand", nullptr, &style[Layer::RoutingDemand].isShown);
-    ImGui::Separator();
-    if (ImGui::MenuItem("Zoom to fit", "F")) {
-        zoomFit();
-    }
-    ImGui::EndPopup();
 }
 
 std::size_t LayoutView::Impl::chooseNetStride() const {
@@ -482,24 +471,30 @@ void LayoutView::Impl::drawLabels(ImDrawList &canvas) const {
 }
 
 void LayoutView::Impl::drawScaleBar(ImDrawList &canvas) const {
-    const double length = getRoundLength(scaleBarWidth / camera.scale);
-    const auto pixels = static_cast<float>(length * camera.scale);
-    const ImVec2 start(corner.x + 16.0F, corner.y + size.y - 18.0F);
-    const ImU32 color = ImGui::GetColorU32(ImGuiCol_Text, 0.75F);
-    canvas.AddLine(start, ImVec2(start.x + pixels, start.y), color, 2.0F);
-    canvas.AddLine(ImVec2(start.x, start.y - 5.0F), ImVec2(start.x, start.y + 1.0F), color, 2.0F);
-    canvas.AddLine(ImVec2(start.x + pixels, start.y - 5.0F),
-                   ImVec2(start.x + pixels, start.y + 1.0F), color, 2.0F);
-    canvas.AddText(ImVec2(start.x + 6.0F, start.y - ImGui::GetFontSize() - 5.0F), color,
-                   std::format("{:g} units", length).c_str());
+    const double length = getRoundLength(getPixels(scaleBarWidth) / camera.scale);
+    const std::string words = std::format("{:g}", length);
+    const auto width = static_cast<float>(length * camera.scale);
+    const float notch = getPixels(5.0F);
+    const ImVec2 start(corner.x + getPixels(footerInset),
+                       corner.y + size.y - getPixels(footerInset));
+    const ImVec2 end(start.x + width, start.y);
+    const float top = start.y - ImGui::GetFontSize() - getPixels(3.0F);
+    drawNote(canvas, ImVec2(start.x, top), end);
+    const std::array line{ImVec2(start.x, start.y - notch), start, end,
+                          ImVec2(end.x, end.y - notch)};
+    canvas.AddPolyline(line.data(), static_cast<int>(line.size()), getPaint(Theme::muted),
+                       getPixels(1.5F));
+    canvas.AddText(ImVec2(start.x + 0.5F * (width - getTextWidth(words)), top),
+                   getPaint(Theme::muted), words.c_str());
 }
 
-void LayoutView::Impl::drawWelcome() const {
-    const char *words = "Open a design to place it: Ctrl+O";
-    const ImVec2 extent = ImGui::CalcTextSize(words);
-    ImGui::GetWindowDrawList()->AddText(
-        ImVec2(corner.x + 0.5F * (size.x - extent.x), corner.y + 0.5F * (size.y - extent.y)),
-        ImGui::GetColorU32(ImGuiCol_TextDisabled), words);
+void LayoutView::Impl::drawCursorPlace(ImDrawList &canvas) const {
+    const std::string words = std::format("{:.1f}, {:.1f}", cursorPlace->x, cursorPlace->y);
+    const ImVec2 end(corner.x + size.x - getPixels(footerInset),
+                     corner.y + size.y - getPixels(footerInset));
+    const ImVec2 start(end.x - getTextWidth(words), end.y - ImGui::GetFontSize());
+    drawNote(canvas, start, end);
+    canvas.AddText(start, getPaint(Theme::muted), words.c_str());
 }
 
 void LayoutView::Impl::draw() {
@@ -513,27 +508,30 @@ void LayoutView::Impl::draw() {
                            ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle |
                                ImGuiButtonFlags_MouseButtonRight);
     if (!frame->isDrawable()) {
-        drawWelcome();
         return;
     }
     handleMouse();
-    drawMenu();
     if (isFitted) {
         aimAt(frame->geometry->die);
     }
     redraw();
     ImDrawList &canvas = *ImGui::GetWindowDrawList();
     const ImVec2 end(corner.x + size.x, corner.y + size.y);
-    canvas.AddImage(texture.getReference(), corner, end, ImVec2(0.0F, 1.0F), ImVec2(1.0F, 0.0F));
+    canvas.AddImageRounded(texture.getReference(), corner, end, ImVec2(0.0F, 1.0F),
+                           ImVec2(1.0F, 0.0F), IM_COL32_WHITE, getPixels(Theme::cardRounding));
     canvas.PushClipRect(corner, end, true);
     if (moveTime <= 0.0) {
         drawLabels(canvas);
     }
-    drawScaleBar(canvas);
+    if (size.x > getPixels(leastForNotes)) {
+        drawScaleBar(canvas);
+        if (cursorPlace) {
+            drawCursorPlace(canvas);
+        }
+    }
     if (boxStart) {
-        canvas.AddRectFilled(*boxStart, ImGui::GetMousePos(),
-                             ImGui::GetColorU32(ImGuiCol_Header, 0.7F));
-        canvas.AddRect(*boxStart, ImGui::GetMousePos(), ImGui::GetColorU32(Theme::accent));
+        canvas.AddRectFilled(*boxStart, ImGui::GetMousePos(), getPaint(Theme::accent, 0.15F));
+        canvas.AddRect(*boxStart, ImGui::GetMousePos(), getPaint(Theme::accent));
     }
     canvas.PopClipRect();
 }
@@ -624,10 +622,6 @@ ImVec2 LayoutView::getOnWindow(const Point &place) const {
 
 std::optional<Point> LayoutView::getCursorPlace() const {
     return pImpl->cursorPlace;
-}
-
-double LayoutView::getDrawMilliseconds() const {
-    return pImpl->drawMilliseconds;
 }
 
 bool LayoutView::saveImage(const std::string &file) {

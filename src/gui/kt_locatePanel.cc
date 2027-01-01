@@ -3,8 +3,10 @@
 #include "gui/kt_layout.h"
 #include "gui/kt_layoutView.h"
 #include "gui/kt_theme.h"
+#include "gui/kt_widgets.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <imgui.h>
@@ -55,73 +57,70 @@ void LocatePanel::drawMatches() {
     const std::vector<std::string> &names =
         done.target == Target::Cells ? done.design->name : done.design->netName;
     std::optional<std::uint32_t> chosen;
-    bool wantsZoom = false;
-    if (ImGui::BeginChild("matches", ImVec2(0.0F, -ImGui::GetFrameHeightWithSpacing()),
-                          ImGuiChildFlags_Borders)) {
+    if (ImGui::BeginChild("matches", ImVec2(0.0F, -ImGui::GetFrameHeightWithSpacing()))) {
         ImGuiListClipper clipper;
         clipper.Begin(static_cast<int>(found.size()));
         while (clipper.Step()) {
             for (int k = clipper.DisplayStart; k < clipper.DisplayEnd; ++k) {
                 const std::uint32_t id = found[static_cast<std::size_t>(k)];
-                ImGui::PushID(k);
-                if (ImGui::Selectable(names[id].c_str(), false,
-                                      ImGuiSelectableFlags_AllowDoubleClick)) {
+                if (drawRow({.text = names[id]})) {
                     chosen = id;
-                    wantsZoom = ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
                 }
-                ImGui::PopID();
             }
         }
     }
     ImGui::EndChild();
     if (chosen) {
-        choose({*chosen}, wantsZoom);
+        choose({*chosen}, true);
     }
 }
 
+void LocatePanel::drawHeader() {
+    constexpr std::array targets{"Cells", "Nets"};
+    auto target = static_cast<std::size_t>(wanted.target);
+    drawTabs(targets, target);
+    wanted.target = static_cast<Target>(target);
+    ImGui::SameLine();
+    alignRight(ImGui::GetFrameHeight());
+    if (drawButton({.icon = Icon::Close, .hint = {"Close", ImGuiKey_Escape}}) ||
+        (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && takeEscape())) {
+        isOpen = false;
+    }
+    if (std::exchange(wantsFocus, false)) {
+        ImGui::SetKeyboardFocusHere();
+    }
+    ImGui::SetNextItemWidth(-1.0F);
+    ImGui::InputTextWithHint("##pattern", "Name or pattern: o12*, *clk*", &wanted.pattern);
+}
+
 void LocatePanel::draw() {
-    if (!isOpen) {
+    if (!isOpen || !view.getFrame().isDrawable()) {
+        isOpen = false;
         done = {};
         wanted.design.reset();
         return;
     }
-    const float unit = ImGui::GetFontSize();
-    const ImGuiViewport &window = *ImGui::GetMainViewport();
-    ImGui::SetNextWindowSize(ImVec2(26.0F * unit, 30.0F * unit), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowPos(ImVec2(window.Pos.x + 0.2F * window.Size.x, window.Pos.y + 7.0F * unit),
-                            ImGuiCond_FirstUseEver);
-    if (ImGui::Begin("Locate cells and nets", &isOpen, ImGuiWindowFlags_NoDocking)) {
-        if (wantsFocus) {
-            ImGui::SetKeyboardFocusHere();
-            wantsFocus = false;
-        }
-        ImGui::SetNextItemWidth(-10.0F * unit);
-        ImGui::InputTextWithHint("##pattern", "Name or pattern: o12*, *clk*", &wanted.pattern);
-        for (const auto &[title, target] :
-             {std::pair("Cells", Target::Cells), std::pair("Nets", Target::Nets)}) {
-            ImGui::SameLine();
-            if (ImGui::RadioButton(title, wanted.target == target)) {
-                wanted.target = target;
-            }
-        }
+    const ImGuiViewport &screen = *ImGui::GetMainViewport();
+    ImGui::SetNextWindowSize(ImVec2(getPixels(400.0F), getPixels(440.0F)), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowPos(
+        ImVec2(screen.Pos.x + 0.2F * screen.Size.x, screen.Pos.y + getPixels(70.0F)),
+        ImGuiCond_FirstUseEver);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::GetStyleColorVec4(ImGuiCol_PopupBg));
+    if (ImGui::Begin("Locate", nullptr, ImGuiWindowFlags_NoTitleBar)) {
+        drawHeader();
         update();
-        drawHeading(!done.design           ? std::string("No design is open.")
-                    : done.pattern.empty() ? std::string("Type a name or a pattern.")
-                                           : std::format("{} found", getGrouped(found.size())));
-        if (done.design) {
-            drawMatches();
-            ImGui::BeginDisabled(found.empty());
-            if (ImGui::Button("Select all")) {
-                choose(found, false);
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Select all and zoom")) {
-                choose(found, true);
-            }
-            ImGui::EndDisabled();
+        drawMatches();
+        drawMuted(done.pattern.empty() ? std::string("Type a name or a pattern")
+                                       : std::format("{} found", getGrouped(found.size())));
+        ImGui::SameLine();
+        alignRight(getPixels(92.0F));
+        if (drawButton(
+                {.label = "Select all", .look = ButtonLook::Soft, .isEnabled = !found.empty()})) {
+            choose(found, true);
         }
     }
     ImGui::End();
+    ImGui::PopStyleColor();
 }
 
 }  // namespace ktplace::gui

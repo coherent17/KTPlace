@@ -1,10 +1,12 @@
 #include "gui/kt_windowSettings.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <format>
 #include <imgui_internal.h>
 #include <string>
 #include <utility>
@@ -16,6 +18,12 @@ namespace {
 constexpr std::size_t maxRecentDesigns = 8;
 constexpr const char *section = "KTPlace";
 const std::string recentKey = "Recent=";
+
+constexpr auto sidePanels = std::to_array<std::pair<const char *, SidePanel WindowSettings::*>>({
+    {"Left", &WindowSettings::left},
+    {"Right", &WindowSettings::right},
+    {"Bottom", &WindowSettings::bottom},
+});
 
 }  // namespace
 
@@ -60,10 +68,21 @@ void WindowSettings::read(const std::string &line) {
         width = savedWidth;
         height = savedHeight;
     }
+    for (const auto &[key, panel] : sidePanels) {
+        float size = 0.0F;
+        int isShown = 0;
+        if (std::sscanf(line.c_str(), std::format("{}=%f,%d", key).c_str(), &size, &isShown) == 2) {
+            this->*panel = {.size = size, .isShown = isShown != 0};
+        }
+    }
 }
 
 void WindowSettings::write(ImGuiTextBuffer &out) const {
     out.appendf("[%s][Window]\nSize=%d,%d\n", section, width, height);
+    for (const auto &[key, panel] : sidePanels) {
+        const SidePanel &shown = this->*panel;
+        out.appendf("%s=%.0f,%d\n", key, shown.size, static_cast<int>(shown.isShown));
+    }
     for (const std::string &design : recentDesigns) {
         out.appendf("%s%s\n", recentKey.c_str(), design.c_str());
     }
@@ -75,11 +94,6 @@ void WindowSettings::addRecentDesign(const std::string &design) {
     std::erase(recentDesigns, path);
     recentDesigns.insert(recentDesigns.begin(), path);
     recentDesigns.resize(std::min(recentDesigns.size(), maxRecentDesigns));
-    ImGui::MarkIniSettingsDirty();
-}
-
-void WindowSettings::clearRecentDesigns() {
-    recentDesigns.clear();
     ImGui::MarkIniSettingsDirty();
 }
 

@@ -90,7 +90,7 @@ ifeq ($(GUI)$(STATIC),11)
 endif
 include gui/Master.make
 GUI_OBJS := $(SRCS:%.cc=$(OBJ_DIR)/gui/%.o) $(OBJ_DIR)/gui/fonts.o
-GUI_LIBS := $(LIB_DIR)/libimplot.a $(LIB_DIR)/libimgui.a $(LIB_DIR)/libglfw.a
+GUI_LIBS := $(LIB_DIR)/libimgui.a $(LIB_DIR)/libglfw.a
 NO_GUI_OBJ := $(OBJ_DIR)/gui/kt_noGui.o
 
 # ============================================================================
@@ -262,17 +262,17 @@ $(foreach src,$(TEST_SRCS),$(eval $(call testBinary,$(src))))
 # gui/kt_noGui.cc is linked instead, and --gui says how to get the window.
 # `make gui-test` runs the GUI suite, which needs no display.
 #
-# The window is drawn with Dear ImGui and ImPlot in a GLFW window, all compiled
-# here from third_party/. Only GLFW needs something from the system: the X11
-# headers. X11 and OpenGL themselves are loaded when the window opens.
+# The window is drawn with Dear ImGui in a GLFW window, both compiled here from
+# third_party/. Only GLFW needs something from the system: the X11 headers. X11
+# and OpenGL themselves are loaded when the window opens. The fonts are linked
+# in; scripts/make_gui_fonts.py makes them.
 # ============================================================================
 
 GLFW_DIR := $(THIRD_PARTY)/glfw
 IMGUI_DIR := $(THIRD_PARTY)/imgui
-IMPLOT_DIR := $(THIRD_PARTY)/implot
 
 ifneq ($(filter 1,$(GUI))$(filter gui-test %/test_gui %/gui_demo,$(MAKECMDGOALS)),)
-  ifeq ($(and $(wildcard $(GLFW_DIR)/include),$(wildcard $(IMGUI_DIR)/imgui.h),$(wildcard $(IMPLOT_DIR)/implot.h)),)
+  ifeq ($(and $(wildcard $(GLFW_DIR)/include),$(wildcard $(IMGUI_DIR)/imgui.h)),)
     $(error third_party/ is incomplete: run 'git submodule update --init --recursive')
   endif
   X11_HEADERS := X11/Xcursor/Xcursor.h X11/extensions/XInput2.h X11/extensions/Xinerama.h \
@@ -287,19 +287,17 @@ GLFW_SRCS := context init input monitor platform vulkan window egl_context glx_c
              posix_thread posix_time x11_init x11_monitor x11_window xkb_unicode
 IMGUI_SRCS := imgui imgui_draw imgui_tables imgui_widgets misc/cpp/imgui_stdlib \
               backends/imgui_impl_glfw backends/imgui_impl_opengl3
-IMPLOT_SRCS := implot implot_items
 
-GUI_INCLUDES := -isystem $(IMGUI_DIR) -isystem $(IMGUI_DIR)/backends -isystem $(IMPLOT_DIR) \
-                -isystem $(GLFW_DIR)/include
+GUI_INCLUDES := -isystem $(IMGUI_DIR) -isystem $(IMGUI_DIR)/backends -isystem $(GLFW_DIR)/include
 GUI_LIB_FLAGS := -std=c++20 -O2 -w $(GUI_INCLUDES)
 
 $(eval $(call bundledLibrary,glfw,$(GLFW_DIR)/src,.c,$(CC) -O2 -w -D_GLFW_X11 -D_DEFAULT_SOURCE,$(GLFW_SRCS)))
 $(eval $(call bundledLibrary,imgui,$(IMGUI_DIR),.cpp,$(CXX) $(GUI_LIB_FLAGS),$(IMGUI_SRCS)))
-$(eval $(call bundledLibrary,implot,$(IMPLOT_DIR),.cpp,$(CXX) $(GUI_LIB_FLAGS),$(IMPLOT_SRCS)))
 
 $(GUI_OBJS): INCLUDES += $(GUI_INCLUDES)
+$(filter-out %/fonts.o,$(GUI_OBJS)): $(IMGUI_DIR)/imgui.h
 
-$(OBJ_DIR)/gui/fonts.o: $(addprefix $(IMGUI_DIR)/misc/fonts/,Roboto-Medium.ttf Cousine-Regular.ttf)
+$(OBJ_DIR)/gui/fonts.o: $(wildcard gui/fonts/*.ttf)
 	@mkdir -p $(@D)
 	@cd $(<D) && $(LD) -r -b binary -z noexecstack -o $(abspath $@) $(^F)
 

@@ -1,8 +1,11 @@
 #include "gui/kt_logPanel.h"
 
 #include "gui/kt_theme.h"
+#include "gui/kt_widgets.h"
 #include "util/kt_log.h"
 
+#include <algorithm>
+#include <format>
 #include <misc/cpp/imgui_stdlib.h>
 #include <string>
 #include <string_view>
@@ -21,7 +24,7 @@ ImVec4 getColorOf(Logger::Level level) {
         case Logger::Level::Trace:
             break;
     }
-    return ImGui::GetStyleColorVec4(ImGuiCol_Text);
+    return Theme::text;
 }
 
 }  // namespace
@@ -48,19 +51,19 @@ void LogPanel::clear() {
 }
 
 void LogPanel::draw() {
-    ImGui::SetNextItemWidth(18.0F * ImGui::GetFontSize());
-    ImGui::InputTextWithHint("##filter", "Show only lines with ...", &filter);
+    if (view.isEmpty()) {
+        warnings = 0;
+    }
     ImGui::SameLine();
     if (warnings > 0) {
-        ImGui::PushStyleColor(ImGuiCol_Text, Theme::warning);
-        drawText("{} warning{}", warnings, warnings == 1 ? "" : "s");
-        ImGui::PopStyleColor();
-    } else {
-        drawHeading("no warnings");
+        drawChip(std::format("{} warning{}", warnings, warnings == 1 ? "" : "s"), Theme::warning);
+        ImGui::SameLine();
     }
-    pushFixedFont();
+    const float width = std::min(getPixels(220.0F), ImGui::GetContentRegionAvail().x);
+    alignRight(width);
+    ImGui::SetNextItemWidth(width);
+    ImGui::InputTextWithHint("##filter", "Filter the lines", &filter);
     view.draw(0.0F, filter);
-    ImGui::PopFont();
 }
 
 }  // namespace ktplace::gui

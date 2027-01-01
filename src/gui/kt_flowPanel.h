@@ -18,11 +18,14 @@ public:
     void clear();
     void add(std::shared_ptr<const LayoutFrame> frame);
     void drawStages();
-    void drawTimeline();
+    void drawPlayer();
     void togglePlaying();
     void step(int count);
     [[nodiscard]] bool isPlaying() const {
         return playing;
+    }
+    [[nodiscard]] bool hasHistory() const {
+        return frames.size() > 1;
     }
 
 private:
@@ -33,10 +36,14 @@ private:
     };
 
     [[nodiscard]] std::vector<Section> getSections() const;
+    [[nodiscard]] double getChangeAt(std::size_t index) const;
     void goTo(std::size_t index, bool isSmooth);
+    void seek(float share);
     void thinOut();
-    void drawStage(const LayoutFrame &frame, const Section &section, const LayoutFrame *before);
+    void drawSummary() const;
     void drawChart();
+    void drawStage(const Section &section, bool isFirst, bool isLast);
+    void drawTrack(float width);
 
     LayoutView &view;
     std::vector<std::shared_ptr<const LayoutFrame>> frames;

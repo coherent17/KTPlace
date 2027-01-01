@@ -30,6 +30,9 @@ constexpr double fullLight = 256.0 * 1024.0;
 constexpr double minBoxPixels = 2.0;
 constexpr double minMarkPixels = 3.0;
 constexpr double markedFill = 0.45;
+constexpr float macroOpacity = 0.34F;
+constexpr double denseCellOpacity = 0.9;
+constexpr double largeCellOpacity = 0.45;
 constexpr double minRowPixels = 4.0;
 constexpr double longNetShare = 0.1;
 constexpr double meanNetLight = 0.25;
@@ -42,8 +45,8 @@ constexpr std::array fenceHues{0x4fb3a5U, 0xb57edcU, 0xd98c5fU, 0x6f9fe8U, 0xa3b
 constexpr std::array demandHeat{Color::of(0x1b2a49), Color::of(0x2f7f8f), Color::of(0xf2c14e),
                                 Color::of(0xe4572e)};
 
-constexpr Color outside = Color::of(0x0f1216);
-constexpr Color dieColor = Color::of(0x171c23);
+constexpr Color outside = Color::of(0x0d0f14);
+constexpr Color dieColor = Color::of(0x161922);
 constexpr Color crowdedColor = Color::of(0xffb454);
 constexpr Color white = Color::of(0xffffff);
 
@@ -78,10 +81,18 @@ Color getMix(Color from, const Color &to, double share) {
 }
 
 CellLook getLookOf(CellKind kind, const Color &color) {
-    if (kind == CellKind::Movable) {
-        return {.fill = color, .edge = getMix(color, Color::of(0x000000), 0.6)};
+    CellLook look{.fill = color, .edge = color};
+    switch (kind) {
+        case CellKind::Movable:
+        case CellKind::Macro:
+        case CellKind::MovableMacro:
+            look.fill.alpha = macroOpacity;
+            look.isHatched = kind == CellKind::Macro;
+            break;
+        case CellKind::Pad:
+            break;
     }
-    return {.fill = color, .edge = getMix(color, white, 0.3), .isHatched = kind == CellKind::Macro};
+    return look;
 }
 
 std::uint32_t getPacked(const Color &color) {
@@ -582,7 +593,8 @@ void LayoutRenderer::Impl::paintBoxes(const PixelRow &row,
 void LayoutRenderer::Impl::paintCells(const PixelRow &row, std::span<const std::uint32_t> cover,
                                       std::span<const std::uint32_t> outline) const {
     const CellLook &look = getLook(CellKind::Movable);
-    const double opacity = 0.9 * (style.showsNets() ? cellOpacityUnderNets : 1.0);
+    const double opacity = std::lerp(denseCellOpacity, largeCellOpacity, outlineWeight) *
+                           (style.showsNets() ? cellOpacityUnderNets : 1.0);
     for (std::size_t column = 0; column < row.pixels.size(); ++column) {
         if (cover[column] == 0) {
             continue;

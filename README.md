@@ -179,8 +179,9 @@ watch the cells move while the log streams below.
   selected cells.
 - **Locate** (Ctrl+F) finds cells or nets by name or pattern (`a12*`, `*clk*`, `n?7`), selects them and
   zooms to them.
-- Drag moves the view, the wheel zooms at the cursor, Shift+drag zooms to a box, F fits the chip. F1
-  lists all keys. The panels can be moved, docked and closed, and the window remembers them.
+- Drag moves the view, the wheel zooms at the cursor, Shift+drag zooms to a box, F fits the chip.
+  **Ctrl+K** searches all commands, and F1 lists the keys. Drag the edge of a panel to resize it, or
+  hide it with the buttons at the top right; the window remembers both.
 - The **Tcl console** next to the log runs every command of the flow, and these for the view:
 
 | command | does |
@@ -311,7 +312,7 @@ python3 benchmark/fetch_benchmarks.py            # fetch what is missing, e.g. I
 
 ## Building from source
 
-The libraries (oneTBB, zlib and CImg; Dear ImGui, ImPlot and GLFW for the window) are git submodules
+The libraries (oneTBB, zlib and CImg; Dear ImGui and GLFW for the window) are git submodules
 under `third_party/` and are built into the binary, so clone with `--recurse-submodules`. All you need
 installed is:
 
@@ -387,4 +388,5 @@ byte-identical on adaptec1 and ibm01 against main. A change that does should say
 
 ## License
 
-KTPlace is released under the [MIT License](LICENSE).
+KTPlace is released under the [MIT License](LICENSE). The window's fonts (Inter, JetBrains Mono and
+the Lucide icons) are in `src/gui/fonts/` with their own licences.

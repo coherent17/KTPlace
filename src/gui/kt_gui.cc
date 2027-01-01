@@ -9,7 +9,6 @@
 
 #include <filesystem>
 #include <imgui.h>
-#include <implot.h>
 #include <string>
 
 namespace ktplace {
@@ -53,14 +52,11 @@ void showWindow(const gui::RunRequest &request) {
 int runGui(const kt_option &options) {
     ktlog.throwOnFatal(true);
     ImGui::CreateContext();
-    ImPlot::CreateContext();
-    ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
     const bool workDirGiven = options.workDir != std::filesystem::current_path().string();
     showWindow(
         {.design = options.inputPath,
          .workDir = options.inputPath.empty() && !workDirGiven ? std::string() : options.workDir,
          .script = options.tclFile});
-    ImPlot::DestroyContext();
     ImGui::DestroyContext();
     return 0;
 }

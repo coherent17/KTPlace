@@ -21,16 +21,16 @@ struct LayerInfo {
 };
 
 constexpr std::array<LayerInfo, layers.size()> infos{{
-    {"Placement rows", "rows", 0x2b333d, true},
-    {"Fence regions", "fences", 0x8f7fe0, true},
-    {"Fixed macros", "macros", 0x3c4451, true},
-    {"Standard cells", "cells", 0x3d8bd4, true},
-    {"Movable macros", "blocks", 0xb9793a, true},
-    {"I/O pads", "pads", 0x8ea0b5, true},
-    {"Short nets", "short_nets", 0x3be5ce, false},
-    {"Long nets", "long_nets", 0xff74ac, false},
-    {"Routing demand", "demand", 0xe4572e, false},
-    {"Selection", "selection", 0xffc53d, true},
+    {"Placement rows", "rows", 0x2a2f3c, true},
+    {"Fence regions", "fences", 0xa78bfa, true},
+    {"Fixed macros", "macros", 0x64708c, true},
+    {"Standard cells", "cells", 0x5b93f5, true},
+    {"Movable macros", "blocks", 0xf0a95c, true},
+    {"I/O pads", "pads", 0xa3aec2, true},
+    {"Short nets", "short_nets", 0x4fe3c8, false},
+    {"Long nets", "long_nets", 0xff7ab8, false},
+    {"Routing demand", "demand", 0xf9734a, false},
+    {"Selection", "selection", 0xffd34e, true},
 }};
 
 const LayerInfo &getInfo(Layer layer) {

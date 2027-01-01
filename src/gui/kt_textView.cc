@@ -1,5 +1,8 @@
 #include "gui/kt_textView.h"
 
+#include "gui/kt_theme.h"
+#include "gui/kt_widgets.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
@@ -13,11 +16,30 @@ namespace ktplace::gui {
 namespace {
 
 constexpr std::size_t maxLines = 50000;
+constexpr float codeSize = 15.0F;
 
 bool isMatching(std::string_view text, std::string_view wanted) {
     return !std::ranges::search(text, wanted, [](unsigned char a, unsigned char b) {
                 return std::tolower(a) == std::tolower(b);
             }).empty();
+}
+
+bool isRule(std::string_view text) {
+    return !text.empty() && (text.find_first_not_of("+-") == std::string_view::npos ||
+                             text.find_first_not_of('#') == std::string_view::npos);
+}
+
+std::string getWithoutBars(std::string_view text) {
+    std::string cleared(text);
+    if (text.starts_with('|') || text.starts_with('#')) {
+        std::ranges::replace(cleared, text.front(), ' ');
+    }
+    return cleared;
+}
+
+void drawWords(const ImVec2 &corner, std::string_view text, const ImVec4 &color) {
+    ImGui::GetWindowDrawList()->AddText(corner, getPaint(color), text.data(),
+                                        text.data() + text.size());
 }
 
 }  // namespace
@@ -75,18 +97,52 @@ void TextView::drawLine(std::size_t index) {
         index <= std::max(marked->start, marked->end)) {
         ImGui::GetWindowDrawList()->AddRectFilled(corner, end, ImGui::GetColorU32(ImGuiCol_Header));
     }
-    ImGui::PushStyleColor(ImGuiCol_Text, line.color);
-    ImGui::TextUnformatted(line.text.data(), line.text.data() + line.text.size());
-    ImGui::PopStyleColor();
+    const ImVec2 words = ImGui::CalcTextSize(line.text.c_str());
+    ImGui::Dummy(words);
+    if (isRule(line.text)) {
+        const float middle = corner.y + 0.5F * words.y;
+        ImGui::GetWindowDrawList()->AddLine(ImVec2(corner.x, middle),
+                                            ImVec2(corner.x + words.x, middle),
+                                            getPaint(Theme::text, 0.13F));
+        return;
+    }
+    const std::string shown = getWithoutBars(line.text);
+    const std::size_t tag = shown.starts_with('[') ? shown.find(']') + 1 : 0;
+    drawWords(corner, std::string_view(shown).substr(0, tag), Theme::faint);
+    drawWords(ImVec2(corner.x + ImGui::CalcTextSize(shown.data(), shown.data() + tag).x, corner.y),
+              std::string_view(shown).substr(tag), line.color);
+}
+
+void TextView::drawMenu() {
+    ImGui::SetNextWindowSize(ImVec2(getPixels(300.0F), 0.0F));
+    if (!ImGui::BeginPopupContextWindow()) {
+        return;
+    }
+    pushFont(Font::Text, Theme::textSize);
+    ImGui::BeginDisabled(!marked);
+    if (drawRow({.icon = Icon::Copy, .text = "Copy the selected lines", .note = "Ctrl+C"})) {
+        ImGui::SetClipboardText(getSelectedText().c_str());
+    }
+    ImGui::EndDisabled();
+    if (drawRow({.icon = Icon::Copy, .text = "Copy everything"})) {
+        ImGui::SetClipboardText(getText().c_str());
+    }
+    if (drawRow({.icon = Icon::Erase, .text = "Clear"})) {
+        clear();
+    }
+    ImGui::PopFont();
+    ImGui::EndPopup();
 }
 
 void TextView::draw(float height, std::string_view filter) {
+    pushFont(Font::Code, codeSize);
     if (!ImGui::BeginChild("lines", ImVec2(0.0F, height), ImGuiChildFlags_None,
                            ImGuiWindowFlags_HorizontalScrollbar)) {
         ImGui::EndChild();
+        ImGui::PopFont();
         return;
     }
-    ImGui::PushStyleVarY(ImGuiStyleVar_ItemSpacing, 2.0F);
+    ImGui::PushStyleVarY(ImGuiStyleVar_ItemSpacing, getPixels(3.0F));
     std::vector<std::size_t> matches;
     if (!filter.empty()) {
         for (std::size_t k = 0; k < lines.size(); ++k) {
@@ -107,18 +163,7 @@ void TextView::draw(float height, std::string_view filter) {
     if (ImGui::IsWindowFocused() && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_C)) {
         ImGui::SetClipboardText(getSelectedText().c_str());
     }
-    if (ImGui::BeginPopupContextWindow()) {
-        if (ImGui::MenuItem("Copy the selected lines", "Ctrl+C", false, marked.has_value())) {
-            ImGui::SetClipboardText(getSelectedText().c_str());
-        }
-        if (ImGui::MenuItem("Copy everything")) {
-            ImGui::SetClipboardText(getText().c_str());
-        }
-        if (ImGui::MenuItem("Clear")) {
-            clear();
-        }
-        ImGui::EndPopup();
-    }
+    drawMenu();
     if (ImGui::GetIO().MouseWheel != 0.0F && ImGui::IsWindowHovered()) {
         isFollowing = false;
     }
@@ -129,6 +174,7 @@ void TextView::draw(float height, std::string_view filter) {
         ImGui::SetScrollHereY(1.0F);
     }
     ImGui::EndChild();
+    ImGui::PopFont();
 }
 
 }  // namespace ktplace::gui

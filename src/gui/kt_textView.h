@@ -13,6 +13,9 @@ class TextView {
 public:
     void append(std::string_view text, const ImVec4 &color);
     void clear();
+    [[nodiscard]] bool isEmpty() const {
+        return lines.empty();
+    }
     void draw(float height, std::string_view filter = {});
     [[nodiscard]] std::string getText() const;
 
@@ -28,6 +31,7 @@ private:
 
     [[nodiscard]] std::string getSelectedText() const;
     void drawLine(std::size_t index);
+    void drawMenu();
 
     std::deque<Line> lines;
     std::optional<MarkedLines> marked;

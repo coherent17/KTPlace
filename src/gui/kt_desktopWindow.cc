@@ -21,6 +21,8 @@ namespace ktplace::gui {
 namespace {
 
 constexpr double restAfterInput = 0.6;
+constexpr float leastWidth = 960.0F;
+constexpr float leastHeight = 600.0F;
 constexpr unsigned rgbFormat = 0x1907;
 constexpr unsigned packAlignment = 0x0D05;
 constexpr unsigned unsignedByte = 0x1401;
@@ -57,7 +59,13 @@ DesktopWindow::DesktopWindow(WindowSettings &windowSettings, Surface surface)
     }
     glfwMakeContextCurrent(window);
     glfwSwapInterval(0);
-    loadTheme(ImGui_ImplGlfw_GetContentScaleForWindow(window));
+    const float scale = ImGui_ImplGlfw_GetContentScaleForWindow(window);
+    loadTheme(scale);
+    if (surface == Surface::Screen) {
+        glfwSetWindowSizeLimits(window, static_cast<int>(leastWidth * scale),
+                                static_cast<int>(leastHeight * scale), GLFW_DONT_CARE,
+                                GLFW_DONT_CARE);
+    }
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init("#version 130");
 }

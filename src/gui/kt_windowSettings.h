@@ -7,6 +7,11 @@ struct ImGuiTextBuffer;
 
 namespace ktplace::gui {
 
+struct SidePanel {
+    float size = 0.0F;
+    bool isShown = true;
+};
+
 class WindowSettings {
 public:
     explicit WindowSettings(std::string path);
@@ -16,7 +21,6 @@ public:
     WindowSettings &operator=(const WindowSettings &) = delete;
 
     void addRecentDesign(const std::string &design);
-    void clearRecentDesigns();
     [[nodiscard]] const std::vector<std::string> &getRecentDesigns() const {
         return recentDesigns;
     }
@@ -25,6 +29,9 @@ public:
 
     int width = 1600;
     int height = 1000;
+    SidePanel left{.size = 268.0F};
+    SidePanel right{.size = 404.0F};
+    SidePanel bottom{.size = 236.0F};
 
 private:
     void read(const std::string &line);

@@ -15,9 +15,7 @@
 #include <format>
 #include <fstream>
 #include <functional>
-#include <imgui_internal.h>
-#include <implot.h>
-#include <initializer_list>
+#include <imgui.h>
 #include <optional>
 #include <string>
 #include <utility>
@@ -32,8 +30,13 @@ constexpr int frameWidth = 1440;
 constexpr int frameHeight = 900;
 constexpr double framePeriod = 0.13;
 constexpr double clickTime = 0.45;
-constexpr ImU32 captionColor = IM_COL32(255, 213, 79, 255);
-constexpr ImU32 captionBack = IM_COL32(0, 0, 0, 205);
+constexpr ImU32 captionColor = IM_COL32(255, 255, 255, 255);
+constexpr ImU32 captionBack = IM_COL32(94, 101, 222, 240);
+constexpr ImU32 clickColor = IM_COL32(255, 211, 78, 255);
+constexpr ImVec2 recentDesign(600.0F, 429.0F);
+constexpr ImVec2 globalButton(652.0F, 26.0F);
+constexpr ImVec2 legalizeButton(755.0F, 26.0F);
+constexpr ImVec2 detailedButton(863.0F, 26.0F);
 
 class Recorder {
 public:
@@ -77,7 +80,8 @@ public:
         }
     }
 
-    void click() {
+    void click(const ImVec2 &target) {
+        moveTo(target);
         for (const bool isDown : {true, false}) {
             ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, isDown);
             draw();
@@ -117,11 +121,6 @@ public:
         press(ImGuiKey_Enter);
     }
 
-    void clickOn(const char *panel, std::initializer_list<const char *> path) {
-        moveTo(find(panel, path));
-        click();
-    }
-
     void hidePointer() {
         pointer.reset();
         point(ImVec2(0.5F * frameWidth, frameHeight - 4.0F));
@@ -146,29 +145,6 @@ private:
         save(framePeriod);
     }
 
-    ImVec2 find(const char *panel, std::initializer_list<const char *> path) {
-        const ImGuiWindow &area = *ImGui::FindWindowByName(panel);
-        ImGuiID wanted = area.ID;
-        for (const char *part : path) {
-            wanted = ImHashStr(part, 0, wanted);
-        }
-        const std::optional<ImVec2> before = std::exchange(pointer, std::nullopt);
-        ImRect item(ImVec2(FLT_MAX, FLT_MAX), ImVec2(-FLT_MAX, -FLT_MAX));
-        for (float y = area.Pos.y + 4.0F; y < area.Pos.y + area.Size.y && item.Min.x > item.Max.x;
-             y += 9.0F) {
-            for (float x = area.Pos.x + 4.0F; x < area.Pos.x + area.Size.x; x += 9.0F) {
-                point(ImVec2(x, y));
-                drawFrame();
-                if (ImGui::GetCurrentContext()->HoveredId == wanted) {
-                    item.Add(ImVec2(x, y));
-                }
-            }
-        }
-        pointer = before;
-        IM_ASSERT(item.Min.x <= item.Max.x);
-        return {0.5F * (item.Min.x + item.Max.x), item.Min.y + 8.0F};
-    }
-
     void point(const ImVec2 &at) {
         window.moveCursor(at.x, at.y);
         ImGui::GetIO().AddMousePosEvent(at.x, at.y);
@@ -191,21 +167,20 @@ private:
 
     void drawOverlay(ImDrawList &canvas) const {
         if (!caption.empty()) {
-            constexpr float size = 25.0F;
+            constexpr float size = 24.0F;
             const ImVec2 words =
                 ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.0F, caption.c_str());
             const ImVec2 corner(0.5F * (frameWidth - words.x), 104.0F);
-            canvas.AddRectFilled(ImVec2(corner.x - 22.0F, corner.y - 11.0F),
-                                 ImVec2(corner.x + words.x + 22.0F, corner.y + words.y + 11.0F),
-                                 captionBack, 10.0F);
+            canvas.AddRectFilled(ImVec2(corner.x - 22.0F, corner.y - 10.0F),
+                                 ImVec2(corner.x + words.x + 22.0F, corner.y + words.y + 10.0F),
+                                 captionBack, 22.0F);
             canvas.AddText(ImGui::GetFont(), size, corner, captionColor, caption.c_str());
         }
         if (!pointer) {
             return;
         }
         if (const double age = (getNow() - clicked) / clickTime; age < 1.0) {
-            canvas.AddCircle(*pointer, 8.0F + 26.0F * static_cast<float>(age), captionColor, 0,
-                             3.5F);
+            canvas.AddCircle(*pointer, 8.0F + 26.0F * static_cast<float>(age), clickColor, 0, 3.5F);
         }
         std::array<ImVec2, 7> arrow{ImVec2(0, 0),   ImVec2(0, 24),  ImVec2(6, 18), ImVec2(11, 29),
                                     ImVec2(16, 27), ImVec2(11, 17), ImVec2(18, 17)};
@@ -248,20 +223,18 @@ Point getBusiestCell(const LayoutFrame &frame) {
     return frame.getCellBounds(best).getCenter();
 }
 
-void play(MainWindow &main, Recorder &recorder, const std::string &design) {
+void play(MainWindow &main, Recorder &recorder) {
     LayoutView &view = main.getLayoutView();
     recorder.caption = "ktplace --gui";
     recorder.play(1.2);
 
     recorder.caption = "Open a Bookshelf or LEF/DEF design";
-    recorder.clickOn("##tools", {"Open a design (Ctrl+O)", "button"});
-    recorder.clickOn("###files", {"entries", design.c_str()});
-    recorder.clickOn("###files", {"Open"});
+    recorder.click(recentDesign);
     recorder.playUntilIdle(1.0);
     recorder.play(1.2);
 
     recorder.caption = "Global placement, live, with its wirelength on the right";
-    recorder.clickOn("##tools", {"Global"});
+    recorder.click(globalButton);
     recorder.hidePointer();
     recorder.play(4.5, 1.6);
     recorder.caption = "N draws every net while the cells move";
@@ -271,9 +244,9 @@ void play(MainWindow &main, Recorder &recorder, const std::string &design) {
     recorder.press(ImGuiKey_N);
 
     recorder.caption = "Legalization and detailed placement";
-    recorder.clickOn("##tools", {"Legalize"});
+    recorder.click(legalizeButton);
     recorder.playUntilIdle(1.2);
-    recorder.clickOn("##tools", {"Detailed"});
+    recorder.click(detailedButton);
     recorder.hidePointer();
     recorder.playUntilIdle(3.0);
     recorder.play(1.0);
@@ -282,8 +255,7 @@ void play(MainWindow &main, Recorder &recorder, const std::string &design) {
     const Point cell = getBusiestCell(view.getFrame());
     recorder.moveTo(view.getOnWindow(cell));
     recorder.wheel(15);
-    recorder.moveTo(view.getOnWindow(cell));
-    recorder.click();
+    recorder.click(view.getOnWindow(cell));
     recorder.press(ImGuiMod_Ctrl | ImGuiKey_E);
     recorder.play(1.5);
     recorder.wheel(-9);
@@ -292,8 +264,10 @@ void play(MainWindow &main, Recorder &recorder, const std::string &design) {
     recorder.press(ImGuiKey_F);
     recorder.hidePointer();
 
-    recorder.caption = "D maps the routing demand";
-    recorder.press(ImGuiKey_D);
+    recorder.caption = "Ctrl+K finds every command: the routing demand";
+    recorder.press(ImGuiMod_Ctrl | ImGuiKey_K);
+    recorder.play(1.0);
+    recorder.type("demand");
     recorder.play(2.2);
     recorder.press(ImGuiKey_D);
 
@@ -326,8 +300,6 @@ int main(int argc, char *argv[]) {
     const fs::path design(argv[2]);
     ktlog.throwOnFatal(true);
     ImGui::CreateContext();
-    ImPlot::CreateContext();
-    ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
     {
         WindowSettings settings("");
         settings.width = frameWidth;
@@ -336,9 +308,8 @@ int main(int argc, char *argv[]) {
         DesktopWindow window(settings, DesktopWindow::Surface::Memory);
         MainWindow main({.design = {}, .workDir = argv[1], .script = {}}, settings, [] {});
         Recorder recorder(window, main, argv[3]);
-        play(main, recorder, design.filename().string());
+        play(main, recorder);
     }
-    ImPlot::DestroyContext();
     ImGui::DestroyContext();
     return 0;
 }

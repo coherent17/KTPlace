@@ -4,6 +4,7 @@
 #include "gui/kt_layout.h"
 #include "gui/kt_layoutView.h"
 #include "gui/kt_theme.h"
+#include "gui/kt_widgets.h"
 
 #include <algorithm>
 #include <array>
@@ -11,8 +12,9 @@
 #include <cstddef>
 #include <format>
 #include <imgui.h>
-#include <implot.h>
 #include <memory>
+#include <ranges>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -24,31 +26,53 @@ namespace {
 constexpr std::size_t maxHistoryBytes = std::size_t{768} << 20U;
 constexpr double secondsPerStep = 0.45;
 constexpr double highestInChart = 2.5;
-constexpr float lowestChart = 110.0F;
-constexpr std::array stageHues{0x8ea0b5U, 0x3d8bd4U, 0xe0a13cU, 0x45b97cU, 0xb57edcU, 0xe05d8aU};
-
-ImVec4 getStageColor(std::size_t stage) {
-    const Color color = Color::of(stageHues[stage % stageHues.size()]);
-    return {color.red, color.green, color.blue, 1.0F};
-}
+constexpr float chartHeight = 132.0F;
+constexpr float rowHeight = 30.0F;
+constexpr std::array stageColors{getColor(0x8b93a7), getColor(0x5b9dff), getColor(0xf7b955),
+                                 getColor(0x4fd196), getColor(0xb78cff), getColor(0xff7eb0)};
 
 std::size_t getBytes(const LayoutFrame &frame) {
     return (frame.x.size() + frame.y.size()) * sizeof(float);
 }
 
+std::string getLength(double hpwl) {
+    return hpwl >= 1e9   ? std::format("{:#.4g} G", hpwl / 1e9)
+           : hpwl >= 1e6 ? std::format("{:#.4g} M", hpwl / 1e6)
+           : hpwl >= 1e3 ? std::format("{:#.4g} k", hpwl / 1e3)
+                         : std::format("{:.4g}", hpwl);
+}
+
 Interval getChartRange(const std::vector<std::shared_ptr<const LayoutFrame>> &frames) {
     std::vector<double> values;
     for (const std::shared_ptr<const LayoutFrame> &frame : frames) {
-        values.push_back(frame->hpwl / 1e6);
+        values.push_back(frame->hpwl);
     }
     std::ranges::stable_sort(values);
     const double typical = values[values.size() / 2];
     const double low = values.front();
     const double high =
-        std::max(frames.back()->hpwl / 1e6,
+        std::max(frames.back()->hpwl,
                  *std::ranges::prev(std::ranges::upper_bound(values, highestInChart * typical)));
-    const double margin = std::max(0.08 * (high - low), 0.02 * typical);
+    const double margin = std::max(0.12 * (high - low), 0.02 * typical);
     return Interval(low - margin, high + margin);
+}
+
+void fillBelow(ImDrawList &canvas, std::span<const ImVec2> line, float bottom,
+               const ImVec4 &color) {
+    const ImU32 top = getPaint(color, 0.20F);
+    const ImU32 clear = getPaint(color, 0.0F);
+    const ImVec2 white = ImGui::GetFontTexUvWhitePixel();
+    for (const auto &[from, to] : line | std::views::adjacent<2>) {
+        canvas.PrimReserve(6, 4);
+        const unsigned first = canvas._VtxCurrentIdx;
+        for (const unsigned corner : {0U, 1U, 2U, 0U, 2U, 3U}) {
+            canvas.PrimWriteIdx(static_cast<ImDrawIdx>(first + corner));
+        }
+        canvas.PrimWriteVtx(from, white, top);
+        canvas.PrimWriteVtx(to, white, top);
+        canvas.PrimWriteVtx(ImVec2(to.x, bottom), white, clear);
+        canvas.PrimWriteVtx(ImVec2(from.x, bottom), white, clear);
+    }
 }
 
 }  // namespace
@@ -87,63 +111,14 @@ void FlowPanel::goTo(std::size_t index, bool isSmooth) {
     view.show(frames[position], isSmooth);
 }
 
-void FlowPanel::drawStages() {
-    if (frames.empty()) {
-        drawHint(
-            "The stages of a run appear here: wirelength and time of each, and a chart to "
-            "step through.");
-        return;
-    }
-    constexpr std::array headings{"Stage", "HPWL", "Change", "Time"};
-    if (ImGui::BeginTable("stages", static_cast<int>(headings.size()),
-                          ImGuiTableFlags_SizingFixedFit)) {
-        ImGui::TableSetupColumn(headings.front(), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableNextRow();
-        for (const char *heading : headings) {
-            ImGui::TableNextColumn();
-            drawHeading(heading);
+double FlowPanel::getChangeAt(std::size_t index) const {
+    for (std::size_t k = index; k-- > 0;) {
+        if (frames[k]->isCommitted) {
+            return frames[k]->hpwl > 0.0 ? 100.0 * (frames[index]->hpwl / frames[k]->hpwl - 1.0)
+                                         : 0.0;
         }
-        const LayoutFrame *before = nullptr;
-        for (const Section &section : getSections()) {
-            if (const LayoutFrame &last = *frames[section.end - 1]; last.isCommitted) {
-                drawStage(last, section, before);
-                before = &last;
-            }
-        }
-        ImGui::EndTable();
     }
-    if (frames.size() > 1) {
-        drawChart();
-    }
-}
-
-void FlowPanel::drawStage(const LayoutFrame &frame, const Section &section,
-                          const LayoutFrame *before) {
-    ImGui::TableNextRow();
-    ImGui::TableNextColumn();
-    const float side = 0.55F * ImGui::GetFontSize();
-    const ImVec2 corner = ImGui::GetCursorScreenPos();
-    const float top = corner.y + 0.5F * (ImGui::GetTextLineHeight() - side);
-    ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(corner.x, top),
-                                              ImVec2(corner.x + side, top + side),
-                                              ImGui::GetColorU32(section.color), 2.0F);
-    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 1.6F * side);
-    if (ImGui::Selectable(frame.stage.c_str(), position == section.end - 1,
-                          ImGuiSelectableFlags_SpanAllColumns)) {
-        playing = false;
-        goTo(section.end - 1, true);
-    }
-    ImGui::TableNextColumn();
-    drawText("{:.4g} M", frame.hpwl / 1e6);
-    ImGui::TableNextColumn();
-    if (before != nullptr && before->hpwl > 0.0) {
-        const double change = 100.0 * (frame.hpwl / before->hpwl - 1.0);
-        ImGui::PushStyleColor(ImGuiCol_Text, change <= 0.0 ? Theme::good : Theme::warning);
-        drawText("{:+.1f}%", change);
-        ImGui::PopStyleColor();
-    }
-    ImGui::TableNextColumn();
-    drawText("{:.1f} s", frame.stageSeconds);
+    return 0.0;
 }
 
 std::vector<FlowPanel::Section> FlowPanel::getSections() const {
@@ -151,60 +126,133 @@ std::vector<FlowPanel::Section> FlowPanel::getSections() const {
     std::size_t start = 0;
     for (std::size_t k = 0; k < frames.size(); ++k) {
         if (frames[k]->isCommitted || k + 1 == frames.size()) {
-            sections.push_back(
-                {.start = start, .end = k + 1, .color = getStageColor(sections.size())});
+            sections.push_back({.start = start,
+                                .end = k + 1,
+                                .color = stageColors[sections.size() % stageColors.size()]});
             start = k + 1;
         }
     }
     return sections;
 }
 
-void FlowPanel::drawChart() {
-    const float height = std::max(ImGui::GetContentRegionAvail().y, lowestChart);
-    if (!ImPlot::BeginPlot("##wirelength", ImVec2(-1.0F, height),
-                           ImPlotFlags_NoLegend | ImPlotFlags_NoMenus | ImPlotFlags_NoMouseText |
-                               ImPlotFlags_NoBoxSelect)) {
+void FlowPanel::seek(float share) {
+    const auto last = static_cast<float>(frames.size() - 1);
+    playing = false;
+    if (const auto index =
+            static_cast<std::size_t>(std::lround(std::clamp(share, 0.0F, 1.0F) * last));
+        index != position) {
+        goTo(index, true);
+    }
+}
+
+void FlowPanel::drawStages() {
+    if (frames.empty()) {
+        drawEmptyState(Icon::Play, "Nothing placed yet",
+                       "Each stage of a run appears here with its wirelength and time.");
         return;
     }
-    ImPlot::SetupAxes(nullptr, nullptr,
-                      ImPlotAxisFlags_AutoFit | ImPlotAxisFlags_NoTickLabels |
-                          ImPlotAxisFlags_NoGridLines | ImPlotAxisFlags_NoTickMarks,
-                      ImPlotAxisFlags_Lock);
+    drawSummary();
+    if (hasHistory()) {
+        drawChart();
+    }
+    const std::vector<Section> sections = getSections();
+    const float padding = ImGui::GetStyle().CellPadding.x;
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() - padding);
+    if (ImGui::BeginTable("stages", 4, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_PadOuterX,
+                          ImVec2(ImGui::GetContentRegionAvail().x + padding, 0.0F))) {
+        ImGui::TableSetupColumn("stage", ImGuiTableColumnFlags_WidthStretch);
+        for (const Section &section : sections) {
+            drawStage(section, &section == &sections.front(), &section == &sections.back());
+        }
+        ImGui::EndTable();
+    }
+}
+
+void FlowPanel::drawSummary() const {
+    const LayoutFrame &shown = *frames[position];
+    drawMuted("Wirelength", Theme::smallSize);
+    drawStrong(getLength(shown.hpwl), 34.0F);
+    if (const double change = getChangeAt(position); change != 0.0) {
+        ImGui::SameLine();
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + getPixels(12.0F));
+        drawChip(std::format("{:+.1f}%", change), change < 0.0 ? Theme::good : Theme::warning);
+    }
+}
+
+void FlowPanel::drawChart() {
+    const ImVec2 corner = ImGui::GetCursorScreenPos();
+    const ImVec2 size(ImGui::GetContentRegionAvail().x, getPixels(chartHeight));
+    ImGui::InvisibleButton("chart", size);
     const Interval range = getChartRange(frames);
-    ImPlot::SetupAxisLimits(ImAxis_Y1, range.start, range.end, ImPlotCond_Always);
-    ImPlot::SetupAxisFormat(ImAxis_Y1, "%.4g M");
+    const float bottom = corner.y + size.y;
+    const auto getPlace = [&](std::size_t frame) {
+        const auto across = static_cast<float>(frame) / static_cast<float>(frames.size() - 1);
+        const auto up = static_cast<float>((frames[frame]->hpwl - range.start) / range.getLength());
+        return ImVec2(corner.x + across * size.x, bottom - std::clamp(up, 0.0F, 1.0F) * size.y);
+    };
+
+    ImDrawList &canvas = *ImGui::GetWindowDrawList();
+    canvas.AddLine(ImVec2(corner.x, bottom), ImVec2(corner.x + size.x, bottom),
+                   getPaint(Theme::line));
     for (const Section &section : getSections()) {
-        std::vector<double> x;
-        std::vector<double> y;
-        for (std::size_t k = section.start == 0 ? 0 : section.start - 1; k < section.end; ++k) {
-            x.push_back(static_cast<double>(k));
-            y.push_back(frames[k]->hpwl / 1e6);
+        std::vector<ImVec2> line;
+        for (std::size_t k = std::max<std::size_t>(section.start, 1) - 1; k < section.end; ++k) {
+            line.push_back(getPlace(k));
         }
-        ImPlotSpec spec;
-        spec.LineColor = section.color;
-        spec.LineWeight = 2.0F;
-        ImPlot::PlotLine(std::format("##{}", section.start).c_str(), x.data(), y.data(),
-                         static_cast<int>(x.size()), spec);
-        spec.Marker = ImPlotMarker_Circle;
-        ImPlot::PlotLine(std::format("##end{}", section.start).c_str(), &x.back(), &y.back(), 1,
-                         spec);
+        fillBelow(canvas, line, bottom, section.color);
+        canvas.AddPolyline(line.data(), static_cast<int>(line.size()), getPaint(section.color),
+                           getPixels(2.0F));
     }
-    const auto marked = static_cast<double>(position);
-    ImPlotSpec spec;
-    spec.LineColor = ImVec4(1.0F, 1.0F, 1.0F, 0.35F);
-    ImPlot::PlotInfLines("##position", &marked, 1, spec);
-    if (ImPlot::IsPlotHovered()) {
-        const double at = ImPlot::GetPlotMousePos().x;
-        const auto nearest = static_cast<std::size_t>(
-            std::clamp(std::round(at), 0.0, static_cast<double>(frames.size() - 1)));
-        ImGui::SetTooltip("%s\nHPWL %.4g M", frames[nearest]->stage.c_str(),
-                          frames[nearest]->hpwl / 1e6);
-        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-            playing = false;
-            goTo(nearest, true);
-        }
+    const ImVec2 marked = getPlace(position);
+    canvas.AddLine(ImVec2(marked.x, corner.y), ImVec2(marked.x, bottom),
+                   getPaint(Theme::text, 0.22F));
+    canvas.AddCircleFilled(marked, getPixels(6.0F), getPaint(Theme::card));
+    canvas.AddCircleFilled(marked, getPixels(4.0F), getPaint(Theme::text));
+
+    const float share = (ImGui::GetMousePos().x - corner.x) / size.x;
+    if (ImGui::IsItemActive()) {
+        seek(share);
+    } else if (ImGui::IsItemHovered()) {
+        const LayoutFrame &pointed = *frames[static_cast<std::size_t>(
+            std::lround(std::clamp(share, 0.0F, 1.0F) * static_cast<float>(frames.size() - 1)))];
+        ImGui::SetTooltip("%s\n%s", pointed.stage.c_str(), getLength(pointed.hpwl).c_str());
     }
-    ImPlot::EndPlot();
+}
+
+void FlowPanel::drawStage(const Section &section, bool isFirst, bool isLast) {
+    const std::size_t last = section.end - 1;
+    const LayoutFrame &frame = *frames[last];
+    const float height = getPixels(rowHeight);
+    ImGui::TableNextRow(0, height);
+    ImGui::TableNextColumn();
+    const ImVec2 corner = ImGui::GetCursorScreenPos();
+    const ImVec2 dot(corner.x + getPixels(9.0F), corner.y + 0.5F * ImGui::GetTextLineHeight());
+    ImGui::PushID(static_cast<int>(section.start));
+    if (drawMarkable("##stage", position >= section.start && position <= last,
+                     ImVec2(0.0F, ImGui::GetTextLineHeight()),
+                     ImGuiSelectableFlags_SpanAllColumns)) {
+        playing = false;
+        goTo(last, true);
+    }
+    ImGui::PopID();
+    ImDrawList &canvas = *ImGui::GetWindowDrawList();
+    canvas.AddLine(ImVec2(dot.x, isFirst ? dot.y : dot.y - 0.5F * height),
+                   ImVec2(dot.x, isLast ? dot.y : dot.y + 0.5F * height),
+                   getPaint(Theme::text, 0.16F), getPixels(1.5F));
+    canvas.AddCircleFilled(dot, getPixels(7.0F), getPaint(Theme::card));
+    canvas.AddCircleFilled(dot, getPixels(4.5F), getPaint(section.color));
+    ImGui::SetCursorScreenPos(ImVec2(corner.x + getPixels(25.0F), corner.y));
+    drawFitting(frame.stage, ImGui::GetContentRegionAvail().x);
+    ImGui::TableNextColumn();
+    drawNumber(getLength(frame.hpwl), Theme::text);
+    ImGui::TableNextColumn();
+    if (const double change = getChangeAt(last); frame.isCommitted && change != 0.0) {
+        drawChip(std::format("{:+.1f}%", change), change < 0.0 ? Theme::good : Theme::warning);
+    }
+    ImGui::TableNextColumn();
+    if (frame.isCommitted) {
+        drawNumber(std::format("{:.1f} s", frame.stageSeconds), Theme::muted);
+    }
 }
 
 void FlowPanel::togglePlaying() {
@@ -225,7 +273,38 @@ void FlowPanel::step(int count) {
     }
 }
 
-void FlowPanel::drawTimeline() {
+void FlowPanel::drawTrack(float width) {
+    const ImVec2 corner = ImGui::GetCursorScreenPos();
+    const ImVec2 size(width, ImGui::GetFrameHeight());
+    const float radius = getPixels(6.5F);
+    const float length = size.x - 2.0F * radius;
+    ImGui::InvisibleButton("track", size);
+    if (ImGui::IsItemActive()) {
+        seek((ImGui::GetMousePos().x - corner.x - radius) / length);
+    }
+    const float hover = getEased(ImGui::GetItemID(), ImGui::IsItemHovered());
+    const auto getX = [&](std::size_t frame) {
+        return corner.x + radius +
+               length * static_cast<float>(frame) / static_cast<float>(frames.size() - 1);
+    };
+    const float y = corner.y + 0.5F * size.y;
+    const float reached = getX(position);
+    ImDrawList &canvas = *ImGui::GetWindowDrawList();
+    for (const Section &section : getSections()) {
+        const float start = getX(std::max<std::size_t>(section.start, 1) - 1);
+        const float end = getX(section.end - 1);
+        canvas.AddLine(ImVec2(start, y), ImVec2(end, y), getPaint(section.color, 0.28F),
+                       getPixels(4.0F));
+        if (reached > start) {
+            canvas.AddLine(ImVec2(start, y), ImVec2(std::min(end, reached), y),
+                           getPaint(section.color), getPixels(4.0F));
+        }
+    }
+    canvas.AddCircleFilled(ImVec2(reached, y), radius + hover * getPixels(1.5F),
+                           getPaint(getColor(0xffffff)));
+}
+
+void FlowPanel::drawPlayer() {
     if (playing && ImGui::GetTime() >= nextStep) {
         if (position + 1 < frames.size()) {
             goTo(position + 1, true);
@@ -234,27 +313,21 @@ void FlowPanel::drawTimeline() {
             playing = false;
         }
     }
-    const bool canPlay = frames.size() > 1;
-    if (drawIconButton(playing ? Icon::Pause : Icon::Run, "",
-                       playing ? "Pause the replay (Space)" : "Replay the run (Space)", canPlay)) {
+    if (drawButton({.icon = playing ? Icon::Pause : Icon::Play,
+                    .hint = {playing ? "Pause the replay" : "Replay the run", ImGuiKey_Space}})) {
         togglePlaying();
     }
     ImGui::SameLine();
-    if (!canPlay) {
-        ImGui::AlignTextToFramePadding();
-        drawHeading(frames.empty() ? "" : "A run can be replayed here, step by step");
-        return;
-    }
-    int shown = static_cast<int>(position);
-    const std::string caption =
-        std::format("{}   HPWL {:.5g} M   {} of {}", frames[position]->stage,
-                    frames[position]->hpwl / 1e6, position + 1, frames.size());
-    ImGui::SetNextItemWidth(-1.0F);
-    if (ImGui::SliderInt("##timeline", &shown, 0, static_cast<int>(frames.size()) - 1,
-                         caption.c_str(), ImGuiSliderFlags_NoInput)) {
-        playing = false;
-        goTo(static_cast<std::size_t>(shown), true);
-    }
+    ImGui::AlignTextToFramePadding();
+    const std::string count = std::format("{} / {}", position + 1, frames.size());
+    const float countWidth = ImGui::CalcTextSize(count.c_str()).x + getPixels(18.0F);
+    const float nameWidth = std::min(getPixels(168.0F), 0.42F * ImGui::GetContentRegionAvail().x);
+    const float left = ImGui::GetCursorPosX();
+    drawFitting(frames[position]->stage, nameWidth - getPixels(12.0F));
+    ImGui::SameLine(left + nameWidth);
+    drawTrack(ImGui::GetContentRegionAvail().x - countWidth);
+    ImGui::SameLine();
+    drawMuted(count);
 }
 
 }  // namespace ktplace::gui

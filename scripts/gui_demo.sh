@@ -25,6 +25,6 @@ frames="$scratch/frames"
 last=$(ls "$frames"/f*.png | tail -1)
 { cat "$frames/frames.txt"; echo "file $(basename "$last")"; } > "$frames/list.txt"
 ffmpeg -loglevel error -y -f concat -safe 0 -i "$frames/list.txt" \
-    -vf "fps=8,scale=1000:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=96:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle" \
+    -vf "fps=8,scale=1000:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse=dither=none:diff_mode=rectangle" \
     -loop 0 "$output"
 echo "gui_demo: wrote $output ($(du -h "$output" | cut -f1))"

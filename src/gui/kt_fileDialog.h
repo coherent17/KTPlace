@@ -28,6 +28,7 @@ private:
     void enter(const std::filesystem::path &path);
     void choose(const std::filesystem::path &path);
     void drawEntries();
+    void drawFooter();
 
     Kind kind = Kind::Design;
     std::function<void(const std::string &)> handler;

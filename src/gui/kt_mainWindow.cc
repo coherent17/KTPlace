@@ -1,7 +1,6 @@
 #include "gui/kt_mainWindow.h"
 
-#include "kt_option.h"
-
+#include "gui/kt_commandMenu.h"
 #include "gui/kt_consolePanel.h"
 #include "gui/kt_designPanel.h"
 #include "gui/kt_fileDialog.h"
@@ -16,11 +15,12 @@
 #include "gui/kt_selectionPanel.h"
 #include "gui/kt_taskQueue.h"
 #include "gui/kt_theme.h"
+#include "gui/kt_widgets.h"
 #include "gui/kt_windowSettings.h"
 
 #include <algorithm>
 #include <array>
-#include <cmath>
+#include <cstddef>
 #include <filesystem>
 #include <format>
 #include <functional>
@@ -29,6 +29,7 @@
 #include <oneapi/tbb/task_arena.h>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -36,60 +37,79 @@ namespace ktplace::gui {
 
 namespace {
 
-struct Action {
-    std::string title;
-    ImGuiKeyChord keys = 0;
-    std::function<void()> run = {};
-    std::function<bool()> isEnabled = [] {
-        return true;
-    };
-    std::function<void()> drawSubmenu = {};
-};
-
-struct Menu {
-    std::string title;
-    std::vector<Action> actions;
-};
-
-struct Panel {
-    const char *title;
-    std::function<void()> draw;
-    bool isShown = true;
-};
-
-struct Step {
-    const char *label;
-    const char *title;
-    const char *command;
+struct Status {
+    std::string words;
+    Icon icon = Icon::None;
+    ImVec4 color = Theme::muted;
 };
 
 constexpr int threadsBesideRun = 4;
 constexpr double zoomStep = 1.5;
-constexpr ImGuiWindowFlags barFlags =
-    ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking;
+constexpr float leastPanel = 150.0F;
+constexpr float mostOfWidth = 0.32F;
+constexpr float mostOfHeight = 0.6F;
+constexpr float widestPlayer = 680.0F;
+constexpr float besidePlayer = 185.0F;
+constexpr std::array textTabs{"Log", "Console"};
 
-constexpr std::array steps{
-    Step{"Global", "Global placement", "gplace_design"},
-    Step{"Legalize", "Legalization", "legalize_placement"},
-    Step{"Detailed", "Detailed placement", "detail_place"},
-};
+constexpr auto stepButtons = std::to_array<std::pair<const char *, const char *>>({
+    {"Global placement", "Global"},
+    {"Legalization", "Legalize"},
+    {"Detailed placement", "Detailed"},
+});
 
-constexpr std::array<std::pair<const char *, const char *>, 7> mouseHelp{{
-    {"Click", "select a cell"},
-    {"Ctrl+click", "add or remove a cell"},
-    {"Drag", "move the view"},
-    {"Shift+drag", "zoom to the box"},
-    {"Wheel", "zoom at the cursor"},
-    {"Right-click", "connectivity, nets and routing demand"},
-    {"Double-click a net", "zoom to it"},
-}};
+constexpr std::array canvasTools{"Zoom to the whole chip",
+                                 "Zoom in",
+                                 "Zoom out",
+                                 "Locate cells and nets",
+                                 "Show or hide the nets",
+                                 "Show or hide the routing demand"};
+
+constexpr std::array canvasMenu{"Show connectivity",        "Hide connectivity",
+                                "Zoom to the selection",    "Zoom to the whole chip",
+                                "Show or hide the nets",    "Show or hide the routing demand",
+                                "Save the view as an image"};
+
+std::string getName(const std::string &design) {
+    const std::filesystem::path path(design);
+    return (path.has_filename() ? path : path.parent_path()).filename().string();
+}
+
+std::string getShortPath(const std::filesystem::path &path) {
+    const std::string fromHere = std::filesystem::proximate(path).string();
+    return fromHere.size() < path.string().size() ? fromHere : path.string();
+}
 
 std::string getDefaultWorkDir(const std::string &design) {
-    const std::filesystem::path path(design);
-    const std::string name =
-        design.empty() ? "session"
-                       : (path.has_filename() ? path : path.parent_path()).filename().string();
-    return (std::filesystem::current_path() / "output" / name).string();
+    return (std::filesystem::current_path() / "output" /
+            (design.empty() ? "session" : getName(design)))
+        .string();
+}
+
+void closePopupOnEscape() {
+    const int count = ImGui::GetCurrentContext()->OpenPopupStack.Size;
+    if (count > 0 && takeEscape()) {
+        ImGui::ClosePopupToLevel(count - 1, true);
+    }
+}
+
+void drawLogo(float size) {
+    const float side = getPixels(size);
+    const ImVec2 corner = ImGui::GetCursorScreenPos();
+    ImGui::Dummy(ImVec2(side, side));
+    ImDrawList &canvas = *ImGui::GetWindowDrawList();
+    const auto fill = [&](const ImVec4 &box, ImU32 color, float rounding) {
+        canvas.AddRectFilled(ImVec2(corner.x + box.x * side, corner.y + box.y * side),
+                             ImVec2(corner.x + box.z * side, corner.y + box.w * side), color,
+                             rounding * side);
+    };
+    const ImU32 white = getPaint(getColor(0xffffff));
+    fill(ImVec4(0.0F, 0.0F, 1.0F, 1.0F), getPaint(Theme::accent), 0.28F);
+    fill(ImVec4(0.22F, 0.42F, 0.56F, 0.78F), white, 0.06F);
+    fill(ImVec4(0.22F, 0.22F, 0.40F, 0.35F), white, 0.04F);
+    fill(ImVec4(0.47F, 0.22F, 0.78F, 0.35F), white, 0.04F);
+    fill(ImVec4(0.63F, 0.42F, 0.78F, 0.56F), white, 0.04F);
+    fill(ImVec4(0.63F, 0.63F, 0.78F, 0.78F), white, 0.04F);
 }
 
 }  // namespace
@@ -121,15 +141,13 @@ public:
     LocatePanel locate;
     FileDialog files;
     LayoutCommandBinding commands;
-    std::string status;
+    Status status;
     bool isClosing = false;
     Runner runner;
 
 private:
-    void buildMenus();
-    void buildPanels();
-    void arrangePanels(ImGuiID space);
-
+    [[nodiscard]] std::vector<Command> getCommands();
+    [[nodiscard]] RunRequest getRequest() const;
     [[nodiscard]] bool isIdle() const {
         return !runner.isRunning();
     }
@@ -142,33 +160,40 @@ private:
     [[nodiscard]] bool hasSelection() {
         return !view.getSelection().empty();
     }
-    [[nodiscard]] RunRequest getRequest() const;
+    [[nodiscard]] bool showsNets() {
+        return view.getStyle().showsNets();
+    }
+    [[nodiscard]] bool showsDemand() {
+        return view.getStyle()[Layer::RoutingDemand].isShown;
+    }
 
     void chooseDesign();
     void chooseScript();
     void chooseImage();
     void toggleNets();
     void toggleDemand();
-    void showPanel(const char *title);
+    void showLog();
     void showConsole();
     void finish(const RunResult &result);
 
-    void runShortcuts();
-    void drawMenuBar();
-    void drawAction(const Action &action);
+    void drawTopBar();
+    void drawDesignMenu();
+    void drawSteps();
+    void drawWindowButtons();
+    void drawStatus(float left, float right);
+    void drawCards();
+    std::optional<ImRect> cutPanel(ImRect &space, ImGuiDir side, SidePanel &panel);
+    void drawCanvas(const ImRect &area);
+    void drawCanvasMenu() const;
+    void drawCanvasTools(const ImRect &area) const;
+    void drawPlayer(const ImRect &area);
+    void drawWelcome();
     void drawRecentDesigns();
-    void drawPanelList();
-    void drawToolBar();
-    void drawStatusBar();
-    void drawLayout();
-    void drawPanels();
-    void drawHelp();
+    void drawTexts();
 
-    std::vector<Menu> menus;
-    std::vector<Panel> panels;
+    CommandMenu menu;
     tbb::task_arena coresBesideRun{threadsBesideRun};
-    bool wantsArrangement = false;
-    bool wantsHelp = false;
+    std::size_t shownText = 0;
     double started = 0.0;
 };
 
@@ -186,7 +211,6 @@ MainWindow::Impl::Impl(RunRequest initialRequest, WindowSettings &windowSettings
       selectionPanel(view),
       locate(view),
       commands(view, tasks),
-      status("Open a design to place it"),
       runner(tasks, {.frame =
                          [this](std::shared_ptr<const LayoutFrame> frame) {
                              if (frame->geometry != view.getFrame().geometry) {
@@ -198,137 +222,94 @@ MainWindow::Impl::Impl(RunRequest initialRequest, WindowSettings &windowSettings
                          [this](const RunResult &result) {
                              finish(result);
                          }}) {
-    buildMenus();
-    buildPanels();
+    menu.setCommands(getCommands());
 }
 
-void MainWindow::Impl::buildMenus() {
-    const auto call = [this](auto member, auto... arguments) {
-        return std::bind_front(member, this, arguments...);
+std::vector<Command> MainWindow::Impl::getCommands() {
+    const auto call = [this](auto member) {
+        return std::bind_front(member, this);
     };
     const auto onView = [this](auto member, auto... arguments) {
         return std::bind_front(member, &view, arguments...);
     };
-    const auto raise = [](bool &flag) {
-        return [&flag] {
-            flag = true;
+    const auto onFlow = [this](auto member, auto... arguments) {
+        return std::bind_front(member, &flow, arguments...);
+    };
+    const auto submit = [this](const char *command) {
+        return std::bind_front(&ConsolePanel::submit, &console, std::string(command));
+    };
+    const auto toggle = [](SidePanel &panel) {
+        return [&panel] {
+            panel.isShown = !panel.isShown;
+            ImGui::MarkIniSettingsDirty();
         };
     };
     const auto whenIdle = call(&Impl::isIdle);
     const auto whenPlaceable = call(&Impl::canPlace);
     const auto whenShown = call(&Impl::hasLayout);
     const auto whenSelected = call(&Impl::hasSelection);
-
-    Menu place{"Place",
-               {{"Run everything", ImGuiMod_Ctrl | ImGuiKey_R, call(&Impl::run), whenPlaceable},
-                {"Stop", ImGuiKey_Escape, std::bind_front(&Runner::stop, &runner),
-                 std::bind_front(&Runner::isRunning, &runner)},
-                {}}};
-    for (const Step &step : steps) {
-        place.actions.push_back(
-            {step.title, 0,
-             std::bind_front(&ConsolePanel::submit, &console, std::string(step.command)),
-             whenPlaceable});
-    }
-    menus = {
-        {"File",
-         {{"Open design...", ImGuiMod_Ctrl | ImGuiKey_O, call(&Impl::chooseDesign), whenIdle},
-          {"Recent designs", 0, {}, whenIdle, call(&Impl::drawRecentDesigns)},
-          {"Tcl script...", 0, call(&Impl::chooseScript), whenIdle},
-          {},
-          {"Save view as image...", ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_S,
-           call(&Impl::chooseImage), whenShown},
-          {},
-          {"Quit", ImGuiMod_Ctrl | ImGuiKey_Q, raise(isClosing)}}},
-        {"Edit",
-         {{"Locate...", ImGuiMod_Ctrl | ImGuiKey_F, std::bind_front(&LocatePanel::open, &locate)},
-          {"Select none", ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_A,
-           std::bind_front(&SelectionSet::clear, &view.getSelection()), whenSelected},
-          {},
-          {"Show connectivity", ImGuiMod_Ctrl | ImGuiKey_E, onView(&LayoutView::showConnectivity),
-           whenSelected},
-          {"Hide connectivity", ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_E,
-           onView(&LayoutView::hideConnectivity), whenSelected}}},
-        {"View",
-         {{"Zoom to fit", ImGuiKey_F, onView(&LayoutView::zoomFit), whenShown},
-          {"Zoom to selection", ImGuiKey_Z, onView(&LayoutView::zoomToSelection), whenSelected},
-          {"Zoom in", ImGuiKey_Equal, onView(&LayoutView::zoomBy, zoomStep), whenShown},
-          {"Zoom out", ImGuiKey_Minus, onView(&LayoutView::zoomBy, 1.0 / zoomStep), whenShown},
-          {},
-          {"Show or hide the nets", ImGuiKey_N, call(&Impl::toggleNets), whenShown},
-          {"Show or hide the routing demand", ImGuiKey_D, call(&Impl::toggleDemand), whenShown},
-          {},
-          {"Replay or pause", ImGuiKey_Space, std::bind_front(&FlowPanel::togglePlaying, &flow),
-           whenShown},
-          {"Step back", ImGuiKey_LeftArrow, std::bind_front(&FlowPanel::step, &flow, -1),
-           whenShown},
-          {"Step forward", ImGuiKey_RightArrow, std::bind_front(&FlowPanel::step, &flow, 1),
-           whenShown},
-          {},
-          {.title = "Panels", .drawSubmenu = call(&Impl::drawPanelList)},
-          {"Arrange the panels again", 0, raise(wantsArrangement)},
-          {"Go to the log", ImGuiMod_Ctrl | ImGuiKey_L, call(&Impl::showPanel, "Log")},
-          {"Go to the Tcl console", ImGuiMod_Ctrl | ImGuiKey_T, call(&Impl::showConsole)}}},
-        std::move(place),
-        {"Help", {{"Mouse and keys", ImGuiKey_F1, raise(wantsHelp)}}},
-    };
-}
-
-void MainWindow::Impl::buildPanels() {
-    panels = {
-        {"Design", std::bind_front(drawDesign, std::cref(view))},
-        {"Layers", std::bind_front(drawLayers, std::ref(view))},
-        {"Flow", std::bind_front(&FlowPanel::drawStages, &flow)},
-        {"Selection", std::bind_front(&SelectionPanel::draw, &selectionPanel)},
-        {"Log", std::bind_front(&LogPanel::draw, &log)},
-        {"Tcl console",
+    constexpr auto ctrl = ImGuiMod_Ctrl;
+    constexpr auto shift = ImGuiMod_Shift;
+    return {
+        {"Open a design", ctrl | ImGuiKey_O, Icon::Folder, call(&Impl::chooseDesign), whenIdle},
+        {"Use a Tcl script", 0, Icon::File, call(&Impl::chooseScript), whenIdle},
+        {"Run the whole flow", ctrl | ImGuiKey_R, Icon::Play, call(&Impl::run), whenPlaceable},
+        {"Stop the run", ImGuiKey_Escape, Icon::Stop, std::bind_front(&Runner::stop, &runner),
+         std::bind_front(&Runner::isRunning, &runner)},
+        {"Global placement", 0, Icon::Spread, submit("gplace_design"), whenPlaceable},
+        {"Legalization", 0, Icon::Rows, submit("legalize_placement"), whenPlaceable},
+        {"Detailed placement", 0, Icon::Order, submit("detail_place"), whenPlaceable},
+        {"Zoom to the whole chip", ImGuiKey_F, Icon::Fit, onView(&LayoutView::zoomFit), whenShown},
+        {"Zoom to the selection", ImGuiKey_Z, Icon::Focus, onView(&LayoutView::zoomToSelection),
+         whenSelected},
+        {"Zoom in", ImGuiKey_Equal, Icon::Plus, onView(&LayoutView::zoomBy, zoomStep), whenShown},
+        {"Zoom out", ImGuiKey_Minus, Icon::Minus, onView(&LayoutView::zoomBy, 1.0 / zoomStep),
+         whenShown},
+        {"Show or hide the nets", ImGuiKey_N, Icon::Nets, call(&Impl::toggleNets), whenShown,
+         call(&Impl::showsNets)},
+        {"Show or hide the routing demand", ImGuiKey_D, Icon::Demand, call(&Impl::toggleDemand),
+         whenShown, call(&Impl::showsDemand)},
+        {"Replay or pause", ImGuiKey_Space, Icon::Play, onFlow(&FlowPanel::togglePlaying),
+         whenShown},
+        {"Step back", ImGuiKey_LeftArrow, Icon::StepBack, onFlow(&FlowPanel::step, -1), whenShown},
+        {"Step forward", ImGuiKey_RightArrow, Icon::StepForward, onFlow(&FlowPanel::step, 1),
+         whenShown},
+        {"Locate cells and nets", ctrl | ImGuiKey_F, Icon::Search,
+         std::bind_front(&LocatePanel::open, &locate), whenShown},
+        {"Select none", ctrl | shift | ImGuiKey_A, Icon::SelectNone,
+         std::bind_front(&SelectionSet::clear, &view.getSelection()), whenSelected},
+        {"Show connectivity", ctrl | ImGuiKey_E, Icon::Connectivity,
+         onView(&LayoutView::showConnectivity), whenSelected},
+        {"Hide connectivity", ctrl | shift | ImGuiKey_E, Icon::Hidden,
+         onView(&LayoutView::hideConnectivity), whenSelected},
+        {"Save the view as an image", ctrl | shift | ImGuiKey_S, Icon::Image,
+         call(&Impl::chooseImage), whenShown},
+        {"Go to the log", ctrl | ImGuiKey_L, Icon::Log, call(&Impl::showLog)},
+        {"Go to the Tcl console", ctrl | ImGuiKey_T, Icon::Console, call(&Impl::showConsole)},
+        {"Show or hide the left panel", ctrl | ImGuiKey_B, Icon::PanelLeft, toggle(settings.left)},
+        {"Show or hide the lower panel", ctrl | ImGuiKey_J, Icon::PanelBelow,
+         toggle(settings.bottom)},
+        {"Show or hide the right panel", ctrl | ImGuiMod_Alt | ImGuiKey_B, Icon::PanelRight,
+         toggle(settings.right)},
+        {"Search all commands", ctrl | ImGuiKey_K, Icon::Search,
+         std::bind_front(&CommandMenu::openSearch, &menu)},
+        {"Mouse and keys", ImGuiKey_F1, Icon::Keyboard,
+         std::bind_front(&CommandMenu::openHelp, &menu)},
+        {"Quit", ctrl | ImGuiKey_Q, Icon::Quit,
          [this] {
-             console.draw(runner.isRunning());
+             isClosing = true;
          }},
     };
 }
 
-void MainWindow::Impl::arrangePanels(ImGuiID space) {
-    ImGui::DockBuilderRemoveNode(space);
-    ImGui::DockBuilderAddNode(space, ImGuiDockNodeFlags_DockSpace);
-    ImGui::DockBuilderSetNodeSize(space, ImGui::GetMainViewport()->WorkSize);
-    ImGuiID center = space;
-    ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.17F, nullptr, &center);
-    ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.28F, nullptr, &center);
-    const ImGuiID bottom =
-        ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.24F, nullptr, &center);
-    const ImGuiID design = ImGui::DockBuilderSplitNode(left, ImGuiDir_Up, 0.26F, nullptr, &left);
-    const ImGuiID stages = ImGui::DockBuilderSplitNode(right, ImGuiDir_Up, 0.48F, nullptr, &right);
-    ImGui::DockBuilderGetNode(center)->SetLocalFlags(ImGuiDockNodeFlags_NoTabBar |
-                                                     ImGuiDockNodeFlags_CentralNode);
-    for (const ImGuiID node : {left, design, stages, right, bottom}) {
-        ImGui::DockBuilderGetNode(node)->SetLocalFlags(ImGuiDockNodeFlags_NoCloseButton);
-    }
-    for (const auto &[title, node] : std::to_array<std::pair<const char *, ImGuiID>>({
-             {"Layout", center},
-             {"Design", design},
-             {"Layers", left},
-             {"Flow", stages},
-             {"Selection", right},
-             {"Log", bottom},
-             {"Tcl console", bottom},
-         })) {
-        ImGui::DockBuilderDockWindow(title, node);
-    }
-    ImGui::DockBuilderFinish(space);
-    ImGui::DockBuilderGetNode(bottom)->SelectedTabId = ImHashStr("#TAB", 0, ImHashStr("Log"));
-    for (Panel &panel : panels) {
-        panel.isShown = true;
-    }
-}
-
-void MainWindow::Impl::showPanel(const char *title) {
-    std::ranges::find(panels, std::string_view(title), &Panel::title)->isShown = true;
-    ImGui::SetWindowFocus(title);
+void MainWindow::Impl::showLog() {
+    settings.bottom.isShown = true;
+    shownText = 0;
 }
 
 void MainWindow::Impl::showConsole() {
-    showPanel("Tcl console");
+    settings.bottom.isShown = true;
+    shownText = 1;
     console.focusInput();
 }
 
@@ -363,7 +344,7 @@ void MainWindow::Impl::openDesign(const std::string &design) {
     flow.clear();
     view.show(std::make_shared<LayoutFrame>(), false);
     started = ImGui::GetTime();
-    status = std::format("Reading {}", design);
+    status = {.words = std::format("Reading {}", getName(design))};
     runner.open(getRequest());
 }
 
@@ -374,7 +355,7 @@ void MainWindow::Impl::run() {
     settings.addRecentDesign(request.design);
     log.clear();
     started = ImGui::GetTime();
-    status = std::format("Placing {}", request.design);
+    status = {.words = std::format("Placing {}", getName(request.design))};
     runner.start(getRequest());
 }
 
@@ -384,26 +365,28 @@ void MainWindow::Impl::execute(const std::string &command) {
         return;
     }
     started = ImGui::GetTime();
-    status = std::format("Running {}", command);
+    status = {.words = std::format("Running {}", command)};
 }
 
 void MainWindow::Impl::finish(const RunResult &result) {
     const double seconds = ImGui::GetTime() - started;
+    status = {.words = {}, .icon = Icon::Check, .color = Theme::good};
     switch (result.outcome) {
         case RunResult::Outcome::Placed:
-            status = std::format("Placed in {:.1f} s: {}", seconds, result.message);
+            status.words =
+                std::format("Placed in {:.1f} s: {}", seconds, getShortPath(result.message));
             break;
         case RunResult::Outcome::Loaded:
-            status = std::format("Read {}: press Run, or step through it", result.message);
+            status.words = std::format("Read {}", getName(result.message));
             break;
         case RunResult::Outcome::Evaluated:
-            status = std::format("Done in {:.1f} s", seconds);
+            status.words = std::format("Done in {:.1f} s", seconds);
             break;
         case RunResult::Outcome::Stopped:
-            status = "Stopped";
+            status = {.words = "Stopped", .icon = Icon::Stop};
             break;
         case RunResult::Outcome::Failed:
-            status = std::format("Failed: {}", result.message);
+            status = {.words = result.message, .icon = Icon::Alert, .color = Theme::error};
             break;
     }
     if (result.fromConsole && !result.message.empty()) {
@@ -427,263 +410,337 @@ void MainWindow::Impl::chooseDesign() {
 void MainWindow::Impl::chooseScript() {
     files.open(FileDialog::Kind::Script, request.script, [this](const std::string &script) {
         request.script = script;
-        status = std::format("Run uses the script {}", script);
+        status = {.words = std::format("Run uses the script {}", script), .icon = Icon::File};
     });
 }
 
 void MainWindow::Impl::chooseImage() {
     files.open(FileDialog::Kind::Image, "", [this](const std::string &file) {
-        status = view.saveImage(file) ? std::format("Saved {}", file)
-                                      : std::format("Cannot write {}", file);
+        status = view.saveImage(file) ? Status{.words = std::format("Saved {}", file),
+                                               .icon = Icon::Check,
+                                               .color = Theme::good}
+                                      : Status{.words = std::format("Cannot write {}", file),
+                                               .icon = Icon::Alert,
+                                               .color = Theme::error};
     });
 }
 
 void MainWindow::Impl::drawRecentDesigns() {
+    drawMuted("Recent", Theme::smallSize);
     const std::vector<std::string> recent = settings.getRecentDesigns();
     for (const std::string &design : recent) {
-        if (ImGui::MenuItem(design.c_str())) {
+        ImGui::PushID(design.c_str());
+        if (drawRow({.icon = Icon::Recent,
+                     .text = getName(design),
+                     .note = getShortPath(std::filesystem::path(design).parent_path())})) {
             openDesign(design);
         }
-    }
-    if (recent.empty()) {
-        ImGui::MenuItem("No recent designs", nullptr, false, false);
-        return;
-    }
-    ImGui::Separator();
-    if (ImGui::MenuItem("Clear the list")) {
-        settings.clearRecentDesigns();
+        ImGui::PopID();
     }
 }
 
-void MainWindow::Impl::drawPanelList() {
-    for (Panel &panel : panels) {
-        ImGui::MenuItem(panel.title, nullptr, &panel.isShown);
+void MainWindow::Impl::drawDesignMenu() {
+    if (drawButton(
+            {.icon = Icon::Folder,
+             .label = request.design.empty() ? "Open a design" : getName(request.design).c_str(),
+             .look = ButtonLook::Soft,
+             .isEnabled = isIdle()})) {
+        ImGui::OpenPopup("designs");
+    }
+    const ImVec2 corner(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y + getPixels(6.0F));
+    ImGui::SetNextWindowPos(corner);
+    ImGui::SetNextWindowSize(ImVec2(getPixels(380.0F), 0.0F));
+    if (ImGui::BeginPopup("designs")) {
+        menu.drawRow("Open a design");
+        if (drawRow({.icon = Icon::File,
+                     .text = "Use a Tcl script",
+                     .note = getName(request.script)})) {
+            chooseScript();
+        }
+        if (!settings.getRecentDesigns().empty()) {
+            ImGui::Spacing();
+            ImGui::Separator();
+            drawRecentDesigns();
+        }
+        ImGui::EndPopup();
     }
 }
 
-void MainWindow::Impl::drawAction(const Action &action) {
-    if (action.title.empty()) {
-        ImGui::Separator();
-    } else if (action.drawSubmenu) {
-        if (ImGui::BeginMenu(action.title.c_str(), action.isEnabled())) {
-            action.drawSubmenu();
-            ImGui::EndMenu();
-        }
-    } else if (const char *keys = action.keys == 0 ? nullptr : ImGui::GetKeyChordName(action.keys);
-               ImGui::MenuItem(action.title.c_str(), keys, false, action.isEnabled())) {
-        action.run();
+void MainWindow::Impl::drawSteps() {
+    if (isIdle()) {
+        menu.drawButton("Run the whole flow", "Run", ButtonLook::Primary);
+    } else {
+        menu.drawButton("Stop the run", "Stop", ButtonLook::Danger);
+    }
+    for (const auto &[title, label] : stepButtons) {
+        ImGui::SameLine(0.0F, getPixels(6.0F));
+        menu.drawButton(title, label, ButtonLook::Soft);
     }
 }
 
-void MainWindow::Impl::drawMenuBar() {
-    if (!ImGui::BeginMainMenuBar()) {
-        return;
-    }
-    for (const Menu &menu : menus) {
-        if (ImGui::BeginMenu(menu.title.c_str())) {
-            for (const Action &action : menu.actions) {
-                drawAction(action);
-            }
-            ImGui::EndMenu();
-        }
-    }
-    ImGui::EndMainMenuBar();
+void MainWindow::Impl::drawWindowButtons() {
+    const auto drawToggle = [this](std::string_view title, const SidePanel &panel) {
+        ImGui::SameLine(0.0F, getPixels(4.0F));
+        menu.drawButton(title, "", panel.isShown ? ButtonLook::Soft : ButtonLook::Plain);
+    };
+    menu.drawButton("Search all commands", "Commands", ButtonLook::Soft);
+    drawToggle("Show or hide the left panel", settings.left);
+    drawToggle("Show or hide the lower panel", settings.bottom);
+    drawToggle("Show or hide the right panel", settings.right);
 }
 
-void MainWindow::Impl::runShortcuts() {
-    for (const Menu &menu : menus) {
-        for (const Action &action : menu.actions) {
-            if (action.keys != 0 && action.isEnabled() &&
-                ImGui::Shortcut(action.keys, ImGuiInputFlags_RouteGlobal)) {
-                action.run();
-            }
+void MainWindow::Impl::drawStatus(float left, float right) {
+    ImGui::SetCursorScreenPos(ImVec2(left + getPixels(14.0F), ImGui::GetItemRectMin().y));
+    ImGui::AlignTextToFramePadding();
+    std::string words = status.words;
+    if (runner.isRunning()) {
+        drawSpinner(15.0F);
+        words += std::format("   {:.1f} s", ImGui::GetTime() - started);
+    } else if (status.icon != Icon::None) {
+        drawIcon(status.icon, 16.0F, status.color);
+    }
+    ImGui::SameLine();
+    drawFitting(words, right - ImGui::GetCursorScreenPos().x - getPixels(14.0F), Theme::muted);
+    drawHintOf({.words = words.c_str()});
+}
+
+void MainWindow::Impl::drawTopBar() {
+    const ImVec2 corner = ImGui::GetCursorPos();
+    drawLogo(32.0F);
+    ImGui::SameLine();
+    drawDesignMenu();
+    const float left = ImGui::GetItemRectMax().x;
+    ImGui::SetCursorPos(corner);
+    drawAligned("steps", 0.5F, [this] {
+        drawSteps();
+    });
+    const float right = ImGui::GetItemRectMin().x;
+    ImGui::SetCursorPos(corner);
+    drawAligned("window", 1.0F, [this] {
+        drawWindowButtons();
+    });
+    drawStatus(left, right);
+    ImGui::SetCursorPos(
+        ImVec2(corner.x, corner.y + ImGui::GetFrameHeight() + getPixels(Theme::gap)));
+}
+
+std::optional<ImRect> MainWindow::Impl::cutPanel(ImRect &space, ImGuiDir side, SidePanel &panel) {
+    ImGui::PushID(&panel);
+    const ImGuiID id = ImGui::GetID("grip");
+    const float shown = getEased(id, panel.isShown);
+    const ImGuiAxis axis = side == ImGuiDir_Down ? ImGuiAxis_Y : ImGuiAxis_X;
+    const float inwards = side == ImGuiDir_Left ? 1.0F : -1.0F;
+    const float gap = getPixels(Theme::gap);
+    const float most =
+        (axis == ImGuiAxis_X ? mostOfWidth : mostOfHeight) * ImGui::GetWindowSize()[axis];
+    const float size = std::min(getPixels(panel.size), most);
+    float &edge = side == ImGuiDir_Left ? space.Min[axis] : space.Max[axis];
+    ImRect grip = space;
+    ImRect card = space;
+    const float outer = edge + inwards * (shown * (size + gap) - size - gap);
+    const float inner = outer + inwards * size;
+    edge = inner + inwards * gap;
+    std::tie(card.Min[axis], card.Max[axis]) = std::minmax(outer, inner);
+    std::tie(grip.Min[axis], grip.Max[axis]) = std::minmax(inner, edge);
+
+    if (shown > 0.0F) {
+        ImGui::SetCursorScreenPos(grip.Min);
+        ImGui::InvisibleButton("grip", grip.GetSize());
+        if (ImGui::IsItemActive()) {
+            panel.size = std::clamp(size + inwards * ImGui::GetIO().MouseDelta[axis],
+                                    getPixels(leastPanel), most) /
+                         getPixels(1.0F);
+            ImGui::MarkIniSettingsDirty();
         }
+        if (ImGui::IsItemHovered() || ImGui::IsItemActive()) {
+            ImGui::SetMouseCursor(axis == ImGuiAxis_X ? ImGuiMouseCursor_ResizeEW
+                                                      : ImGuiMouseCursor_ResizeNS);
+        }
+    }
+    ImGui::PopID();
+    return shown > 0.0F ? std::optional(card) : std::nullopt;
+}
+
+void MainWindow::Impl::drawCards() {
+    const ImVec2 corner = ImGui::GetCursorScreenPos();
+    const ImVec2 size = ImGui::GetContentRegionAvail();
+    ImRect space(corner, ImVec2(corner.x + size.x, corner.y + size.y));
+    const auto drawColumn = [](const ImRect &area, const char *upper, const auto &drawUpper,
+                               const char *lower, const auto &drawLower) {
+        ImGui::SetCursorScreenPos(area.Min);
+        ImGui::SetNextWindowSizeConstraints(ImVec2(area.GetWidth(), 0.0F),
+                                            ImVec2(area.GetWidth(), 0.62F * area.GetHeight()));
+        if (beginCard(upper, ImVec2(area.GetWidth(), 0.0F), ImGuiChildFlags_AutoResizeY)) {
+            drawUpper();
+        }
+        ImGui::EndChild();
+        const float top = ImGui::GetItemRectMax().y + getPixels(Theme::gap);
+        ImGui::SetCursorScreenPos(ImVec2(area.Min.x, top));
+        if (beginCard(lower, ImVec2(area.GetWidth(), area.Max.y - top))) {
+            drawLower();
+        }
+        ImGui::EndChild();
+    };
+    if (const std::optional<ImRect> area = cutPanel(space, ImGuiDir_Left, settings.left)) {
+        drawColumn(
+            *area, "Design",
+            [this] {
+                drawDesign(view);
+            },
+            "Layers",
+            [this] {
+                drawLayers(view);
+            });
+    }
+    if (const std::optional<ImRect> area = cutPanel(space, ImGuiDir_Right, settings.right)) {
+        drawColumn(
+            *area, "Flow",
+            [this] {
+                flow.drawStages();
+            },
+            "Selection",
+            [this] {
+                selectionPanel.draw();
+            });
+    }
+    if (const std::optional<ImRect> area = cutPanel(space, ImGuiDir_Down, settings.bottom)) {
+        ImGui::SetCursorScreenPos(area->Min);
+        if (beginCard("Texts", area->GetSize())) {
+            drawTexts();
+        }
+        ImGui::EndChild();
+    }
+    drawCanvas(space);
+}
+
+void MainWindow::Impl::drawTexts() {
+    ImGui::AlignTextToFramePadding();
+    drawTabs(textTabs, shownText);
+    if (shownText == 0) {
+        log.draw();
+    } else {
+        console.draw(runner.isRunning());
     }
 }
 
-void MainWindow::Impl::drawToolBar() {
-    const ImGuiStyle &style = ImGui::GetStyle();
-    const float height = ImGui::GetFrameHeight() + 2.0F * style.WindowPadding.y;
-    const float gap = 2.0F * style.ItemSpacing.x;
-    if (ImGui::BeginViewportSideBar("##tools", ImGui::GetMainViewport(), ImGuiDir_Up, height,
-                                    barFlags)) {
-        const auto separate = [gap] {
-            ImGui::SameLine(0.0F, gap);
-            ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
-            ImGui::SameLine(0.0F, gap);
-        };
-        if (drawIconButton(Icon::Open, "Open", "Open a design (Ctrl+O)", isIdle())) {
-            chooseDesign();
+void MainWindow::Impl::drawCanvasMenu() const {
+    ImGui::SetNextWindowSize(ImVec2(getPixels(360.0F), 0.0F));
+    if (ImGui::BeginPopupContextItem("canvas", ImGuiPopupFlags_MouseButtonRight)) {
+        for (const char *title : canvasMenu) {
+            menu.drawRow(title);
         }
-        separate();
-        if (!isIdle()) {
-            if (drawIconButton(Icon::Stop, "Stop", "Stop the run (Esc)")) {
-                runner.stop();
-            }
-        } else if (drawIconButton(Icon::Run, "Run", "Run the whole flow (Ctrl+R)", canPlace())) {
-            run();
-        }
-        for (const Step &step : steps) {
-            ImGui::SameLine();
-            ImGui::BeginDisabled(!canPlace());
-            if (ImGui::Button(step.label)) {
-                console.submit(step.command);
-            }
-            ImGui::EndDisabled();
-            ImGui::SetItemTooltip("%s (%s)", step.title, step.command);
-        }
-        separate();
-        if (drawIconButton(Icon::Fit, "Fit", "Zoom to the whole chip (F)", hasLayout())) {
-            view.zoomFit();
-        }
-        ImGui::SameLine();
-        if (drawIconButton(Icon::Locate, "Locate", "Find cells and nets by name (Ctrl+F)",
-                           hasLayout())) {
-            locate.open();
-        }
-        separate();
-        const LayoutStyle &look = view.getStyle();
-        if (drawIconButton(Icon::Nets, "Nets", "Draw every net (N)", hasLayout(),
-                           look.showsNets())) {
-            toggleNets();
-        }
-        ImGui::SameLine();
-        if (drawIconButton(Icon::Demand, "Demand", "Draw the estimated routing demand (D)",
-                           hasLayout(), look[Layer::RoutingDemand].isShown)) {
-            toggleDemand();
-        }
+        ImGui::EndPopup();
     }
-    ImGui::End();
 }
 
-void MainWindow::Impl::drawStatusBar() {
-    if (ImGui::BeginViewportSideBar("##status", ImGui::GetMainViewport(), ImGuiDir_Down,
-                                    ImGui::GetFrameHeight(), barFlags | ImGuiWindowFlags_MenuBar) &&
-        ImGui::BeginMenuBar()) {
-        if (runner.isRunning()) {
-            const float radius = 0.28F * ImGui::GetFontSize();
-            const ImVec2 corner = ImGui::GetCursorScreenPos();
-            const auto pulse = static_cast<float>(0.65 + 0.35 * std::sin(6.0 * ImGui::GetTime()));
-            ImVec4 color = Theme::good;
-            color.w = pulse;
-            ImGui::GetWindowDrawList()->AddCircleFilled(
-                ImVec2(corner.x + radius, corner.y + 0.5F * ImGui::GetFrameHeight()), radius,
-                ImGui::GetColorU32(color));
-            ImGui::Dummy(ImVec2(2.0F * radius, 0.0F));
-            drawText("{}   {:.1f} s", status, ImGui::GetTime() - started);
-        } else {
-            ImGui::TextUnformatted(status.c_str());
+void MainWindow::Impl::drawCanvasTools(const ImRect &area) const {
+    const float margin = getPixels(12.0F);
+    const float inset = getPixels(5.0F);
+    const float gap = getPixels(4.0F);
+    const float side = ImGui::GetFrameHeight();
+    const ImVec2 size(side + 2.0F * inset,
+                      static_cast<float>(canvasTools.size()) * (side + gap) - gap + 2.0F * inset);
+    if (beginFloating("tools", ImVec2(area.Max.x - size.x - margin, area.Min.y + margin), size)) {
+        ImGui::PushStyleVarY(ImGuiStyleVar_ItemSpacing, gap);
+        for (const char *title : canvasTools) {
+            menu.drawButton(title);
         }
-        const std::optional<Point> cursor = view.getCursorPlace();
-        const std::string place =
-            (cursor ? std::format("x {:.1f}   y {:.1f}   ", cursor->x, cursor->y) : std::string()) +
-            (view.getFrame().isDrawable()
-                 ? std::format("layout drawn in {:.1f} ms", view.getDrawMilliseconds())
-                 : std::string());
-        ImGui::SetCursorPosX(ImGui::GetWindowWidth() - ImGui::CalcTextSize(place.c_str()).x -
-                             2.0F * ImGui::GetStyle().WindowPadding.x);
-        drawHeading(place);
-        ImGui::EndMenuBar();
+        ImGui::PopStyleVar();
     }
-    ImGui::End();
+    ImGui::EndChild();
 }
 
-void MainWindow::Impl::drawLayout() {
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0F, 0.0F));
-    const bool isVisible = ImGui::Begin("Layout", nullptr,
-                                        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse |
-                                            ImGuiWindowFlags_NoScrollWithMouse);
+void MainWindow::Impl::drawPlayer(const ImRect &area) {
+    const float width =
+        std::min(getPixels(widestPlayer), area.GetWidth() - 2.0F * getPixels(besidePlayer));
+    const ImVec2 size(std::max(width, getPixels(320.0F)), getPixels(42.0F));
+    const ImVec2 corner(area.GetCenter().x - 0.5F * size.x, area.Max.y - size.y - getPixels(12.0F));
+    if (beginFloating("player", corner, size)) {
+        flow.drawPlayer();
+    }
+    ImGui::EndChild();
+}
+
+void MainWindow::Impl::drawWelcome() {
+    const ImVec2 space = ImGui::GetContentRegionAvail();
+    const float width = std::min(getPixels(460.0F), space.x);
+    ImGui::SetCursorPos(ImVec2(0.5F * (space.x - width), 0.24F * space.y));
+    if (ImGui::BeginChild("welcome", ImVec2(width, 0.0F))) {
+        drawAligned("logo", 0.5F, [] {
+            drawLogo(56.0F);
+        });
+        ImGui::Spacing();
+        drawAligned("title", 0.5F, [] {
+            drawStrong("Open a design to place it", 27.0F);
+        });
+        drawAligned("formats", 0.5F, [] {
+            drawMuted("A folder with a Bookshelf or a LEF/DEF design");
+        });
+        ImGui::Spacing();
+        drawAligned("open", 0.5F, [this] {
+            menu.drawButton("Open a design", "Open", ButtonLook::Primary);
+        });
+        if (!settings.getRecentDesigns().empty()) {
+            ImGui::Dummy(ImVec2(0.0F, getPixels(18.0F)));
+            drawRecentDesigns();
+        }
+    }
+    ImGui::EndChild();
+}
+
+void MainWindow::Impl::drawCanvas(const ImRect &area) {
+    ImGui::SetCursorScreenPos(area.Min);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2());
+    const bool isVisible =
+        beginCard("Layout", area.GetSize(), ImGuiChildFlags_None,
+                  ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     ImGui::PopStyleVar();
     if (isVisible) {
-        const ImGuiStyle &style = ImGui::GetStyle();
-        const float footer = ImGui::GetFrameHeight() + 2.0F * style.ItemSpacing.y;
-        if (ImGui::BeginChild("canvas", ImVec2(0.0F, -footer))) {
-            if (runner.isRunning()) {
-                coresBesideRun.execute([this] {
-                    view.draw();
-                });
-            } else {
+        if (!hasLayout()) {
+            if (isIdle()) {
+                drawWelcome();
+            }
+        } else if (isIdle()) {
+            view.draw();
+        } else {
+            coresBesideRun.execute([this] {
                 view.draw();
+            });
+        }
+        if (hasLayout()) {
+            drawCanvasMenu();
+            drawCanvasTools(area);
+            if (flow.hasHistory()) {
+                drawPlayer(area);
             }
         }
-        ImGui::EndChild();
-        ImGui::SetCursorPosX(style.WindowPadding.x);
-        if (ImGui::BeginChild("timeline", ImVec2(-style.WindowPadding.x, 0.0F))) {
-            flow.drawTimeline();
-        }
-        ImGui::EndChild();
     }
-    ImGui::End();
-}
-
-void MainWindow::Impl::drawPanels() {
-    for (Panel &panel : panels) {
-        if (!panel.isShown) {
-            continue;
-        }
-        if (ImGui::Begin(panel.title, &panel.isShown,
-                         ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoFocusOnAppearing)) {
-            panel.draw();
-        }
-        ImGui::End();
-    }
-}
-
-void MainWindow::Impl::drawHelp() {
-    if (wantsHelp) {
-        ImGui::OpenPopup("Mouse and keys");
-        wantsHelp = false;
-    }
-    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing,
-                            ImVec2(0.5F, 0.5F));
-    bool isOpen = true;
-    if (!ImGui::BeginPopupModal("Mouse and keys", &isOpen, ImGuiWindowFlags_AlwaysAutoResize)) {
-        return;
-    }
-    const auto drawRow = [](const char *keys, const std::string &meaning) {
-        ImGui::TableNextRow();
-        ImGui::TableNextColumn();
-        ImGui::TextUnformatted(keys);
-        ImGui::TableNextColumn();
-        drawHeading(meaning);
-    };
-    if (ImGui::BeginTable("keys", 2, ImGuiTableFlags_SizingFixedFit)) {
-        for (const auto &[keys, meaning] : mouseHelp) {
-            drawRow(keys, meaning);
-        }
-        for (const Menu &menu : menus) {
-            for (const Action &action : menu.actions) {
-                if (action.keys != 0) {
-                    drawRow(ImGui::GetKeyChordName(action.keys), action.title);
-                }
-            }
-        }
-        ImGui::EndTable();
-    }
-    drawHint(std::format("KTPlace {}", version));
-    if (ImGui::Shortcut(ImGuiKey_Escape)) {
-        ImGui::CloseCurrentPopup();
-    }
-    ImGui::EndPopup();
+    ImGui::EndChild();
 }
 
 void MainWindow::Impl::draw() {
+    constexpr ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                                       ImGuiWindowFlags_NoSavedSettings |
+                                       ImGuiWindowFlags_NoBringToFrontOnFocus;
     tasks.runAll();
-    drawMenuBar();
-    runShortcuts();
-    drawToolBar();
-    drawStatusBar();
-    const ImGuiID space = ImGui::GetID("panels");
-    if (wantsArrangement || ImGui::DockBuilderGetNode(space) == nullptr) {
-        arrangePanels(space);
-        wantsArrangement = false;
-    }
-    ImGui::DockSpaceOverViewport(space);
-    drawLayout();
-    drawPanels();
+    menu.runShortcuts();
+    const ImGuiViewport &screen = *ImGui::GetMainViewport();
+    const float margin = getPixels(Theme::gap);
+    ImGui::SetNextWindowPos(screen.Pos);
+    ImGui::SetNextWindowSize(screen.Size);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(margin, margin));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0F);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0F);
+    ImGui::Begin("KTPlace", nullptr, flags);
+    ImGui::PopStyleVar(3);
+    drawTopBar();
+    drawCards();
     locate.draw();
     files.draw();
-    drawHelp();
+    menu.drawDialogs();
+    closePopupOnEscape();
+    ImGui::End();
+    drawWindowShadows();
 }
 
 MainWindow::MainWindow(RunRequest request, WindowSettings &settings, std::function<void()> wakeUp)
@@ -708,7 +765,7 @@ void MainWindow::draw() {
 }
 
 bool MainWindow::isMoving() const {
-    return pImpl->view.isMoving() || pImpl->flow.isPlaying();
+    return pImpl->view.isMoving() || pImpl->flow.isPlaying() || isEasing();
 }
 
 bool MainWindow::isRunning() const {
@@ -720,12 +777,13 @@ bool MainWindow::isClosing() const {
 }
 
 std::string MainWindow::getTitle() const {
-    return pImpl->request.design.empty() ? "KTPlace"
-                                         : std::format("{} - KTPlace", pImpl->request.design);
+    return pImpl->request.design.empty()
+               ? "KTPlace"
+               : std::format("{} - KTPlace", getName(pImpl->request.design));
 }
 
 const std::string &MainWindow::getStatus() const {
-    return pImpl->status;
+    return pImpl->status.words;
 }
 
 LayoutView &MainWindow::getLayoutView() {

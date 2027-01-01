@@ -35,6 +35,7 @@ private:
 
     void update();
     void choose(std::vector<std::uint32_t> ids, bool wantsZoom);
+    void drawHeader();
     void drawMatches();
 
     LayoutView &view;

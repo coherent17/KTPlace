@@ -61,7 +61,7 @@ void ConsolePanel::append(std::string_view text, Kind kind) {
             case Kind::Result:
                 break;
         }
-        return ImGui::GetStyleColorVec4(ImGuiCol_Text);
+        return Theme::text;
     };
     view.append(text, getColor());
 }
@@ -102,8 +102,8 @@ int ConsolePanel::edit(ImGuiInputTextCallbackData &data) {
 }
 
 void ConsolePanel::draw(bool isBusy) {
-    pushFixedFont();
     view.draw(-ImGui::GetFrameHeightWithSpacing());
+    pushFont(Font::Code, 16.0F);
     ImGui::BeginDisabled(isBusy);
     if (wantsFocus && !isBusy) {
         ImGui::SetKeyboardFocusHere();

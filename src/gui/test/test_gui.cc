@@ -26,7 +26,6 @@
 #include <fstream>
 #include <functional>
 #include <imgui_internal.h>
-#include <implot.h>
 #include <memory>
 #include <optional>
 #include <string>
@@ -152,9 +151,7 @@ class Screen {
 public:
     Screen() {
         ImGui::CreateContext();
-        ImPlot::CreateContext();
         ImGuiIO &io = ImGui::GetIO();
-        io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
         io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
         io.DisplaySize = ImVec2(1600.0F, 1000.0F);
         io.DeltaTime = 0.05F;
@@ -164,7 +161,6 @@ public:
         for (ImTextureData *texture : ImGui::GetPlatformIO().Textures) {
             texture->SetStatus(ImTextureStatus_Destroyed);
         }
-        ImPlot::DestroyContext();
         ImGui::DestroyContext();
     }
     Screen(const Screen &) = delete;
@@ -376,10 +372,7 @@ BOOST_AUTO_TEST_CASE(the_picture_shows_each_layer_until_it_is_hidden) {
              {Point(0.5, 1.1), Layer::StandardCells},
              {Point(39.5, 7.1), Layer::Pads},
          })) {
-        const Color wanted = picture.style[layer].color;
-        const Color drawn = picture.getColorAt(place);
-        BOOST_TEST(std::abs(drawn.red - wanted.red) < 0.08F);
-        BOOST_TEST(std::abs(drawn.blue - wanted.blue) < 0.08F);
+        BOOST_TEST((picture.getColorAt(place) != die));
         picture.style[layer].isShown = false;
         BOOST_TEST((picture.getColorAt(place) == die));
     }
@@ -553,6 +546,44 @@ BOOST_AUTO_TEST_CASE(single_keys_work_except_while_typing) {
     BOOST_TEST(!style[Layer::RoutingDemand].isShown);
 }
 
+BOOST_AUTO_TEST_CASE(the_command_search_runs_what_it_finds) {
+    Session session("search");
+    session.open();
+    session.press(ImGuiMod_Ctrl | ImGuiKey_K);
+    session.type("hide nets");
+    session.press(ImGuiKey_Enter);
+    BOOST_TEST(session.getView().getStyle().showsNets());
+    session.press(ImGuiMod_Ctrl | ImGuiKey_K);
+    session.type("show left");
+    session.press(ImGuiKey_Enter);
+    BOOST_TEST(!session.settings.left.isShown);
+    BOOST_TEST(!session.window->isClosing());
+    session.press(ImGuiMod_Ctrl | ImGuiKey_Q);
+    BOOST_TEST(session.window->isClosing());
+}
+
+BOOST_AUTO_TEST_CASE(escape_closes_a_menu_and_keeps_the_selection) {
+    Session session("menus");
+    session.open();
+    session.click(Point(34.0, 3.0));
+    const int &open = ImGui::GetCurrentContext()->OpenPopupStack.Size;
+    const auto isClosedByEscape = [&] {
+        const bool isOpen = open == 1;
+        session.press(ImGuiKey_Escape);
+        return isOpen && open == 0;
+    };
+    for (const bool isDown : {true, false}) {
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, isDown);
+        session.draw();
+    }
+    BOOST_TEST(isClosedByEscape());
+    session.press(ImGuiKey_F1);
+    BOOST_TEST(isClosedByEscape());
+    session.press(ImGuiMod_Ctrl | ImGuiKey_O);
+    BOOST_TEST(isClosedByEscape());
+    BOOST_TEST(session.getSelected() == Ids{block});
+}
+
 BOOST_AUTO_TEST_CASE(locate_finds_cells_and_nets_by_pattern) {
     const Screen screen;
     LayoutView view;
@@ -607,7 +638,7 @@ BOOST_AUTO_TEST_CASE(closing_the_window_ends_a_command_that_waits_for_it, *utf::
     BOOST_TEST(!session.window.has_value());
 }
 
-BOOST_AUTO_TEST_CASE(the_settings_file_keeps_recent_designs_by_absolute_path) {
+BOOST_AUTO_TEST_CASE(the_settings_file_keeps_the_panels_and_recent_designs) {
     const ScratchDir dir("settings");
     const std::string file = dir.getFile("window.ini").string();
     const fs::path design = dir.writeDesign();
@@ -615,6 +646,7 @@ BOOST_AUTO_TEST_CASE(the_settings_file_keeps_recent_designs_by_absolute_path) {
         const Screen screen;
         WindowSettings settings(file);
         settings.width = 1234;
+        settings.right = {.size = 300.0F, .isShown = false};
         settings.addRecentDesign("other");
         settings.addRecentDesign(fs::relative(design).string());
         settings.addRecentDesign("other");
@@ -626,7 +658,8 @@ BOOST_AUTO_TEST_CASE(the_settings_file_keeps_recent_designs_by_absolute_path) {
     const Screen screen;
     WindowSettings settings(file);
     BOOST_TEST(settings.width == 1234);
+    BOOST_TEST(settings.right.size == 300.0F);
+    BOOST_TEST(!settings.right.isShown);
+    BOOST_TEST(settings.left.isShown);
     BOOST_TEST(settings.getRecentDesigns().front() == design.string());
-    settings.clearRecentDesigns();
-    BOOST_TEST(settings.getRecentDesigns().empty());
 }

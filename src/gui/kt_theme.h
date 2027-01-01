@@ -1,39 +1,81 @@
 #pragma once
 
 #include <cstdint>
-#include <format>
 #include <imgui.h>
-#include <string>
-#include <string_view>
-#include <utility>
 
 namespace ktplace::gui {
 
-enum class Icon : std::uint8_t { Open, Run, Stop, Pause, Fit, Locate, Nets, Demand };
+enum class Font : std::uint8_t { Text, Strong, Code, Icons };
+
+enum class Icon : ImWchar {
+    None = 0,
+    Alert = 0xe077,
+    ArrowUp = 0xe04a,
+    Check = 0xe226,
+    Close = 0xe1b2,
+    Connectivity = 0xe38b,
+    Console = 0xe20a,
+    Copy = 0xe09e,
+    Demand = 0xe0d2,
+    Erase = 0xe28f,
+    File = 0xe0c3,
+    Fit = 0xe112,
+    Focus = 0xe29e,
+    Folder = 0xe247,
+    Hidden = 0xe0bb,
+    Image = 0xe53c,
+    Keyboard = 0xe284,
+    Log = 0xe45f,
+    Minus = 0xe11c,
+    Nets = 0xe542,
+    Order = 0xe276,
+    PanelBelow = 0xe42c,
+    PanelLeft = 0xe12a,
+    PanelRight = 0xe431,
+    Pause = 0xe12e,
+    Play = 0xe13c,
+    Plus = 0xe13d,
+    Pointer = 0xe120,
+    Quit = 0xe140,
+    Recent = 0xe1f5,
+    Reset = 0xe148,
+    Rows = 0xe58a,
+    Search = 0xe151,
+    SelectNone = 0xe1cb,
+    Spread = 0xe4fa,
+    StepBack = 0xe3e9,
+    StepForward = 0xe3ea,
+    Stop = 0xe167,
+};
+
+constexpr ImVec4 getColor(std::uint32_t rgb, float alpha = 1.0F) {
+    const auto getChannel = [rgb](unsigned shift) {
+        return static_cast<float>((rgb >> shift) & 0xffU) / 255.0F;
+    };
+    return ImVec4(getChannel(16), getChannel(8), getChannel(0), alpha);
+}
 
 struct Theme {
-    static constexpr ImVec4 accent{0.24F, 0.55F, 0.83F, 1.0F};
-    static constexpr ImVec4 muted{0.55F, 0.60F, 0.66F, 1.0F};
-    static constexpr ImVec4 good{0.36F, 0.76F, 0.55F, 1.0F};
-    static constexpr ImVec4 warning{0.93F, 0.70F, 0.30F, 1.0F};
-    static constexpr ImVec4 error{0.95F, 0.42F, 0.40F, 1.0F};
+    static constexpr ImVec4 ground = getColor(0x0b0c10);
+    static constexpr ImVec4 card = getColor(0x15171e);
+    static constexpr ImVec4 line = getColor(0xffffff, 0.07F);
+    static constexpr ImVec4 text = getColor(0xeceef4);
+    static constexpr ImVec4 muted = getColor(0x9aa1b2);
+    static constexpr ImVec4 faint = getColor(0x626a7c);
+    static constexpr ImVec4 accent = getColor(0x7c83ff);
+    static constexpr ImVec4 good = getColor(0x4fd196);
+    static constexpr ImVec4 warning = getColor(0xf7b955);
+    static constexpr ImVec4 error = getColor(0xff7070);
+
+    static constexpr float textSize = 16.0F;
+    static constexpr float smallSize = 14.0F;
+    static constexpr float cardRounding = 14.0F;
+    static constexpr float gap = 10.0F;
 };
 
 void loadTheme(float scale);
-void pushFixedFont();
-
-void drawIcon(ImDrawList &canvas, Icon icon, const ImVec2 &corner, float size, ImU32 color);
-bool drawIconButton(Icon icon, std::string_view label, const char *hint, bool isEnabled = true,
-                    bool isOn = false);
-void drawHeading(std::string_view text);
-void drawHint(std::string_view text);
-
-[[nodiscard]] std::string getGrouped(std::uint64_t value);
-
-template <typename... Args>
-void drawText(std::format_string<Args...> format, Args &&...args) {
-    const std::string text = std::format(format, std::forward<Args>(args)...);
-    ImGui::TextUnformatted(text.data(), text.data() + text.size());
-}
+void pushFont(Font font, float size);
+[[nodiscard]] float getPixels(float length);
+[[nodiscard]] ImU32 getPaint(const ImVec4 &color, float alpha = 1.0F);
 
 }  // namespace ktplace::gui

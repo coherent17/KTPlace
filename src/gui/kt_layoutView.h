@@ -38,7 +38,6 @@ public:
     [[nodiscard]] bool isMoving() const;
     [[nodiscard]] ImVec2 getOnWindow(const Point &place) const;
     [[nodiscard]] std::optional<Point> getCursorPlace() const;
-    [[nodiscard]] double getDrawMilliseconds() const;
     bool saveImage(const std::string &file);
 
 private:

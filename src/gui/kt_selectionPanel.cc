@@ -5,6 +5,7 @@
 #include "gui/kt_layoutStyle.h"
 #include "gui/kt_layoutView.h"
 #include "gui/kt_theme.h"
+#include "gui/kt_widgets.h"
 
 #include <algorithm>
 #include <array>
@@ -12,6 +13,7 @@
 #include <cstdint>
 #include <format>
 #include <imgui.h>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
@@ -34,7 +36,7 @@ void SelectionPanel::describeCell(const LayoutFrame &frame, std::uint32_t cell) 
     title = geometry.name[cell];
     properties = {
         {"Layer", std::string(getTitle(getLayerOf(geometry.kind[cell])))},
-        {"Size", std::format("{:g} x {:g}", geometry.width[cell], geometry.height[cell])},
+        {"Size", std::format("{:g} \u00d7 {:g}", geometry.width[cell], geometry.height[cell])},
         {"Position", std::format("({:.1f}, {:.1f})", frame.x[cell], frame.y[cell])},
     };
     if (const std::int32_t fence = geometry.fenceOf[cell];
@@ -99,17 +101,25 @@ void SelectionPanel::update() {
 }
 
 void SelectionPanel::drawNets() {
-    drawHeading(std::format("Nets ({})", getGrouped(rows.size())));
-    if (!ImGui::BeginTable("nets", 3,
-                           ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
-                               ImGuiTableFlags_PadOuterX | ImGuiTableFlags_SizingStretchProp)) {
+    ImGui::Spacing();
+    drawStrong(std::format("{} net{}", getGrouped(rows.size()), rows.size() == 1 ? "" : "s"));
+    const float padding = ImGui::GetStyle().CellPadding.x;
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() - padding);
+    if (!ImGui::BeginTable(
+            "nets", 3,
+            ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_PadOuterX,
+            ImVec2(ImGui::GetContentRegionAvail().x + padding, 0.0F))) {
         return;
     }
-    ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 2.0F);
-    ImGui::TableSetupColumn("Pins", ImGuiTableColumnFlags_WidthStretch, 0.8F);
-    ImGui::TableSetupColumn("HPWL", ImGuiTableColumnFlags_WidthStretch, 1.1F);
-    ImGui::TableHeadersRow();
+    const float numberWidth = getPixels(64.0F);
+    ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn("pins", ImGuiTableColumnFlags_WidthFixed, numberWidth);
+    ImGui::TableSetupColumn("length", ImGuiTableColumnFlags_WidthFixed, numberWidth);
+    const auto drawNumber = [](const std::string &number) {
+        ImGui::TableNextColumn();
+        alignRight(ImGui::CalcTextSize(number.c_str()).x);
+        drawMuted(number);
+    };
     const std::vector<std::uint32_t> &marked = view.getSelection().getNets();
     ImGuiListClipper clipper;
     clipper.Begin(static_cast<int>(rows.size()));
@@ -121,18 +131,16 @@ void SelectionPanel::drawNets() {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             ImGui::PushID(k);
-            if (ImGui::Selectable(
+            if (drawMarkable(
                     view.getFrame().geometry->netName[row.net].c_str(),
-                    std::ranges::binary_search(marked, row.net),
+                    std::ranges::binary_search(marked, row.net), ImVec2(),
                     ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick)) {
                 chosen = row.net;
                 wantsZoom = ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
             }
             ImGui::PopID();
-            ImGui::TableNextColumn();
-            drawText("{}", row.pins);
-            ImGui::TableNextColumn();
-            drawText("{:.1f}", row.hpwl);
+            drawNumber(std::format("{} pins", row.pins));
+            drawNumber(std::format("{:.0f}", row.hpwl));
         }
     }
     ImGui::EndTable();
@@ -147,28 +155,32 @@ void SelectionPanel::drawNets() {
 void SelectionPanel::draw() {
     update();
     if (properties.empty()) {
-        drawHint(
-            "Click a cell in the layout to see its size, its place and its nets. Ctrl+click "
-            "adds cells, Ctrl+F finds them by name.");
+        drawEmptyState(Icon::Pointer, "Nothing selected",
+                       "Click a cell to see its size, place and nets.");
         return;
     }
-    ImGui::TextUnformatted(title.c_str());
-    if (ImGui::BeginTable("properties", 2, ImGuiTableFlags_SizingFixedFit)) {
-        for (const auto &[name, value] : properties) {
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            drawHeading(name);
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(value.c_str());
-        }
-        ImGui::EndTable();
+    pushFont(Font::Strong, 20.0F);
+    drawFitting(title, ImGui::GetContentRegionAvail().x);
+    ImGui::PopFont();
+    for (const auto &[name, value] : properties) {
+        drawMuted(name);
+        ImGui::SameLine();
+        alignRight(ImGui::CalcTextSize(value.c_str()).x);
+        ImGui::TextUnformatted(value.c_str());
     }
     if (!view.getSelection().getCells().empty()) {
-        if (ImGui::SmallButton("Show nets")) {
+        ImGui::Spacing();
+        if (drawButton({.icon = Icon::Nets,
+                        .label = "Show nets",
+                        .hint = {"Draw its nets", ImGuiMod_Ctrl | ImGuiKey_E},
+                        .look = ButtonLook::Soft})) {
             view.showConnectivity();
         }
         ImGui::SameLine();
-        if (ImGui::SmallButton("Zoom to it")) {
+        if (drawButton({.icon = Icon::Fit,
+                        .label = "Zoom",
+                        .hint = {"Zoom to it", ImGuiKey_Z},
+                        .look = ButtonLook::Soft})) {
             view.zoomToSelection();
         }
     }
