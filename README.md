@@ -125,10 +125,25 @@ write_placement                ;# output/ibm01/placed.pl
 | `place_design` | all three |
 | `write_placement [file]`, `write_plots` | write the placement; draw the pictures |
 | `report_hpwl`, `report_design`, `check_placement` | wirelength; size; legality (1 if legal) |
+| `get_cells <pattern> ...`, `get_cells -of_objects <nets>` | cells by name, or on nets |
+| `get_nets <pattern> ...`, `get_nets -of_objects <cells>` | nets by name, or of cells |
+| `create_fence <name> {x1 y1 x2 y2} ...`, `add_cells_to_fence <name> <cells>` | see below |
 | `add_option`, `report_options` | see [Options](#options) |
 
 A script with only `add_option` lines runs the default flow with those options. The same commands work in
 `ktplace --shell` and in the window's console, where `help` lists all of them and the supported Tcl.
+
+A fence is an area for certain cells: they are placed inside it and all others outside.
+
+```tcl
+read_design benchmark/bookshelf/ICCAD04/ibm01
+create_fence corner {0 0 600 900} {600 0 900 400}      ;# an L of two boxes
+add_cells_to_fence corner a1? a20*                     ;# ? is one character, * any number of them
+add_cells_to_fence corner [get_cells -of_objects [get_nets net1?]]
+place_design
+```
+
+Square brackets are ordinary characters in a pattern; put a name that has them in braces: `{data[3]*}`.
 
 ## Window
 

@@ -1,12 +1,10 @@
 #pragma once
 
-#include "datamodel/kt_graph.h"
 #include "geometry/kt_geometry.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <string>
-#include <string_view>
 #include <vector>
 
 namespace ktplace {
@@ -26,9 +24,7 @@ struct Region {
 
 class ConstraintMgr {
 public:
-    int addRegion(std::string name, const std::vector<Point> &points);
-
-    std::size_t assignByPrefix(int regionId, std::string_view prefix, Graph &graph);
+    int addRegion(std::string name, std::vector<BBox> boxes);
 
     [[nodiscard]] std::size_t getNumRegions() const {
         return regionList.size();

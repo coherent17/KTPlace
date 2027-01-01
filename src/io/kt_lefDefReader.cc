@@ -12,7 +12,6 @@
 #include <filesystem>
 #include <format>
 #include <functional>
-#include <iterator>
 #include <memory>
 #include <oneapi/tbb/parallel_invoke.h>
 #include <optional>
@@ -190,7 +189,6 @@ private:
     const Library &library;
     double unitsPerMicron = 1.0;
     std::vector<PinSource> pinSources;
-    ConstraintMgr fences;
     std::size_t numFencedCells = 0;
 };
 
@@ -233,11 +231,10 @@ void DefReader::read(std::string_view text) {
             forEachItem(takeSection(text, key), std::bind_front(&DefReader::addGroup, this));
         }
     }
-    if (fences.getNumRegions() > 0) {
-        ktlog.echo("regions: {} fence(s), {} instance(s) constrained", fences.getNumRegions(),
-                   numFencedCells);
+    if (db.hasFences()) {
+        ktlog.echo("regions: {} fence(s), {} instance(s) constrained",
+                   db.getConstraints().getNumRegions(), numFencedCells);
     }
-    db.setConstraints(std::move(fences));
 }
 
 void DefReader::setDieArea(std::string_view statement) {
@@ -352,38 +349,31 @@ ParsedNets DefReader::parseNets(std::string_view text) const {
 
 void DefReader::addRegion(std::string_view statement) {
     const std::string_view name = takeWord(statement);
-    std::vector<Point> corners;
+    std::vector<BBox> boxes;
     while (const std::optional<Point> corner = takePoint(statement)) {
-        corners.push_back(*corner);
+        if (const std::optional<Point> opposite = takePoint(statement)) {
+            BBox &box = boxes.emplace_back(*corner, *corner);
+            box.extend(*opposite);
+        }
     }
-    fences.addRegion(std::string(name), corners);
+    db.addFence(std::string(name), std::move(boxes));
 }
 
 void DefReader::addGroup(std::string_view statement) {
     takeWord(statement);
-    std::vector<std::string_view> members;
+    std::vector<std::string> members;
     std::string_view word = takeWord(statement);
     for (; !word.empty() && word != "+"; word = takeWord(statement)) {
-        members.push_back(word);
+        members.emplace_back(word);
     }
     if (takeWord(statement) != "REGION") {
         return;
     }
-    const std::vector<Region> &regions = fences.getRegions();
-    const auto region = std::ranges::find(regions, takeWord(statement), &Region::name);
-    if (region == regions.end()) {
-        return;
-    }
-    const auto regionId = static_cast<int>(std::distance(regions.begin(), region));
-    Graph &graph = db.getGraph();
-    for (const std::string_view member : members) {
-        if (member.ends_with('*')) {
-            numFencedCells +=
-                fences.assignByPrefix(regionId, member.substr(0, member.size() - 1), graph);
-        } else if (const std::optional<std::size_t> cellId = graph.getCellNamed(member)) {
-            graph.getCell(*cellId).regionId = regionId;
-            ++numFencedCells;
-        }
+    const std::vector<Region> &fences = db.getConstraints().getRegions();
+    const auto fence = std::ranges::find(fences, takeWord(statement), &Region::name);
+    if (fence != fences.end()) {
+        numFencedCells += db.addCellsToFence(static_cast<int>(fence - fences.begin()),
+                                             db.getGraph().getCellsNamed(members));
     }
 }
 

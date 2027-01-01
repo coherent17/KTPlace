@@ -336,6 +336,9 @@ void LayoutView::Impl::show(std::shared_ptr<const LayoutFrame> next, bool isSmoo
     } else {
         moveTime = 0.0;
     }
+    if (renderer) {
+        renderer->setFences(next->fences);
+    }
     lastShown = now;
     frame = std::move(next);
     ++framesShown;

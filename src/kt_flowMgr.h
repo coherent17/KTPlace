@@ -1,7 +1,12 @@
 #pragma once
 
+#include "geometry/kt_geometry.h"
+
+#include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -38,12 +43,14 @@ public:
     [[nodiscard]] const std::string &getDesignPath() const;
 
     void readDesign(const std::string &dirPath);
+    void createFence(const std::string &name, std::vector<BBox> boxes);
+    std::size_t addCellsToFence(const std::string &name, std::span<const std::uint32_t> cells);
     void globalPlace();
     void legalize();
     void detailPlace();
     std::string writePlacement(const std::string &path = {});
     void writePlots();
-    [[nodiscard]] double getHpwl() const;
+    [[nodiscard]] const ktDM &getDesign() const;
     void reportDesign() const;
     [[nodiscard]] bool isPlacementLegal() const;
 
