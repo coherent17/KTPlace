@@ -43,7 +43,8 @@ const std::array groups{
           .members = {{Component::Abacus, "Abacus"},
                       {Component::Tetris, "Tetris"},
                       {Component::RippleLg, "RippleLG"}}},
-    Group{.title = "Detailed placement", .members = {{Component::FastDp, "FastDP"}}},
+    Group{.title = "Detailed placement",
+          .members = {{Component::FastDp, "FastDP"}, {Component::Abcdplace, "ABCDPlace"}}},
 };
 
 bool isChanged(const OptionRow &row) {

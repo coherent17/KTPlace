@@ -121,7 +121,7 @@ write_placement                ;# output/ibm01/placed.pl
 | `read_design <dir>` | load a design |
 | `gplace_design [eplace\|simpl\|ntuplace1\|kraftwerk2]` | global placement |
 | `legalize_placement [abacus\|tetris\|ripplelg]` | legalization |
-| `detail_place` | detailed placement |
+| `detail_place [fastdp\|abcdplace]` | detailed placement |
 | `place_design` | all three |
 | `write_placement [file]`, `write_plots` | write the placement; draw the pictures |
 | `report_hpwl`, `report_design`, `check_placement` | wirelength; size; legality (1 if legal) |
@@ -166,6 +166,7 @@ useful ones:
 | --- | --- | --- |
 | `flow` | `algorithm` | global placer: `eplace`, `simpl`, `ntuplace1`, `kraftwerk2` (`eplace`) |
 | `flow` | `legalizer` | `abacus`, `tetris`, `ripplelg` (`abacus`) |
+| `flow` | `detailed_placer` | `fastdp`, `abcdplace` (`fastdp`) |
 | `flow` | `macro_rows` | movable cells of more rows than this are macros (`3`) |
 | `eplace` | `overflow` | stop when this share of the cell area is in overfull bins; less is slower (`0.07`) |
 | `eplace` | `density` | how full a bin may be (`0.97`) |
@@ -185,7 +186,8 @@ useful ones:
 | | Tetris | Hill, US patent 6,370,673, 2002 | |
 | | RippleLG, for mixed cell heights | Li et al., DAC 2018 | |
 | | least movement, for macros | Cong, Xie, ASP-DAC 2006 | |
-| Detailed placement | FastDP | Pan, Viswanathan, Chu, ICCAD 2005 | [FastDP](docs/detailed-placement/fastdp/README.md) |
+| Detailed placement | FastDP (default) | Pan, Viswanathan, Chu, ICCAD 2005 | [FastDP](docs/detailed-placement/fastdp/README.md) |
+| | ABCDPlace, faster but improves less | Lin et al., IEEE TCAD 2020 | |
 
 Movable macros are placed together with all other cells, then moved apart as little as possible; ePlace and
 SimPL then place the other cells again around them.

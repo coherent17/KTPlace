@@ -118,6 +118,25 @@ private:
     std::vector<NameSlot> nameSlots = std::vector<NameSlot>(16);
 };
 
+struct NetOfCell {
+    std::uint32_t netId = 0;
+    BBox pins = BBox::getEmpty();
+};
+
+class NetsByCell {
+public:
+    explicit NetsByCell(const Graph &graph);
+
+    [[nodiscard]] std::span<const NetOfCell> getNets(std::size_t cellId) const {
+        const std::size_t first = firstOfCell[cellId];
+        return std::span(nets).subspan(first, firstOfCell.at(cellId + 1) - first);
+    }
+
+private:
+    std::vector<std::size_t> firstOfCell{0};
+    std::vector<NetOfCell> nets;
+};
+
 class PinsByCell {
 public:
     explicit PinsByCell(const Graph &graph);

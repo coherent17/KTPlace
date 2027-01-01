@@ -5,6 +5,7 @@
 
 #include "datamodel/kt_dm.h"
 #include "datamodel/kt_solution.h"
+#include "detailPlacer/abcdplace/abcdplace.h"
 #include "detailPlacer/fastdp/fastdp.h"
 #include "globalPlacer/eplace/eplace.h"
 #include "globalPlacer/kraftwerk2/kraftwerk2.h"
@@ -103,9 +104,14 @@ constexpr std::array legalizers{
                    .placesTallCells = true},
 };
 
-constexpr AlgorithmEntry detailedPlacer{.name = "fastdp",
-                                        .heading = "Detailed placement - FastDP",
-                                        .run = run<fastdp::runFastdp, FastdpOptions>};
+constexpr std::array detailedPlacers{
+    AlgorithmEntry{.name = "fastdp",
+                   .heading = "Detailed placement - FastDP",
+                   .run = run<fastdp::runFastdp, FastdpOptions>},
+    AlgorithmEntry{.name = "abcdplace",
+                   .heading = "Detailed placement - ABCDPlace",
+                   .run = run<abcdplace::runAbcdplace, AbcdplaceOptions>},
+};
 
 std::string getNameList(std::span<const AlgorithmEntry> entries) {
     std::string list(entries.front().name);
@@ -210,6 +216,7 @@ private:
     PlotRecorder plots;
     const AlgorithmEntry *globalPlacer = nullptr;
     const AlgorithmEntry *legalizer = nullptr;
+    const AlgorithmEntry *detailedPlacer = nullptr;
     std::vector<CommittedStage> committed;
     std::string_view runningStage;
     bool stepsRun = false;
@@ -388,6 +395,7 @@ void FlowMgr::Impl::legalize() {
 
 void FlowMgr::Impl::detailPlace() {
     startStep();
+    chooseAlgorithms();
     runDetailedPlacement();
 }
 
@@ -462,6 +470,7 @@ void FlowMgr::Impl::chooseAlgorithms() {
     const auto chosen = loadOptions<FlowOptions>();
     globalPlacer = &getChosen(globalPlacers, chosen.algorithm, "placer");
     legalizer = &getChosen(legalizers, chosen.legalizer, "legalizer");
+    detailedPlacer = &getChosen(detailedPlacers, chosen.detailedPlacer, "detailed placer");
 }
 
 void FlowMgr::Impl::run(const AlgorithmEntry &algorithm) {
@@ -534,7 +543,7 @@ void FlowMgr::Impl::runLegalization() {
 void FlowMgr::Impl::runDetailedPlacement() {
     plots.prepare(options.getPlotDir());
     runStage("detailed placement", [this] {
-        run(detailedPlacer);
+        run(*detailedPlacer);
     });
     db->checkPlacement();
 }

@@ -86,6 +86,7 @@ public:
     [[nodiscard]] double getRowHeight() const;
     [[nodiscard]] std::vector<std::size_t> getCellsTallerThan(std::size_t rows) const;
     [[nodiscard]] std::vector<Row> getFencedRows() const;
+    [[nodiscard]] std::vector<RowSegment> getRowSegments() const;
     [[nodiscard]] double getFreeRowArea() const;
     [[nodiscard]] int getRegionOf(std::size_t cellId) const;
 
