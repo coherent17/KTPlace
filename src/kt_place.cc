@@ -22,7 +22,7 @@ int main(int argc, char *argv[]) try {
         case Mode::Shell:
             return runShell(options, std::cin);
         case Mode::Gui:
-            return runGui(options, argc, argv);
+            return runGui(options);
     }
     std::unreachable();
 } catch (const std::exception &e) {

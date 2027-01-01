@@ -3,9 +3,8 @@
 
 namespace ktplace {
 
-int runGui(const kt_option &, int &, char *[]) {
-    ktlog.fatal(
-        "this ktplace was built without the GUI; rebuild it with 'make GUI=1' (needs Qt 6)");
+int runGui(const kt_option &) {
+    ktlog.fatal("this ktplace was built without its window; rebuild it with 'make GUI=1'");
 }
 
 }  // namespace ktplace

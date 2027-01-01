@@ -401,36 +401,20 @@ bool ktDM::hasFences() const {
 }
 
 void ktDM::reportUtilisation() const {
-    double movableArea = 0.0;
-    double fixedArea = 0.0;
-    for (const Vertex &cell : graph.getCells()) {
-        (cell.isMovable() ? movableArea : fixedArea) += cell.getArea();
-    }
-    double rowArea = 0.0;
-    for (const RowInfo &row : getRows()) {
-        for (const SubrowInfo &subrow : row.subrows) {
-            const double length = subrow.getXhi(row.getPitch()) - subrow.getXlo();
-            rowArea += std::max(length, 0.0) * std::max(row.height, 0.0);
-        }
-    }
-    const auto getShare = [rowArea](double area) {
-        return rowArea > 0.0 ? 100.0 * area / rowArea : 0.0;
-    };
+    const double movableArea = getMovableArea();
+    const double freeArea = getFreeRowArea();
+    const double share = freeArea > 0.0 ? 100.0 * movableArea / freeArea : 0.0;
     ReportTable table("Design utilisation (before placement)");
     table.setHeaders({"measure", "value"});
     table.addRow({"movable cell area", std::format("{:.6e}", movableArea)});
-    table.addRow({"fixed cell area", std::format("{:.6e}", fixedArea)});
-    table.addRow({"row (placeable) area", std::format("{:.6e}", rowArea)});
-    table.addRow({"utilisation (movable / rows)", std::format("{:.2f}%", getShare(movableArea))});
-    table.addRow({"utilisation (incl. fixed cells)",
-                  std::format("{:.2f}%", getShare(movableArea + fixedArea))});
+    table.addRow({"free row area", std::format("{:.6e}", freeArea)});
+    table.addRow({"utilisation", std::format("{:.2f}%", share)});
     table.emit();
-    if (getShare(movableArea) > 100.0) {
+    if (movableArea > freeArea) {
         ktlog.warning(
-            "the design needs {:.6e} of movable cell area but only {:.6e} of row is placeable, "
-            "so it is {:.1f}% full. No legal placement exists for this input: the cells do not "
-            "fit, however the placer is retried.",
-            movableArea, rowArea, getShare(movableArea));
+            "the design needs {:.6e} of movable cell area but only {:.6e} of row is free, so no "
+            "legal placement exists for this input, however the placer is retried.",
+            movableArea, freeArea);
     }
 }
 
@@ -562,7 +546,7 @@ int ktDM::getRegionOf(std::size_t cellId) const {
 }
 
 std::size_t ktDM::getNumMovableCells() const {
-    return getMovableCells().size();
+    return static_cast<std::size_t>(std::ranges::count_if(graph.getCells(), &Vertex::isMovable));
 }
 
 std::vector<std::size_t> ktDM::getMovableCells() const {
@@ -573,6 +557,25 @@ std::vector<std::size_t> ktDM::getMovableCells() const {
         }
     }
     return movable;
+}
+
+double ktDM::getMovableArea() const {
+    double area = 0.0;
+    for (const Vertex &cell : graph.getCells()) {
+        area += cell.isMovable() ? cell.getArea() : 0.0;
+    }
+    return area;
+}
+
+double ktDM::getFreeRowArea() const {
+    const std::vector<BBox> blockages = getFixedCellBoxes();
+    double area = 0.0;
+    for (const Row &row : getFencedRows()) {
+        for (const Subrow &open : getFreeSubrows(row, blockages, 0.0)) {
+            area += row.height * open.x.getLength();
+        }
+    }
+    return area;
 }
 
 std::vector<BBox> ktDM::getFixedCellBoxes() const {

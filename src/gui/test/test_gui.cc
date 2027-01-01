@@ -1,88 +1,62 @@
 #define BOOST_TEST_MODULE ktplace_gui
 #define BOOST_TEST_DYN_LINK
 #include "datamodel/kt_dm.h"
-#include "gui/kt_detailsPanel.h"
-#include "gui/kt_displayStyle.h"
+#include "gui/kt_consolePanel.h"
 #include "gui/kt_layout.h"
+#include "gui/kt_layoutRenderer.h"
+#include "gui/kt_layoutStyle.h"
 #include "gui/kt_layoutView.h"
-#include "gui/kt_locateDialog.h"
-#include "gui/kt_logView.h"
+#include "gui/kt_locatePanel.h"
+#include "gui/kt_logPanel.h"
 #include "gui/kt_mainWindow.h"
 #include "gui/kt_runner.h"
 #include "gui/kt_selectionSet.h"
-#include "gui/kt_tclConsole.h"
-#include "gui/kt_visibilityPanel.h"
+#include "gui/kt_taskQueue.h"
+#include "gui/kt_theme.h"
+#include "gui/kt_windowSettings.h"
 #include "io/kt_inputReader.h"
-#include "util/kt_commandHistory.h"
 #include "util/kt_log.h"
 
-#include <QAction>
-#include <QApplication>
-#include <QCheckBox>
-#include <QColor>
-#include <QDockWidget>
-#include <QElapsedTimer>
-#include <QImage>
-#include <QMenu>
-#include <QMessageBox>
-#include <QMouseEvent>
-#include <QObject>
-#include <QPointer>
-#include <QPushButton>
-#include <QSettings>
-#include <QTableWidget>
-#include <QThread>
-#include <QToolBar>
 #include <boost/test/unit_test.hpp>
+#include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <format>
+#include <fstream>
 #include <functional>
+#include <imgui_internal.h>
+#include <implot.h>
+#include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <thread>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 using namespace ktplace;
 using namespace ktplace::gui;
 namespace fs = std::filesystem;
+namespace utf = boost::unit_test;
 
-struct IsolatedHome {
-    IsolatedHome() {
-        const fs::path home =
-            fs::temp_directory_path() / ("ktplace_gui_home_" + std::to_string(getpid()));
-        fs::create_directories(home);
-        setenv("HOME", home.c_str(), 1);
-        unsetenv("XDG_CONFIG_HOME");
-    }
-    ~IsolatedHome() {
-        std::error_code ec;
-        fs::remove_all(std::getenv("HOME"), ec);
-    }
-};
-BOOST_TEST_GLOBAL_FIXTURE(IsolatedHome);
+using Ids = std::vector<std::uint32_t>;
 
 namespace {
 
-struct QtApplication {
-    QtApplication() : app(argc, argv) {
-        ktlog.throwOnFatal(true);
-    }
-    int argc = 1;
-    char name[8] = "ktplace";
-    char *argv[2] = {name, nullptr};
-    QApplication app;
-};
+constexpr std::uint32_t big = 6;
+constexpr std::uint32_t block = 9;
 
 class ScratchDir {
 public:
-    explicit ScratchDir(const std::string &tag) {
-        static int counter = 0;
-        path = fs::temp_directory_path() / ("ktplace_gui_" + tag + "_" + std::to_string(++counter));
+    explicit ScratchDir(const std::string &tag)
+        : path(fs::temp_directory_path() / std::format("ktplace_gui_{}_{}", tag, getpid())) {
         fs::create_directories(path);
     }
     ~ScratchDir() {
-        std::error_code ec;
-        fs::remove_all(path, ec);
+        std::error_code failure;
+        fs::remove_all(path, failure);
     }
     ScratchDir(const ScratchDir &) = delete;
     ScratchDir &operator=(const ScratchDir &) = delete;
@@ -91,1041 +65,568 @@ public:
         return path / name;
     }
 
-    void write(const std::string &name, const std::string &content) const {
-        fs::create_directories(getFile(name).parent_path());
-        std::ofstream out(getFile(name));
-        BOOST_REQUIRE(out.is_open());
-        out << content;
-    }
-
-    [[nodiscard]] std::string blockDesign() const {
-        write("blocks/blocks.nodes",
-              "UCLA nodes 1.0\n\nNumNodes : 7\nNumTerminals : 2\n\n"
-              "\tc0\t1.0\t2.0\n\tc1\t1.0\t2.0\n\tc2\t1.0\t2.0\n\tc3\t1.0\t2.0\n"
-              "\tbig\t10.0\t6.0\n"
-              "\tpadA\t1.0\t2.0\tterminal\n\tpadB\t1.0\t2.0\tterminal\n");
-        write("blocks/blocks.nets",
-              "UCLA nets 1.0\n\nNumNets : 2\nNumPins : 6\n\n"
-              "NetDegree : 3\tn0\n\tpadA I\t: 0.0\t0.0\n\tc0 O\t: 0.0\t0.0\n"
-              "\tbig O\t: 0.0\t0.0\n"
-              "NetDegree : 3\tn1\n\tbig I\t: 0.0\t0.0\n\tpadB O\t: 0.0\t0.0\n"
-              "\tc1 O\t: 0.0\t0.0\n");
-        write("blocks/blocks.pl",
-              "UCLA pl 1.0\n\nc0\t0\t0 : N\nc1\t2\t0 : N\nc2\t4\t0 : N\nc3\t6\t0 : N\n"
-              "big\t8\t0 : N\npadA\t0\t0 : N /FIXED\npadB\t19\t0 : N /FIXED\n");
-        write("blocks/blocks.scl",
-              "UCLA scl 1.0\n\nNumRows : 4\n\n"
-              "CoreRow Horizontal\n  Coordinate   :  0\n  Height       :  2\n  Sitewidth    :  1\n"
-              "  Sitespacing  :  1\n  SubrowOrigin :  0 NumSites :  20\nEnd\n"
-              "CoreRow Horizontal\n  Coordinate   :  2\n  Height       :  2\n  Sitewidth    :  1\n"
-              "  Sitespacing  :  1\n  SubrowOrigin :  0 NumSites :  20\nEnd\n"
-              "CoreRow Horizontal\n  Coordinate   :  4\n  Height       :  2\n  Sitewidth    :  1\n"
-              "  Sitespacing  :  1\n  SubrowOrigin :  0 NumSites :  20\nEnd\n"
-              "CoreRow Horizontal\n  Coordinate   :  6\n  Height       :  2\n  Sitewidth    :  1\n"
-              "  Sitespacing  :  1\n  SubrowOrigin :  0 NumSites :  20\nEnd\n");
-        write("blocks/blocks.aux",
-              "RowBasedPlacement : blocks.nodes blocks.nets blocks.pl blocks.scl\n");
-        return getFile("blocks").string();
-    }
-
-    [[nodiscard]] std::string getDesign() const {
-        std::string nodes = "UCLA nodes 1.0\n\nNumNodes : 7\nNumTerminals : 3\n\n";
-        for (int i = 0; i < 4; ++i) {
-            nodes += "\tc" + std::to_string(i) + "\t1.0\t2.0\n";
+    [[nodiscard]] std::string writeDesign() const {
+        const fs::path design = getFile("tiny");
+        fs::create_directories(design);
+        std::ofstream(design / "tiny.aux")
+            << "RowBasedPlacement : tiny.nodes tiny.nets tiny.pl tiny.scl\n";
+        std::ofstream(design / "tiny.nodes") << R"(UCLA nodes 1.0
+NumNodes : 10
+NumTerminals : 3
+ c0 1 2
+ c1 1 2
+ c2 1 2
+ c3 1 2
+ c4 1 2
+ c5 1 2
+ big 8 6
+ padA 1 2 terminal
+ padB 1 2 terminal
+ block 8 6 terminal
+)";
+        std::ofstream(design / "tiny.nets") << R"(UCLA nets 1.0
+NumNets : 3
+NumPins : 10
+NetDegree : 4 n0
+ padA I : 0.0 0.0
+ c0 O : 0.0 0.0
+ c1 O : 0.0 0.0
+ big O : 0.0 0.0
+NetDegree : 4 n1
+ big I : 0.0 0.0
+ c2 O : 0.0 0.0
+ c3 O : 0.0 0.0
+ padB O : 0.0 0.0
+NetDegree : 2 n2
+ c0 I : 0.0 0.0
+ c5 O : 0.0 0.0
+)";
+        std::ofstream(design / "tiny.pl") << R"(UCLA pl 1.0
+c0 0 0 : N
+c1 2 0 : N
+c2 4 0 : N
+c3 6 0 : N
+c4 8 0 : N
+c5 20 0 : N
+big 10 0 : N
+padA 0 6 : N /FIXED
+padB 39 6 : N /FIXED
+block 30 0 : N /FIXED
+)";
+        std::ofstream rows(design / "tiny.scl");
+        rows << "UCLA scl 1.0\nNumRows : 4\n";
+        for (const int y : {0, 2, 4, 6}) {
+            rows << std::format(R"(CoreRow Horizontal
+ Coordinate : {}
+ Height : 2
+ Sitewidth : 1
+ Sitespacing : 1
+ SubrowOrigin : 0 NumSites : 40
+End
+)",
+                                y);
         }
-        nodes += "\tpadA\t1.0\t2.0\tterminal\n\tpadB\t1.0\t2.0\tterminal\n";
-        nodes += "\tblock\t8.0\t6.0\tterminal\n";
-        write("tiny/tiny.nodes", nodes);
-        write("tiny/tiny.nets",
-              "UCLA nets 1.0\n\nNumNets : 2\nNumPins : 8\n\n"
-              "NetDegree : 4\tn0\n\tpadA I\t: 0.0\t0.0\n\tc0 O\t: 0.0\t0.0\n"
-              "\tc1 O\t: 0.0\t0.0\n\tc2 O\t: 0.0\t0.0\n"
-              "NetDegree : 4\tn1\n\tc3 I\t: 0.0\t0.0\n\tpadB O\t: 0.0\t0.0\n"
-              "\tc0 I\t: 0.0\t0.0\n\tc1 O\t: 0.0\t0.0\n");
-        write("tiny/tiny.pl",
-              "UCLA pl 1.0\n\nc0\t0\t0 : N\nc1\t2\t0 : N\nc2\t4\t0 : N\nc3\t6\t0 : N\n"
-              "padA\t0\t0 : N /FIXED\npadB\t19\t0 : N /FIXED\nblock\t12\t2 : N /FIXED\n");
-        write("tiny/tiny.scl",
-              "UCLA scl 1.0\n\nNumRows : 1\n\nCoreRow Horizontal\n  Coordinate   :  0\n"
-              "  Height       :  2\n  Sitewidth    :  1\n  Sitespacing  :  1\n"
-              "  SubrowOrigin :  0 NumSites :  20\nEnd\n");
-        return getFile("tiny").string();
+        return design.string();
+    }
+
+    [[nodiscard]] LayoutFrame readFrame() const {
+        const std::string design = writeDesign();
+        const std::unique_ptr<ktDM> db = getInputFormat(design)->read(design);
+        return LayoutFrame::getCommitted(LayoutGeometry::of(*db), *db, "load");
     }
 
 private:
     fs::path path;
 };
 
-bool waitUntil(const std::function<bool()> &done, int milliseconds = 60000) {
-    QElapsedTimer clock;
-    clock.start();
-    while (!done()) {
-        if (clock.elapsed() > milliseconds) {
-            return false;
-        }
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-        QThread::msleep(2);
+struct IsolatedHome {
+    IsolatedHome() {
+        ktlog.throwOnFatal(true);
+        setenv("HOME", home.getFile("").c_str(), 1);
     }
-    QCoreApplication::processEvents();
-    return true;
-}
+    ScratchDir home{"home"};
+};
+BOOST_TEST_GLOBAL_FIXTURE(IsolatedHome);
 
-struct Recorded {
-    std::vector<LayoutFrame> frames;
-    std::optional<RunResult> result;
+class Screen {
+public:
+    Screen() {
+        ImGui::CreateContext();
+        ImPlot::CreateContext();
+        ImGuiIO &io = ImGui::GetIO();
+        io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.DisplaySize = ImVec2(1600.0F, 1000.0F);
+        io.DeltaTime = 0.05F;
+        loadTheme(1.0F);
+    }
+    ~Screen() {
+        for (ImTextureData *texture : ImGui::GetPlatformIO().Textures) {
+            texture->SetStatus(ImTextureStatus_Destroyed);
+        }
+        ImPlot::DestroyContext();
+        ImGui::DestroyContext();
+    }
+    Screen(const Screen &) = delete;
+    Screen &operator=(const Screen &) = delete;
+
+    static void draw(MainWindow &window) {
+        ImGui::NewFrame();
+        window.draw();
+        ImGui::Render();
+        for (ImTextureData *texture : ImGui::GetPlatformIO().Textures) {
+            texture->SetStatus(texture->Status == ImTextureStatus_WantDestroy
+                                   ? ImTextureStatus_Destroyed
+                                   : ImTextureStatus_OK);
+        }
+    }
 };
 
-Runner::Callbacks recordInto(Recorded &recorded) {
-    return {.frame =
-                [&recorded](LayoutFrame frame) {
-                    recorded.frames.push_back(std::move(frame));
-                },
-            .finished =
-                [&recorded](const RunResult &result) {
-                    recorded.result = result;
-                }};
-}
-
-std::unique_ptr<ktDM> readDesign(const std::string &dir) {
-    const InputFormat *format = getInputFormat(dir);
-    BOOST_REQUIRE(format != nullptr);
-    return format->read(dir);
-}
-
-QAction *getActionNamed(const QWidget &window, const QString &text) {
-    for (QAction *candidate : window.findChildren<QAction *>()) {
-        if (candidate->text() == text) {
-            return candidate;
-        }
-    }
-    return nullptr;
-}
-
-template <class Widget>
-Widget *getChildNamed(const QWidget &parent, const QString &text) {
-    for (Widget *candidate : parent.findChildren<Widget *>()) {
-        if (candidate->text() == text) {
-            return candidate;
-        }
-    }
-    return nullptr;
-}
-
-void sendClick(LayoutView &view, QPointF at, Qt::KeyboardModifiers modifiers) {
-    QMouseEvent press(QEvent::MouseButtonPress, at, view.mapToGlobal(at), Qt::LeftButton,
-                      Qt::LeftButton, modifiers);
-    QApplication::sendEvent(&view, &press);
-    QMouseEvent release(QEvent::MouseButtonRelease, at, view.mapToGlobal(at), Qt::LeftButton,
-                        Qt::NoButton, modifiers);
-    QApplication::sendEvent(&view, &release);
-}
-
-struct ShownDesign {
-    explicit ShownDesign(const std::string &tag)
+class Session {
+public:
+    explicit Session(const std::string &tag)
         : dir(tag),
-          db(readDesign(dir.getDesign())),
-          window({"", dir.getFile("work").string(), ""}) {
-        window.resize(1000, 700);
-        window.getLayoutView()->setFrame(
-            LayoutFrame::getCommitted(LayoutGeometry::of(*db), *db, "load"));
+          window(std::in_place,
+                 RunRequest{.design = {}, .workDir = getWorkFile("").string(), .script = {}},
+                 settings, [] {}) {
+        draw(3);
     }
+
+    void draw(int frames = 2) {
+        for (int k = 0; k < frames; ++k) {
+            Screen::draw(*window);
+        }
+    }
+    void wait() {
+        do {
+            draw(1);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        } while (window->isRunning());
+        draw();
+    }
+    void open() {
+        window->openDesign(dir.writeDesign());
+        wait();
+    }
+    std::string evaluate(const std::string &command) {
+        const std::size_t before = window->getConsole().getText().size();
+        window->execute(command);
+        wait();
+        return window->getConsole().getText().substr(before + command.size() + 3);
+    }
+
+    void press(ImGuiKeyChord chord) {
+        ImGuiIO &io = ImGui::GetIO();
+        const int modifiers = chord & ImGuiMod_Mask_;
+        for (const bool isDown : {true, false}) {
+            for (const ImGuiKey modifier : {ImGuiMod_Ctrl, ImGuiMod_Shift}) {
+                if ((modifiers & modifier) != 0) {
+                    io.AddKeyEvent(modifier, isDown);
+                }
+            }
+            io.AddKeyEvent(static_cast<ImGuiKey>(chord & ~ImGuiMod_Mask_), isDown);
+            draw();
+        }
+    }
+    void type(const std::string &text) {
+        ImGui::GetIO().AddInputCharactersUTF8(text.c_str());
+        draw();
+    }
+    void moveTo(const ImVec2 &at) {
+        ImGui::GetIO().AddMousePosEvent(at.x, at.y);
+        draw();
+    }
+    void drag(const ImVec2 &from, const ImVec2 &to, ImGuiKey modifier = ImGuiKey_None) {
+        ImGuiIO &io = ImGui::GetIO();
+        moveTo(from);
+        const auto hold = [&](bool isDown) {
+            if (modifier != ImGuiKey_None) {
+                io.AddKeyEvent(modifier, isDown);
+            }
+        };
+        hold(true);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        draw();
+        moveTo(to);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        draw();
+        hold(false);
+        draw();
+    }
+    void click(const Point &place, ImGuiKey modifier = ImGuiKey_None) {
+        const ImVec2 at = getView().getOnWindow(place);
+        drag(at, at, modifier);
+    }
+
+    [[nodiscard]] LayoutView &getView() {
+        return window->getLayoutView();
+    }
+    [[nodiscard]] const Ids &getSelected() {
+        return getView().getSelection().getCells();
+    }
+    [[nodiscard]] fs::path getWorkFile(const std::string &name) const {
+        return dir.getFile("work") / name;
+    }
+
     ScratchDir dir;
-    std::unique_ptr<ktDM> db;
-    MainWindow window;
+    Screen screen;
+    WindowSettings settings{""};
+    std::optional<MainWindow> window;
+};
+
+struct Recorded {
+    explicit Recorded(const std::string &tag) : dir(tag) {}
+
+    RunResult wait() {
+        while (!result) {
+            tasks.runAll();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return *std::exchange(result, std::nullopt);
+    }
+
+    ScratchDir dir;
+    RunRequest request{dir.writeDesign(), dir.getFile("work").string(), {}};
+    std::vector<std::shared_ptr<const LayoutFrame>> frames;
+    std::optional<RunResult> result;
+    TaskQueue tasks{[] {}};
+    Runner runner{tasks,
+                  {.frame =
+                       [this](std::shared_ptr<const LayoutFrame> frame) {
+                           frames.push_back(std::move(frame));
+                       },
+                   .finished =
+                       [this](const RunResult &given) {
+                           result = given;
+                       }}};
+};
+
+class Picture {
+public:
+    explicit Picture(const LayoutFrame &layout) : frame(layout), renderer(layout.geometry) {}
+
+    [[nodiscard]] Color getColorAt(const Point &place) {
+        const Camera camera{.center = frame.geometry->die.getCenter(), .scale = scale};
+        renderer.draw({.fromX = frame.x, .fromY = frame.y, .toX = frame.x, .toY = frame.y}, camera,
+                      style, {.pixels = pixels, .width = width, .height = height});
+        const Point pixel = camera.getPixel(place, Point(0.5 * width, 0.5 * height));
+        const std::uint32_t packed =
+            pixels[static_cast<std::size_t>(pixel.y) * width + static_cast<std::size_t>(pixel.x)];
+        return Color::of((packed & 0xffU) << 16U | (packed & 0xff00U) | (packed >> 16U & 0xffU));
+    }
+
+    static constexpr std::size_t width = 900;
+    static constexpr std::size_t height = 200;
+    static constexpr double scale = 20.0;
+
+    LayoutStyle style;
+    LayoutFrame frame;
+    LayoutRenderer renderer;
+    std::vector<std::uint32_t> pixels = std::vector<std::uint32_t>(width * height);
 };
 
 }  // namespace
 
-BOOST_TEST_GLOBAL_FIXTURE(QtApplication);
-
-BOOST_AUTO_TEST_CASE(geometry_tells_movable_cells_pads_and_macros_apart) {
-    const ScratchDir dir("geometry");
-    const std::unique_ptr<ktDM> db = readDesign(dir.getDesign());
-    const auto geometry = LayoutGeometry::of(*db);
-
-    BOOST_REQUIRE_EQUAL(geometry->kind.size(), 7U);
-    const std::vector<CellKind> expected{CellKind::Movable, CellKind::Movable, CellKind::Movable,
-                                         CellKind::Movable, CellKind::Pad,     CellKind::Pad,
-                                         CellKind::Macro};
-    BOOST_TEST((geometry->kind == expected));
-    BOOST_TEST(geometry->width[6] == 8.0F);
-    BOOST_TEST(geometry->typicalWidth == 1.0F);
-    BOOST_REQUIRE_EQUAL(geometry->rows.size(), 1U);
-    BOOST_TEST(geometry->rows[0].xhi == 20.0F);
-
-    const LayoutFrame frame = LayoutFrame::getCommitted(geometry, *db, "load");
-    BOOST_TEST(frame.isDrawable());
-    BOOST_TEST(frame.x[6] == 12.0F);
-    BOOST_TEST(frame.y[6] == 2.0F);
+BOOST_AUTO_TEST_CASE(the_layout_knows_its_cells_nets_and_rows) {
+    const LayoutFrame frame = ScratchDir("layout").readFrame();
+    const LayoutGeometry &geometry = *frame.geometry;
+    BOOST_TEST(geometry.netName == (std::vector<std::string>{"n0", "n1", "n2"}),
+               boost::test_tools::per_element());
+    BOOST_REQUIRE_EQUAL(geometry.name.size(), 10U);
+    BOOST_TEST(geometry.name[big] == "big");
+    BOOST_TEST((geometry.kind[0] == CellKind::Movable));
+    BOOST_TEST((geometry.kind[big] == CellKind::MovableMacro));
+    BOOST_TEST((geometry.kind[7] == CellKind::Pad));
+    BOOST_TEST((geometry.kind[block] == CellKind::Macro));
+    BOOST_TEST(geometry.rows.size() == 4U);
+    BOOST_TEST(geometry.rows.back().upperRight.x == 40.0);
+    BOOST_TEST(frame.getNetBounds(2).getHalfPerimeter() == 20.0);
+    BOOST_TEST(frame.getCellsBounds(Ids{0, block}).upperRight.x == 38.0);
 }
 
-BOOST_AUTO_TEST_CASE(a_run_streams_frames_and_commits_and_writes_the_placement) {
-    const ScratchDir dir("run");
-    const fs::path work = dir.getFile("work");
-    Recorded recorded;
-    QObject context;
-    Runner runner(&context, recordInto(recorded));
-    const std::string design = dir.getDesign();
-    BOOST_REQUIRE(runner.start({design, work.string(), ""}));
-    BOOST_TEST(!runner.start({design, work.string(), ""}));
-    BOOST_REQUIRE(waitUntil([&recorded] {
-        return recorded.result.has_value();
-    }));
+BOOST_AUTO_TEST_CASE(a_selection_stays_sorted_and_counts_its_changes) {
+    SelectionSet selection;
+    selection.selectCells({5, 1, 5});
+    BOOST_TEST(selection.getCells() == (Ids{1, 5}));
+    selection.toggleCell(3);
+    selection.toggleCell(1);
+    BOOST_TEST(selection.getCells() == (Ids{3, 5}));
+    selection.addCells(Ids{9, 5, 0});
+    BOOST_TEST(selection.getCells() == (Ids{0, 3, 5, 9}));
+    selection.markNets({2, 2, 0});
+    BOOST_TEST(selection.getNets() == (Ids{0, 2}));
+    const std::size_t version = selection.getVersion();
+    selection.clear();
+    BOOST_TEST(selection.empty());
+    BOOST_TEST(selection.getVersion() != version);
+}
 
-    BOOST_TEST((recorded.result->outcome == RunResult::Outcome::Placed));
-    BOOST_TEST(recorded.result->message == (work / "placed.pl").string());
-    BOOST_TEST(fs::exists(work / "placed.pl"));
-    BOOST_TEST(fs::exists(work / "ktplace.log"));
-    BOOST_TEST(fs::exists(work / "plots" / "placement.png"));
-    BOOST_TEST(fs::exists(work / "plots" / "placement.gif"));
-    BOOST_TEST(fs::exists(work / "plots" / "routing_demand.gif"));
+BOOST_AUTO_TEST_CASE(every_layer_has_a_key_that_finds_it) {
+    for (const Layer layer : layers) {
+        BOOST_TEST((getLayerNamed(getKey(layer)) == layer));
+    }
+    BOOST_TEST(!getLayerNamed("bogus").has_value());
+}
+
+BOOST_AUTO_TEST_CASE(the_picture_shows_each_layer_until_it_is_hidden) {
+    Picture picture(ScratchDir("picture").readFrame());
+    const Color die = picture.getColorAt(Point(25.1, 4.9));
+    for (const auto &[place, layer] : std::to_array<std::pair<Point, Layer>>({
+             {Point(13.9, 3.3), Layer::MovableMacros},
+             {Point(0.5, 1.1), Layer::StandardCells},
+             {Point(39.5, 7.1), Layer::Pads},
+         })) {
+        const Color wanted = picture.style[layer].color;
+        const Color drawn = picture.getColorAt(place);
+        BOOST_TEST(std::abs(drawn.red - wanted.red) < 0.08F);
+        BOOST_TEST(std::abs(drawn.blue - wanted.blue) < 0.08F);
+        picture.style[layer].isShown = false;
+        BOOST_TEST((picture.getColorAt(place) == die));
+    }
+}
+
+BOOST_AUTO_TEST_CASE(nets_demand_and_the_selection_are_drawn_on_top) {
+    Picture picture(ScratchDir("overlays").readFrame());
+    const Point onNet(19.0, 1.01);
+    const Color plain = picture.getColorAt(onNet);
+    picture.style[Layer::ShortNets].isShown = picture.style[Layer::LongNets].isShown = true;
+    BOOST_TEST((picture.getColorAt(onNet) != plain));
+    picture.style = {};
+
+    const Ids nets{2};
+    picture.renderer.setMarked({}, nets);
+    BOOST_TEST(picture.getColorAt(onNet).red > plain.red + 0.3F);
+    const Ids cells{block};
+    picture.renderer.setMarked(cells, {});
+    const Color edge = picture.getColorAt(Point(30.01, 3.0));
+    BOOST_TEST(std::abs(edge.red - picture.style[Layer::Selection].color.red) < 0.02F);
+
+    const Point empty(25.1, 4.9);
+    const Color before = picture.getColorAt(empty);
+    picture.renderer.setDemand(std::make_shared<RoutingDemand>(picture.frame.getDemand(64)));
+    picture.style[Layer::RoutingDemand].isShown = true;
+    BOOST_TEST((picture.getColorAt(empty) != before));
+}
+
+BOOST_AUTO_TEST_CASE(a_run_streams_frames_and_writes_the_placement) {
+    Recorded run("run");
+    BOOST_TEST(run.runner.start(run.request));
+    BOOST_TEST(!run.runner.start(run.request));
+    const RunResult result = run.wait();
+    BOOST_TEST((result.outcome == RunResult::Outcome::Placed));
+    BOOST_TEST(result.message == run.dir.getFile("work/placed.pl").string());
+    BOOST_TEST(fs::exists(result.message));
+    BOOST_TEST(fs::exists(run.dir.getFile("work/plots/placement.gif")));
 
     std::vector<std::string> committed;
-    std::size_t live = 0;
-    for (const LayoutFrame &frame : recorded.frames) {
-        BOOST_TEST(frame.isDrawable());
-        if (frame.stage == "load" || frame.stage == "global placement" ||
-            frame.stage == "legalization" || frame.stage == "detailed placement") {
-            committed.push_back(frame.stage);
-        } else {
-            ++live;
+    for (const auto &frame : run.frames) {
+        BOOST_TEST(frame->isDrawable());
+        if (frame->isCommitted) {
+            committed.push_back(frame->stage);
         }
     }
-    const std::vector<std::string> expected{"load", "global placement", "legalization",
-                                            "detailed placement"};
-    BOOST_TEST(committed == expected, boost::test_tools::per_element());
-    BOOST_TEST(live > 0U);
-    BOOST_TEST(!runner.isRunning());
+    BOOST_TEST(committed.front() == "load");
+    BOOST_TEST(committed.back() == "detailed placement");
+    BOOST_TEST(run.frames.size() > committed.size());
 }
 
 BOOST_AUTO_TEST_CASE(a_bad_design_fails_the_run_and_not_the_process) {
-    const ScratchDir dir("bad");
-    Recorded recorded;
-    QObject context;
-    Runner runner(&context, recordInto(recorded));
-    BOOST_REQUIRE(
-        runner.start({dir.getFile("missing").string(), dir.getFile("work").string(), ""}));
-    BOOST_REQUIRE(waitUntil([&recorded] {
-        return recorded.result.has_value();
-    }));
-    BOOST_TEST((recorded.result->outcome == RunResult::Outcome::Failed));
-    BOOST_TEST(recorded.result->message.find("cannot read input directory") != std::string::npos);
-    BOOST_TEST(recorded.frames.empty());
+    Recorded run("bad");
+    run.request.design = run.dir.getFile("missing").string();
+    BOOST_TEST(run.runner.start(run.request));
+    const RunResult result = run.wait();
+    BOOST_TEST((result.outcome == RunResult::Outcome::Failed));
+    BOOST_TEST(result.message.contains("cannot read input directory"));
+    BOOST_TEST(run.frames.empty());
 }
 
-BOOST_AUTO_TEST_CASE(stop_ends_the_run_before_it_writes) {
-    const ScratchDir dir("stop");
-    const fs::path work = dir.getFile("work");
-    Recorded recorded;
-    QObject context;
-    Runner runner(&context, recordInto(recorded));
-    BOOST_REQUIRE(runner.start({dir.getDesign(), work.string(), ""}));
-    runner.stop();
-    BOOST_REQUIRE(waitUntil([&recorded] {
-        return recorded.result.has_value();
-    }));
-    BOOST_TEST((recorded.result->outcome == RunResult::Outcome::Stopped));
-    BOOST_TEST(!fs::exists(work / "placed.pl"));
+BOOST_AUTO_TEST_CASE(stop_ends_a_run_before_it_writes) {
+    Recorded run("stop");
+    BOOST_TEST(run.runner.start(run.request));
+    run.runner.stop();
+    BOOST_TEST((run.wait().outcome == RunResult::Outcome::Stopped));
+    BOOST_TEST(!fs::exists(run.dir.getFile("work/placed.pl")));
+    BOOST_TEST(run.runner.open(run.request));
+    BOOST_TEST((run.wait().outcome == RunResult::Outcome::Loaded));
 }
 
-BOOST_AUTO_TEST_CASE(the_layout_view_draws_cells_inside_the_die) {
-    const ScratchDir dir("view");
-    const std::unique_ptr<ktDM> db = readDesign(dir.getDesign());
-    LayoutView view;
-    view.resize(400, 200);
-    view.setFrame(LayoutFrame::getCommitted(LayoutGeometry::of(*db), *db, "load"));
-    const QImage image = view.grab().toImage();
+BOOST_AUTO_TEST_CASE(the_window_places_an_open_design_and_replays_the_run) {
+    Session session("window");
+    session.open();
+    BOOST_TEST(session.window->getStatus().starts_with("Read "));
+    fs::remove_all(session.dir.getFile("tiny"));
+    session.press(ImGuiMod_Ctrl | ImGuiKey_R);
+    session.wait();
+    BOOST_TEST(session.window->getStatus().starts_with("Placed in "));
+    BOOST_TEST(fs::exists(session.getWorkFile("placed.pl")));
+    BOOST_TEST(session.window->getLog().getText().contains("Placement completed successfully!"));
+    BOOST_TEST(session.getView().getFrame().stage == "detailed placement");
 
-    const QPointF macroCentre = view.getWorldToScreen({16.0, 5.0});
-    const QColor macro = image.pixelColor(macroCentre.toPoint());
-    BOOST_TEST((macro == QColor(0x7d, 0x8a, 0x99)));
-    const QPointF cellCentre = view.getWorldToScreen({2.5, 1.0});
-    const QColor cell = image.pixelColor(cellCentre.toPoint());
-    BOOST_TEST(cell.blue() > cell.red() + 0x40);
-    BOOST_TEST((image.pixelColor(5, 5) == QColor(0x10, 0x14, 0x18)));
-}
-
-BOOST_AUTO_TEST_CASE(clicking_a_cell_selects_it_and_its_nets_are_known) {
-    const ScratchDir dir("select");
-    const std::unique_ptr<ktDM> db = readDesign(dir.getDesign());
-    const auto geometry = LayoutGeometry::of(*db);
-    BOOST_REQUIRE_EQUAL(geometry->pins.netPinStart.size(), 3U);
-    BOOST_TEST(geometry->pins.netPinStart[2] == 8U);
-    BOOST_TEST(geometry->cellNetStart[1] - geometry->cellNetStart[0] == 2U);
-    BOOST_TEST(geometry->name[6] == "block");
-
-    LayoutView view;
-    view.resize(400, 200);
-    view.setFrame(LayoutFrame::getCommitted(geometry, *db, "load"));
-    view.selectAt(view.getWorldToScreen({16.0, 5.0}));
-    BOOST_REQUIRE(view.getSelectedCell().has_value());
-    BOOST_TEST(*view.getSelectedCell() == 6U);
-    const QImage image = view.grab().toImage();
-    const QColor outline = image.pixelColor(view.getWorldToScreen({12.0, 5.0}).toPoint());
-    BOOST_TEST(outline.red() > 0xe0);
-
-    view.selectAt({2.0, 2.0});
-    BOOST_TEST(!view.getSelectedCell().has_value());
-}
-
-BOOST_AUTO_TEST_CASE(every_net_adds_exactly_one_to_the_demand_map) {
-    const ScratchDir dir("demand");
-    const std::unique_ptr<ktDM> db = readDesign(dir.getDesign());
-    const auto geometry = LayoutGeometry::of(*db);
-    const LayoutFrame frame = LayoutFrame::getCommitted(geometry, *db, "load");
-    const RoutingDemand map = frame.getDemand(16);
-    double total = 0.0;
-    for (const float value : map.demand) {
-        total += value;
+    for (int k = 0; k < 1000 && session.getView().getFrame().stage != "load"; ++k) {
+        session.press(ImGuiKey_LeftArrow);
     }
-    BOOST_TEST(total == 2.0, boost::test_tools::tolerance(1e-4));
-
-    LayoutView view;
-    view.resize(400, 200);
-    view.setFrame(frame);
-    view.showCongestion(true, 16);
-    BOOST_TEST(view.isShowingCongestion());
-    BOOST_TEST(!view.grab().toImage().isNull());
+    BOOST_TEST(session.getView().getFrame().stage == "load");
+    session.press(ImGuiKey_Space);
+    BOOST_TEST(session.window->isMoving());
+    while (session.window->isMoving()) {
+        session.draw();
+    }
+    BOOST_TEST(session.getView().getFrame().stage == "detailed placement");
 }
 
-BOOST_AUTO_TEST_CASE(the_window_runs_a_design_and_logs_it) {
-    const ScratchDir dir("window");
-    const fs::path work = dir.getFile("work");
-    MainWindow window({dir.getDesign(), work.string(), ""});
-    std::optional<RunResult> result;
-    window.onFinished([&result](const RunResult &r) {
-        result = r;
-    });
-    window.run();
-    BOOST_TEST(window.isRunning());
-    BOOST_REQUIRE(waitUntil([&result] {
-        return result.has_value();
-    }));
-    BOOST_TEST((result->outcome == RunResult::Outcome::Placed));
-    BOOST_TEST(window.getStatus().startsWith(QStringLiteral("Placed: ")));
-    BOOST_TEST(window.getLayoutView()->getFrame().stage == "detailed placement");
-    BOOST_TEST(window.getLogView()->toPlainText().contains(
-        QStringLiteral("Placement completed successfully!")));
+BOOST_AUTO_TEST_CASE(the_console_drives_a_session_step_by_step) {
+    Session session("console");
+    session.evaluate(std::format("read_design {{{}}}", session.dir.writeDesign()));
+    session.evaluate("place_design");
+    BOOST_TEST(std::stod(session.evaluate("report_hpwl")) > 0.0);
+    BOOST_TEST(session.evaluate("no_such_command").contains("no_such_command"));
+    session.evaluate("write_placement");
+    BOOST_TEST(fs::exists(session.getWorkFile("placed.pl")));
+
+    session.press(ImGuiMod_Ctrl | ImGuiKey_T);
+    session.type("report_h");
+    session.press(ImGuiKey_Tab);
+    session.press(ImGuiKey_Enter);
+    session.wait();
+    BOOST_TEST(session.window->getConsole().getText().contains("% report_hpwl"));
 }
 
-BOOST_AUTO_TEST_CASE(the_tcl_console_drives_a_session_step_by_step) {
-    const ScratchDir dir("console");
-    const std::string design = dir.getDesign();
-    const fs::path work = dir.getFile("work");
-    MainWindow window({"", work.string(), ""});
-    std::vector<RunResult> results;
-    window.onFinished([&results](const RunResult &r) {
-        results.push_back(r);
-    });
-    TclConsole &console = *window.getTclConsole();
-    const auto run = [&](const QString &command) {
-        const std::size_t before = results.size();
-        console.submit(command);
-        BOOST_REQUIRE(waitUntil([&] {
-            return results.size() > before;
-        }));
-        return results.back();
+BOOST_AUTO_TEST_CASE(clicks_select_cells_and_ctrl_click_adds_and_removes) {
+    Session session("clicks");
+    session.open();
+    session.click(Point(34.0, 3.0));
+    BOOST_TEST(session.getSelected() == Ids{block});
+    session.click(Point(13.0, 3.0), ImGuiMod_Ctrl);
+    BOOST_TEST(session.getSelected() == (Ids{big, block}));
+    session.click(Point(34.0, 3.0), ImGuiMod_Ctrl);
+    BOOST_TEST(session.getSelected() == Ids{big});
+
+    session.press(ImGuiMod_Ctrl | ImGuiKey_E);
+    BOOST_TEST(session.getView().getSelection().getNets() == (Ids{0, 1}));
+    session.press(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_E);
+    BOOST_TEST(session.getView().getSelection().getNets().empty());
+    session.click(Point(25.0, 7.0));
+    BOOST_TEST(session.getSelected().empty());
+}
+
+BOOST_AUTO_TEST_CASE(the_mouse_moves_and_zooms_the_view) {
+    Session session("mouse");
+    session.open();
+    const LayoutView &view = session.getView();
+    const auto getUnit = [&view] {
+        return view.getOnWindow(Point(1.0, 0.0)).x - view.getOnWindow(Point(0.0, 0.0)).x;
     };
+    const ImVec2 cell = view.getOnWindow(Point(0.5, 1.0));
+    session.moveTo(cell);
+    BOOST_REQUIRE(view.getCursorPlace().has_value());
+    BOOST_TEST(std::abs(view.getCursorPlace()->x - 0.5) < 0.05);
 
-    BOOST_TEST(
-        (run(QStringLiteral("read_design {%1}").arg(QString::fromStdString(design))).outcome ==
-         RunResult::Outcome::Evaluated));
-    BOOST_TEST((run(QStringLiteral("place_design")).outcome == RunResult::Outcome::Evaluated));
-    const RunResult hpwl = run(QStringLiteral("report_hpwl"));
-    BOOST_TEST(hpwl.fromConsole);
-    BOOST_TEST(std::stod(hpwl.message) > 0.0);
-    BOOST_TEST((run(QStringLiteral("no_such_command")).outcome == RunResult::Outcome::Failed));
-    BOOST_TEST((run(QStringLiteral("write_placement")).outcome == RunResult::Outcome::Evaluated));
-    BOOST_TEST(fs::exists(work / "placed.pl"));
-    BOOST_TEST(window.getLayoutView()->getFrame().stage == "detailed placement");
-    BOOST_TEST(console.getTranscript().contains(QStringLiteral("% report_hpwl")));
-    BOOST_TEST(console.getTranscript().contains(QStringLiteral("no_such_command")));
-    const CommandHistory history;
-    BOOST_TEST(history.getEntries().back() == "write_placement");
+    const float unit = getUnit();
+    ImGui::GetIO().AddMouseWheelEvent(0.0F, 2.0F);
+    session.draw();
+    BOOST_TEST(std::abs(view.getOnWindow(Point(0.5, 1.0)).x - cell.x) < 1.0F);
+    BOOST_TEST(std::abs(getUnit() / unit - 1.25F * 1.25F) < 0.01F);
+
+    session.drag(cell, ImVec2(cell.x + 200.0F, cell.y));
+    BOOST_TEST(std::abs(view.getOnWindow(Point(0.5, 1.0)).x - cell.x - 200.0F) < 1.0F);
+
+    session.press(ImGuiKey_F);
+    const ImVec2 corner = view.getOnWindow(Point(10.0, 6.0));
+    const ImVec2 middle = view.getOnWindow(Point(20.0, 4.0));
+    session.drag(corner, view.getOnWindow(Point(18.0, 0.0)), ImGuiMod_Shift);
+    BOOST_TEST(std::abs(view.getOnWindow(Point(14.0, 3.0)).x - middle.x) < 0.1F * getUnit());
+    BOOST_TEST(session.getSelected().empty());
 }
 
-BOOST_AUTO_TEST_CASE(run_after_open_places_the_loaded_design_without_reading_it_again) {
-    const ScratchDir dir("openrun");
-    const std::string design = dir.getDesign();
-    const fs::path work = dir.getFile("work");
-    MainWindow window({"", work.string(), ""});
-    std::vector<RunResult> results;
-    window.onFinished([&results](const RunResult &r) {
-        results.push_back(r);
-    });
-    window.openDesign(QString::fromStdString(design));
-    BOOST_REQUIRE(waitUntil([&] {
-        return !results.empty();
-    }));
-    BOOST_TEST((results.back().outcome == RunResult::Outcome::Loaded));
-    fs::remove_all(design);
-
-    window.run();
-    BOOST_REQUIRE(waitUntil([&] {
-        return results.size() > 1;
-    }));
-    BOOST_TEST((results.back().outcome == RunResult::Outcome::Placed));
-    BOOST_TEST(fs::exists(work / "placed.pl"));
-}
-
-BOOST_AUTO_TEST_CASE(opening_a_design_loads_it_and_read_design_reads_it_again) {
-    const ScratchDir dir("opened");
-    const std::string design = dir.getDesign();
-    const fs::path work = dir.getFile("work");
-    MainWindow window({"", work.string(), ""});
-    std::vector<RunResult> results;
-    window.onFinished([&results](const RunResult &r) {
-        results.push_back(r);
-    });
-    window.openDesign(QString::fromStdString(design));
-    BOOST_REQUIRE(waitUntil([&] {
-        return !results.empty();
-    }));
-    BOOST_TEST((results.back().outcome == RunResult::Outcome::Loaded));
-    BOOST_TEST(window.getLayoutView()->getFrame().stage == "load");
-
-    window.getTclConsole()->submit(QStringLiteral("read_design"));
-    BOOST_REQUIRE(waitUntil([&] {
-        return results.size() > 1;
-    }));
-    BOOST_TEST((results.back().outcome == RunResult::Outcome::Evaluated));
-    BOOST_TEST(results.back().message == design);
-}
-
-BOOST_AUTO_TEST_CASE(stop_while_a_design_loads_ends_the_load_only) {
-    const ScratchDir dir("stopload");
-    const std::string design = dir.getDesign();
-    MainWindow window({"", dir.getFile("work").string(), ""});
-    std::vector<RunResult> results;
-    window.onFinished([&results](const RunResult &r) {
-        results.push_back(r);
-    });
-    window.openDesign(QString::fromStdString(design));
-    window.stop();
-    BOOST_REQUIRE(waitUntil([&] {
-        return !results.empty();
-    }));
-    BOOST_TEST((results.back().outcome == RunResult::Outcome::Stopped));
-}
-
-BOOST_AUTO_TEST_CASE(names_are_matched_by_any_of_the_patterns) {
-    const std::vector<std::string> names{"c0", "c1", "padA", "c2"};
-    BOOST_TEST(matchNames(names, std::vector<std::string>{"c*"}) ==
-               (std::vector<std::uint32_t>{0, 1, 3}));
-    BOOST_TEST(matchNames(names, std::vector<std::string>{"pad?", "c0", "*0"}) ==
-               (std::vector<std::uint32_t>{0, 2}));
-}
-
-BOOST_AUTO_TEST_CASE(a_selection_keeps_its_cells_sorted_and_tells_its_listeners) {
-    SelectionSet selection;
-    int notified = 0;
-    selection.subscribe([&notified] {
-        ++notified;
-    });
-    selection.selectCells({5, 1, 5});
-    BOOST_TEST(selection.getCells() == (std::vector<std::uint32_t>{1, 5}));
-    BOOST_TEST(*selection.focus() == 5U);
-    selection.toggleCell(3);
-    BOOST_TEST(selection.contains(3));
-    BOOST_TEST(*selection.focus() == 3U);
-    selection.toggleCell(3);
-    BOOST_TEST(!selection.contains(3));
-    const std::vector<std::uint32_t> more{9, 1};
-    selection.addCells(more);
-    BOOST_TEST(selection.getCells() == (std::vector<std::uint32_t>{1, 5, 9}));
-    selection.markNets({2, 2, 0});
-    BOOST_TEST(selection.getNets() == (std::vector<std::uint32_t>{0, 2}));
-    selection.clear();
-    BOOST_TEST(selection.empty());
-    BOOST_TEST(!selection.focus().has_value());
-    BOOST_TEST(notified == 6);
-    selection.clear();
-    BOOST_TEST(notified == 6);
-}
-
-BOOST_AUTO_TEST_CASE(every_display_layer_has_a_key_that_finds_it) {
-    const DisplayStyle style;
-    for (const DisplayLayer layer : displayLayers) {
-        BOOST_TEST((DisplayStyle::fromKey(DisplayStyle::getKey(layer)) == layer));
-        BOOST_TEST(!DisplayStyle::getTitle(layer).empty());
-    }
-    BOOST_TEST(!DisplayStyle::fromKey("bogus").has_value());
-    BOOST_TEST(!style.isShown(DisplayLayer::RoutingDemand));
-    BOOST_TEST(style.isShown(DisplayLayer::Macros));
-    BOOST_TEST((style[DisplayLayer::Macros].color == QColor(0x7d, 0x8a, 0x99)));
-    BOOST_TEST((style[DisplayLayer::Pads].color == QColor(0xc9, 0xd1, 0xd9)));
-    BOOST_TEST((style[DisplayLayer::MovableMacros].color == QColor(0xd0, 0x8c, 0x45)));
-    BOOST_TEST((getLayerOf(CellKind::MovableMacro) == DisplayLayer::MovableMacros));
-    BOOST_TEST((getLayerOf(CellKind::Macro) == DisplayLayer::Macros));
-    BOOST_TEST((style[DisplayLayer::Selection].color == QColor(0xff, 0x3b, 0x30)));
-    BOOST_TEST((style[DisplayLayer::MarkedNets].color == QColor(0xff, 0x3b, 0x30)));
-}
-
-BOOST_AUTO_TEST_CASE(geometry_knows_net_names_fences_and_net_extents) {
-    const ScratchDir dir("netnames");
-    const std::unique_ptr<ktDM> db = readDesign(dir.getDesign());
-    const auto geometry = LayoutGeometry::of(*db);
-    BOOST_TEST(geometry->netName == (std::vector<std::string>{"n0", "n1"}),
-               boost::test_tools::per_element());
-    BOOST_TEST(geometry->fences.empty());
-    BOOST_TEST(std::ranges::all_of(geometry->fenceOf, [](std::int32_t fence) {
-        return fence < 0;
-    }));
-    const LayoutFrame frame = LayoutFrame::getCommitted(geometry, *db, "load");
-    BOOST_TEST(frame.getNetBounds(0).getHalfPerimeter() == 4.0);
-    BOOST_TEST(frame.getNetBounds(1).getHalfPerimeter() == 19.0);
-    const std::vector<std::uint32_t> both{0, 1};
-    BOOST_TEST(frame.getNetsBounds(both).upperRight.x == 19.5);
-    const std::vector<std::uint32_t> cells{0, 6};
-    const BBox box = frame.getCellsBounds(cells);
-    BOOST_TEST(box.lowerLeft.x == 0.0);
-    BOOST_TEST(box.upperRight.x == 20.0);
-    BOOST_TEST(box.upperRight.y == 8.0);
-}
-
-BOOST_AUTO_TEST_CASE(a_hidden_layer_is_not_drawn) {
-    const ScratchDir dir("hidden");
-    const std::unique_ptr<ktDM> db = readDesign(dir.getDesign());
-    LayoutView view;
-    view.resize(400, 200);
-    view.setFrame(LayoutFrame::getCommitted(LayoutGeometry::of(*db), *db, "load"));
-    const QPoint macro = view.getWorldToScreen({16.0, 5.0}).toPoint();
-    BOOST_TEST((view.grab().toImage().pixelColor(macro) == QColor(0x7d, 0x8a, 0x99)));
-
-    DisplayStyle style = view.getStyle();
-    style[DisplayLayer::Macros].visible = false;
-    view.setStyle(style);
-    BOOST_TEST((view.grab().toImage().pixelColor(macro) == QColor(0x10, 0x14, 0x18)));
-
-    style[DisplayLayer::Macros].visible = true;
-    style[DisplayLayer::Macros].color = QColor(0x20, 0xc0, 0x40);
-    view.setStyle(style);
-    BOOST_TEST(view.grab().toImage().pixelColor(macro).green() == 0xc0);
-}
-
-BOOST_AUTO_TEST_CASE(the_panels_follow_the_view) {
-    const ScratchDir dir("panels");
-    const std::unique_ptr<ktDM> db = readDesign(dir.getDesign());
-    const fs::path work = dir.getFile("work");
-    MainWindow window({"", work.string(), ""});
-    LayoutView &view = *window.getLayoutView();
-    view.setFrame(LayoutFrame::getCommitted(LayoutGeometry::of(*db), *db, "load"));
-    BOOST_TEST(window.getDetailsPanel()->getTitle() == QStringLiteral("Nothing selected"));
-
-    view.getSelection().selectCells({6});
-    BOOST_REQUIRE(waitUntil([&] {
-        return window.getDetailsPanel()->getTitle() == QStringLiteral("block");
-    }));
-    view.getSelection().selectCells({0});
-    BOOST_REQUIRE(waitUntil([&] {
-        return window.getDetailsPanel()->getTitle() == QStringLiteral("c0");
-    }));
-    BOOST_TEST(window.getDetailsPanel()->getNetRows() == 2);
-    view.getSelection().selectCells({0, 1, 2});
-    BOOST_REQUIRE(waitUntil([&] {
-        return window.getDetailsPanel()->getTitle() == QStringLiteral("3 cells selected");
-    }));
-    view.getSelection().clear();
-    view.getSelection().markNets({1});
-    BOOST_REQUIRE(waitUntil([&] {
-        return window.getDetailsPanel()->getTitle() == QStringLiteral("n1");
-    }));
-
-    DisplayStyle style = view.getStyle();
-    style[DisplayLayer::Rows].visible = false;
-    view.setStyle(style);
-    BOOST_TEST(!window.getVisibilityPanel()->getStyle().isShown(DisplayLayer::Rows));
-    view.showCongestion(true, 16);
-    BOOST_TEST(window.getVisibilityPanel()->getStyle().isShown(DisplayLayer::RoutingDemand));
+BOOST_AUTO_TEST_CASE(single_keys_work_except_while_typing) {
+    Session session("keys");
+    session.open();
+    const LayoutStyle &style = session.getView().getStyle();
+    session.press(ImGuiKey_N);
+    BOOST_TEST(style.showsNets());
+    session.press(ImGuiKey_N);
+    BOOST_TEST(!style.showsNets());
+    session.press(ImGuiMod_Ctrl | ImGuiKey_F);
+    session.press(ImGuiKey_N);
+    session.press(ImGuiKey_D);
+    BOOST_TEST(!style.showsNets());
+    BOOST_TEST(!style[Layer::RoutingDemand].isShown);
 }
 
 BOOST_AUTO_TEST_CASE(locate_finds_cells_and_nets_by_pattern) {
-    const ScratchDir dir("locate");
-    const std::unique_ptr<ktDM> db = readDesign(dir.getDesign());
-    LocateDialog locate;
-    locate.setLayoutGeometry(LayoutGeometry::of(*db));
-    locate.search(QStringLiteral("c?"), LocateDialog::Target::Cells);
-    BOOST_TEST(locate.getFound() == (std::vector<std::uint32_t>{0, 1, 2, 3}));
-    locate.search(QStringLiteral("pad*"), LocateDialog::Target::Cells);
-    BOOST_TEST(locate.getFound().size() == 2U);
-    locate.search(QStringLiteral("*"), LocateDialog::Target::Nets);
-    BOOST_TEST(locate.getFound().size() == 2U);
-    locate.search(QStringLiteral("nothing*"), LocateDialog::Target::Nets);
+    const Screen screen;
+    LayoutView view;
+    view.show(std::make_shared<LayoutFrame>(ScratchDir("locate").readFrame()), false);
+    LocatePanel locate(view);
+    locate.search("c?", LocatePanel::Target::Cells);
+    BOOST_TEST(locate.getFound() == (Ids{0, 1, 2, 3, 4, 5}));
+    locate.search("*2", LocatePanel::Target::Nets);
+    BOOST_TEST(locate.getFound() == Ids{2});
+    locate.search("nothing*", LocatePanel::Target::Nets);
     BOOST_TEST(locate.getFound().empty());
 }
 
 BOOST_AUTO_TEST_CASE(layout_commands_drive_the_view_from_the_console) {
-    const ScratchDir dir("layoutcmds");
-    const std::string design = dir.getDesign();
-    const fs::path work = dir.getFile("work");
-    MainWindow window({"", work.string(), ""});
-    window.resize(900, 600);
-    std::vector<RunResult> results;
-    window.onFinished([&results](const RunResult &r) {
-        results.push_back(r);
-    });
-    const auto evaluate = [&](const QString &command) {
-        const std::size_t before = results.size();
-        window.getTclConsole()->submit(command);
-        BOOST_REQUIRE(waitUntil([&] {
-            return results.size() > before;
-        }));
-        return results.back();
-    };
-    window.openDesign(QString::fromStdString(design));
-    BOOST_REQUIRE(waitUntil([&] {
-        return !results.empty();
-    }));
-    LayoutView &view = *window.getLayoutView();
-
-    RunResult result = evaluate(QStringLiteral("layout_select c*"));
-    BOOST_TEST((result.outcome == RunResult::Outcome::Evaluated));
-    BOOST_TEST(result.message == "4");
-    BOOST_TEST(view.getSelection().getCells().size() == 4U);
-    BOOST_TEST(evaluate(QStringLiteral("layout_select -add block")).message == "1");
-    BOOST_TEST(view.getSelection().getCells().size() == 5U);
-    BOOST_TEST(evaluate(QStringLiteral("layout_mark_nets n*")).message == "2");
-    BOOST_TEST(view.getSelection().getNets().size() == 2U);
-    BOOST_TEST(evaluate(QStringLiteral("layout_view_selection")).message == "1");
-
-    BOOST_TEST(evaluate(QStringLiteral("layout_layer macros off")).message == "0");
-    BOOST_TEST(!view.getStyle().isShown(DisplayLayer::Macros));
-    BOOST_TEST(!window.getVisibilityPanel()->getStyle().isShown(DisplayLayer::Macros));
-    BOOST_TEST(evaluate(QStringLiteral("layout_layer macros")).message == "0");
-    BOOST_TEST(evaluate(QStringLiteral("layout_layer")).message.find("macros off") !=
-               std::string::npos);
-    result = evaluate(QStringLiteral("layout_layer bogus on"));
-    BOOST_TEST((result.outcome != RunResult::Outcome::Evaluated));
-    BOOST_TEST(result.message.find("unknown layer") != std::string::npos);
-
-    const fs::path image = dir.getFile("view.png");
-    BOOST_TEST(
-        evaluate(QStringLiteral("layout_capture %1").arg(QString::fromStdString(image.string())))
-            .message == image.string());
-    BOOST_TEST(fs::exists(image));
-    BOOST_TEST(!QImage(QString::fromStdString(image.string())).isNull());
-
-    evaluate(QStringLiteral("layout_view_area 0 0 10 10"));
-    BOOST_TEST(view.getWorldToScreen({5.0, 5.0}).x() == view.width() / 2.0);
-    result = evaluate(QStringLiteral("layout_view_area 0 0 ten 10"));
-    BOOST_TEST((result.outcome != RunResult::Outcome::Evaluated));
-
-    evaluate(QStringLiteral("layout_clear"));
+    Session session("commands");
+    BOOST_TEST(session.evaluate("layout_select c*").contains("no design is shown"));
+    session.open();
+    LayoutView &view = session.getView();
+    BOOST_TEST(session.evaluate("layout_select c*") == "6\n");
+    BOOST_TEST(session.evaluate("layout_select -add block") == "1\n");
+    BOOST_TEST(session.getSelected().size() == 7U);
+    BOOST_TEST(session.evaluate("layout_select c0") == "1\n");
+    BOOST_TEST(session.evaluate("layout_connectivity") == "2\n");
+    BOOST_TEST(view.getSelection().getNets() == (Ids{0, 2}));
+    BOOST_TEST(session.evaluate("layout_connectivity off") == "0\n");
+    BOOST_TEST(session.evaluate("layout_mark_nets n*") == "3\n");
+    BOOST_TEST(session.evaluate("layout_view_selection") == "1\n");
+    session.evaluate("layout_clear");
     BOOST_TEST(view.getSelection().empty());
-    BOOST_TEST(evaluate(QStringLiteral("layout_view_selection")).message == "0");
+    BOOST_TEST(session.evaluate("layout_view_selection") == "0\n");
+
+    BOOST_TEST(session.evaluate("layout_layer macros off") == "0\n");
+    BOOST_TEST(!view.getStyle()[Layer::FixedMacros].isShown);
+    BOOST_TEST(session.evaluate("layout_layer").contains("macros off"));
+    BOOST_TEST(session.evaluate("layout_layer bogus on").contains("unknown layer"));
+
+    session.evaluate("layout_view_all");
+    const ImVec2 middle = view.getOnWindow(Point(20.0, 4.0));
+    session.evaluate("layout_view_area 0 0 10 8");
+    BOOST_TEST(std::abs(view.getOnWindow(Point(5.0, 4.0)).x - middle.x) < 1.0F);
+    const fs::path image = session.dir.getFile("view.png");
+    session.evaluate(std::format("layout_capture {{{}}}", image.string()));
+    BOOST_TEST(fs::file_size(image) > 1000U);
 }
 
-BOOST_AUTO_TEST_CASE(the_cursor_is_reported_and_shift_drag_zooms_to_the_box) {
-    const ScratchDir dir("cursor");
-    const std::unique_ptr<ktDM> db = readDesign(dir.getDesign());
-    const fs::path work = dir.getFile("work");
-    MainWindow window({"", work.string(), ""});
-    LayoutView &view = *window.getLayoutView();
-    view.resize(400, 300);
-    view.setFrame(LayoutFrame::getCommitted(LayoutGeometry::of(*db), *db, "load"));
-
-    const QPointF at = view.getWorldToScreen({4.0, 1.0});
-    QMouseEvent move(QEvent::MouseMove, at, view.mapToGlobal(at), Qt::NoButton, Qt::NoButton,
-                     Qt::NoModifier);
-    QApplication::sendEvent(&view, &move);
-    BOOST_TEST(window.getCursorText() == QStringLiteral("x 4.0   y 1.0"));
-
-    const QPointF from = view.getWorldToScreen({12.0, 8.0});
-    const QPointF to = view.getWorldToScreen({20.0, 2.0});
-    QMouseEvent press(QEvent::MouseButtonPress, from, view.mapToGlobal(from), Qt::LeftButton,
-                      Qt::LeftButton, Qt::ShiftModifier);
-    QApplication::sendEvent(&view, &press);
-    QMouseEvent drag(QEvent::MouseMove, to, view.mapToGlobal(to), Qt::NoButton, Qt::LeftButton,
-                     Qt::ShiftModifier);
-    QApplication::sendEvent(&view, &drag);
-    QMouseEvent release(QEvent::MouseButtonRelease, to, view.mapToGlobal(to), Qt::LeftButton,
-                        Qt::NoButton, Qt::ShiftModifier);
-    QApplication::sendEvent(&view, &release);
-    const QPointF centre = view.getScreenToWorld({view.width() / 2.0, view.height() / 2.0});
-    BOOST_TEST(centre.x() == 16.0, boost::test_tools::tolerance(1e-6));
-    BOOST_TEST(centre.y() == 5.0, boost::test_tools::tolerance(1e-6));
-    BOOST_TEST(view.getSelection().empty());
+BOOST_AUTO_TEST_CASE(closing_the_window_ends_a_command_that_waits_for_it, *utf::timeout(60)) {
+    Session session("closing");
+    session.open();
+    session.window->execute("layout_view_all");
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    session.window.reset();
+    BOOST_TEST(!session.window.has_value());
 }
 
-BOOST_AUTO_TEST_CASE(details_sit_on_the_left_and_visibility_starts_hidden_on_the_right) {
-    const ScratchDir dir("docks");
-    MainWindow window({"", dir.getFile("work").string(), ""});
-    auto *details = window.findChild<QDockWidget *>(QStringLiteral("details"));
-    auto *visibility = window.findChild<QDockWidget *>(QStringLiteral("visibility"));
-    BOOST_REQUIRE(details != nullptr);
-    BOOST_REQUIRE(visibility != nullptr);
-    BOOST_TEST((window.dockWidgetArea(details) == Qt::LeftDockWidgetArea));
-    BOOST_TEST((window.dockWidgetArea(visibility) == Qt::RightDockWidgetArea));
-    BOOST_TEST(!details->isHidden());
-    BOOST_TEST(visibility->isHidden());
-
-    auto *tools = window.findChild<QToolBar *>(QStringLiteral("view"));
-    BOOST_REQUIRE(tools != nullptr);
-    BOOST_REQUIRE(tools->actions().contains(visibility->toggleViewAction()));
-    BOOST_TEST(visibility->toggleViewAction()->isCheckable());
-    visibility->toggleViewAction()->trigger();
-    BOOST_TEST(!visibility->isHidden());
-    visibility->toggleViewAction()->trigger();
-    BOOST_TEST(visibility->isHidden());
-}
-
-BOOST_AUTO_TEST_CASE(about_and_keys_open_without_blocking_the_window) {
-    const ScratchDir dir("notes");
-    MainWindow window({"", dir.getFile("work").string(), ""});
-    window.resize(900, 600);
-    window.show();
-    for (const QString &name :
-         {QStringLiteral("About KTPlace"), QStringLiteral("Mouse and Keys")}) {
-        QAction *open = getActionNamed(window, name);
-        BOOST_REQUIRE(open != nullptr);
-        const QList<QMessageBox *> before = window.findChildren<QMessageBox *>();
-        open->trigger();
-        QPointer<QMessageBox> note;
-        for (QMessageBox *box : window.findChildren<QMessageBox *>()) {
-            if (!before.contains(box)) {
-                note = box;
-            }
-        }
-        BOOST_REQUIRE(note != nullptr);
-        BOOST_TEST(!note->isHidden());
-        BOOST_TEST(!note->isModal());
-        BOOST_TEST(window.frameGeometry().contains(note->geometry().center()));
-        note->close();
-        BOOST_REQUIRE(waitUntil([&note] {
-            return note.isNull();
-        }));
-    }
-}
-
-BOOST_AUTO_TEST_CASE(the_visibility_panel_controls_the_view) {
-    ShownDesign shown("visibilitypanel");
-    VisibilityPanel &panel = *shown.window.getVisibilityPanel();
-    LayoutView &view = *shown.window.getLayoutView();
-    auto *macros = getChildNamed<QCheckBox>(panel, QStringLiteral("Fixed macros"));
-    BOOST_REQUIRE(macros != nullptr);
-    BOOST_TEST(macros->isChecked());
-    macros->click();
-    BOOST_TEST(!view.getStyle().isShown(DisplayLayer::Macros));
-    macros->click();
-    BOOST_TEST(view.getStyle().isShown(DisplayLayer::Macros));
-
-    getChildNamed<QPushButton>(panel, QStringLiteral("Hide All"))->click();
-    BOOST_TEST(std::ranges::none_of(displayLayers, [&view](DisplayLayer layer) {
-        return view.getStyle().isShown(layer);
-    }));
-    BOOST_TEST(!macros->isChecked());
-    getChildNamed<QPushButton>(panel, QStringLiteral("Show All"))->click();
-    BOOST_TEST(std::ranges::all_of(displayLayers, [&view](DisplayLayer layer) {
-        return view.getStyle().isShown(layer);
-    }));
-    BOOST_TEST(view.isShowingCongestion());
-    getChildNamed<QPushButton>(panel, QStringLiteral("Defaults"))->click();
-    BOOST_TEST((view.getStyle() == DisplayStyle()));
-    BOOST_TEST(!view.isShowingCongestion());
-
-    view.showCongestion(true, 16);
-    BOOST_TEST(getChildNamed<QCheckBox>(panel, QStringLiteral("Routing demand"))->isChecked());
-}
-
-BOOST_AUTO_TEST_CASE(clicking_a_net_in_details_marks_it_and_double_click_zooms_to_it) {
-    ShownDesign shown("detailsnets");
-    LayoutView &view = *shown.window.getLayoutView();
-    DetailsPanel &details = *shown.window.getDetailsPanel();
-    view.getSelection().selectCells({3});
-    BOOST_REQUIRE(waitUntil([&] {
-        return details.getTitle() == QStringLiteral("c3");
-    }));
-    const QList<QTableWidget *> tables = details.findChildren<QTableWidget *>();
-    BOOST_REQUIRE(tables.size() == 2);
-    QTableWidget *nets = tables[1];
-    BOOST_REQUIRE(nets->rowCount() == 1);
-    BOOST_TEST(nets->item(0, 0)->text() == QStringLiteral("n1"));
-    BOOST_TEST(nets->item(0, 1)->text() == QStringLiteral("4"));
-    BOOST_TEST(nets->item(0, 2)->text() == QStringLiteral("19.0"));
-
-    Q_EMIT nets->itemClicked(nets->item(0, 0));
-    BOOST_TEST(view.getSelection().getNets() == (std::vector<std::uint32_t>{1}));
-    BOOST_TEST(view.getSelection().getCells() == (std::vector<std::uint32_t>{3}));
-
-    view.zoomFit();
-    Q_EMIT nets->itemDoubleClicked(nets->item(0, 0));
-    const QPointF centre = view.getScreenToWorld({view.width() / 2.0, view.height() / 2.0});
-    BOOST_TEST(centre.x() == 10.0, boost::test_tools::tolerance(1e-6));
-}
-
-BOOST_AUTO_TEST_CASE(locate_buttons_select_and_zoom) {
-    ShownDesign shown("locatebuttons");
-    LayoutView &view = *shown.window.getLayoutView();
-    QAction *open = getActionNamed(shown.window, QStringLiteral("Locate..."));
-    BOOST_REQUIRE(open != nullptr);
-    open->trigger();
-    LocateDialog &locate = *shown.window.getLocateDialog();
-    BOOST_TEST(locate.isVisible());
-    locate.search(QStringLiteral("c*"), LocateDialog::Target::Cells);
-    getChildNamed<QPushButton>(locate, QStringLiteral("Select"))->click();
-    BOOST_TEST(view.getSelection().getCells() == (std::vector<std::uint32_t>{0, 1, 2, 3}));
-
-    locate.search(QStringLiteral("n0"), LocateDialog::Target::Nets);
-    view.zoomFit();
-    getChildNamed<QPushButton>(locate, QStringLiteral("Select and Zoom"))->click();
-    BOOST_TEST(view.getSelection().getNets() == (std::vector<std::uint32_t>{0}));
-    const QPointF centre = view.getScreenToWorld({view.width() / 2.0, view.height() / 2.0});
-    BOOST_TEST(centre.x() == 3.5, boost::test_tools::tolerance(1e-6));
-    locate.hide();
-}
-
-BOOST_AUTO_TEST_CASE(menu_actions_select_none_and_zoom) {
-    ShownDesign shown("menuactions");
-    LayoutView &view = *shown.window.getLayoutView();
-    view.getSelection().selectCells({6});
-    getActionNamed(shown.window, QStringLiteral("Zoom to Selection"))->trigger();
-    QPointF centre = view.getScreenToWorld({view.width() / 2.0, view.height() / 2.0});
-    BOOST_TEST(centre.x() == 16.0, boost::test_tools::tolerance(1e-6));
-    getActionNamed(shown.window, QStringLiteral("Select None"))->trigger();
-    BOOST_TEST(view.getSelection().empty());
-    getActionNamed(shown.window, QStringLiteral("Zoom Fit"))->trigger();
-    centre = view.getScreenToWorld({view.width() / 2.0, view.height() / 2.0});
-    const auto &die = view.getFrame().geometry->die;
-    BOOST_TEST(centre.x() == (die.lowerLeft.x + die.upperRight.x) / 2.0,
-               boost::test_tools::tolerance(1e-6));
-}
-
-BOOST_AUTO_TEST_CASE(ctrl_click_adds_and_removes_cells) {
-    ShownDesign shown("ctrlclick");
-    LayoutView &view = *shown.window.getLayoutView();
-    view.resize(400, 300);
-    view.zoomFit();
-    sendClick(view, view.getWorldToScreen({16.0, 5.0}), Qt::NoModifier);
-    BOOST_TEST(view.getSelection().getCells() == (std::vector<std::uint32_t>{6}));
-    sendClick(view, view.getWorldToScreen({6.5, 1.0}), Qt::ControlModifier);
-    BOOST_TEST(view.getSelection().getCells() == (std::vector<std::uint32_t>{3, 6}));
-    sendClick(view, view.getWorldToScreen({16.0, 5.0}), Qt::ControlModifier);
-    BOOST_TEST(view.getSelection().getCells() == (std::vector<std::uint32_t>{3}));
-    sendClick(view, view.getWorldToScreen({16.0, 5.0}), Qt::NoModifier);
-    BOOST_TEST(view.getSelection().getCells() == (std::vector<std::uint32_t>{6}));
-}
-
-BOOST_AUTO_TEST_CASE(opened_designs_are_listed_under_recent_designs) {
-    const ScratchDir dir("recent");
-    const std::string design = dir.getDesign();
-    MainWindow window({"", dir.getFile("work").string(), ""});
-    std::optional<RunResult> result;
-    window.onFinished([&result](const RunResult &r) {
-        result = r;
-    });
-    window.openDesign(QString::fromStdString(design));
-    BOOST_REQUIRE(waitUntil([&result] {
-        return result.has_value();
-    }));
-    const QSettings settings(QStringLiteral("KTPlace"), QStringLiteral("KTPlace"));
-    BOOST_TEST(settings.value(QStringLiteral("recentDesigns")).toStringList().front() ==
-               QString::fromStdString(design));
-
-    QMenu *recent = nullptr;
-    for (QMenu *menu : window.findChildren<QMenu *>()) {
-        if (menu->title() == QStringLiteral("Recent Designs")) {
-            recent = menu;
-        }
-    }
-    BOOST_REQUIRE(recent != nullptr);
-    Q_EMIT recent->aboutToShow();
-    BOOST_TEST(recent->actions().front()->text() == QString::fromStdString(design));
-    BOOST_TEST(!recent->actions().front()->isEnabled() == window.isRunning());
-}
-
-BOOST_AUTO_TEST_CASE(a_layout_saved_by_an_older_version_is_ignored) {
+BOOST_AUTO_TEST_CASE(the_settings_file_keeps_recent_designs_by_absolute_path) {
+    const ScratchDir dir("settings");
+    const std::string file = dir.getFile("window.ini").string();
+    const fs::path design = dir.writeDesign();
     {
-        QSettings settings(QStringLiteral("KTPlace"), QStringLiteral("KTPlace"));
-        QMainWindow old;
-        auto *dock = new QDockWidget(QStringLiteral("Visibility"), &old);
-        dock->setObjectName(QStringLiteral("visibility"));
-        old.addDockWidget(Qt::LeftDockWidgetArea, dock);
-        settings.setValue(QStringLiteral("window/geometry"), old.saveGeometry());
-        settings.setValue(QStringLiteral("window/state"), old.saveState(1));
+        const Screen screen;
+        WindowSettings settings(file);
+        settings.width = 1234;
+        settings.addRecentDesign("other");
+        settings.addRecentDesign(fs::relative(design).string());
+        settings.addRecentDesign("other");
+        settings.addRecentDesign(design.string());
+        BOOST_TEST(settings.getRecentDesigns() ==
+                       (std::vector<std::string>{design.string(), fs::absolute("other").string()}),
+                   boost::test_tools::per_element());
     }
-    const ScratchDir dir("oldlayout");
-    MainWindow window({"", dir.getFile("work").string(), ""});
-    auto *visibility = window.findChild<QDockWidget *>(QStringLiteral("visibility"));
-    BOOST_TEST((window.dockWidgetArea(visibility) == Qt::RightDockWidgetArea));
-    BOOST_TEST(visibility->isHidden());
-    QSettings(QStringLiteral("KTPlace"), QStringLiteral("KTPlace")).clear();
-}
-
-BOOST_AUTO_TEST_CASE(a_click_only_selects_and_connectivity_is_shown_on_request) {
-    ShownDesign shown("connectivity");
-    LayoutView &view = *shown.window.getLayoutView();
-    (void)shown.window.grab();
-    view.zoomFit();
-    const QPoint between = view.getWorldToScreen({10.0, 1.0}).toPoint();
-    const QColor empty = view.grab().toImage().pixelColor(between);
-
-    sendClick(view, view.getWorldToScreen({6.5, 1.0}), Qt::NoModifier);
-    BOOST_TEST(view.getSelection().getCells() == (std::vector<std::uint32_t>{3}));
-    BOOST_TEST(view.getSelection().getNets().empty());
-    BOOST_TEST((view.grab().toImage().pixelColor(between) == empty));
-
-    getActionNamed(shown.window, QStringLiteral("Show Connectivity"))->trigger();
-    BOOST_TEST(view.getSelection().getNets() == (std::vector<std::uint32_t>{1}));
-    const QColor line = view.grab().toImage().pixelColor(between);
-    BOOST_TEST(line.red() > 0xc0);
-    BOOST_TEST(line.red() > line.green() + 0x60);
-
-    getActionNamed(shown.window, QStringLiteral("Hide Connectivity"))->trigger();
-    BOOST_TEST(view.getSelection().getNets().empty());
-    BOOST_TEST(view.getSelection().getCells() == (std::vector<std::uint32_t>{3}));
-    BOOST_TEST((view.grab().toImage().pixelColor(between) == empty));
-
-    view.getSelection().selectCells({0, 3});
-    BOOST_TEST(view.showConnectivity() == 2U);
-}
-
-BOOST_AUTO_TEST_CASE(layout_connectivity_shows_and_hides_from_tcl) {
-    const ScratchDir dir("connectivitycmd");
-    const std::string design = dir.getDesign();
-    MainWindow window({"", dir.getFile("work").string(), ""});
-    std::vector<RunResult> results;
-    window.onFinished([&results](const RunResult &r) {
-        results.push_back(r);
-    });
-    const auto evaluate = [&](const QString &command) {
-        const std::size_t before = results.size();
-        window.getTclConsole()->submit(command);
-        BOOST_REQUIRE(waitUntil([&] {
-            return results.size() > before;
-        }));
-        return results.back().message;
-    };
-    window.openDesign(QString::fromStdString(design));
-    BOOST_REQUIRE(waitUntil([&] {
-        return !results.empty();
-    }));
-    evaluate(QStringLiteral("layout_select c0"));
-    BOOST_TEST(evaluate(QStringLiteral("layout_connectivity")) == "2");
-    BOOST_TEST(window.getLayoutView()->getSelection().getNets().size() == 2U);
-    BOOST_TEST(evaluate(QStringLiteral("layout_connectivity off")) == "0");
-    BOOST_TEST(window.getLayoutView()->getSelection().getNets().empty());
-}
-
-BOOST_AUTO_TEST_CASE(a_large_movable_cell_is_a_movable_macro_with_its_own_layer) {
-    const ScratchDir dir("blocks");
-    const std::unique_ptr<ktDM> db = readDesign(dir.blockDesign());
-    const auto geometry = LayoutGeometry::of(*db);
-    BOOST_REQUIRE_EQUAL(geometry->name[4], "big");
-    BOOST_TEST((geometry->kind[4] == CellKind::MovableMacro));
-    BOOST_TEST((geometry->kind[0] == CellKind::Movable));
-    BOOST_TEST((geometry->kind[5] == CellKind::Pad));
-
-    LayoutView view;
-    view.resize(400, 300);
-    view.setFrame(LayoutFrame::getCommitted(geometry, *db, "load"));
-    const QPoint block = view.getWorldToScreen({13.0, 3.0}).toPoint();
-    BOOST_TEST((view.grab().toImage().pixelColor(block) == QColor(0xd0, 0x8c, 0x45)));
-    const QPoint cell = view.getWorldToScreen({0.5, 1.0}).toPoint();
-    BOOST_TEST((view.grab().toImage().pixelColor(cell) != QColor(0xd0, 0x8c, 0x45)));
-
-    DisplayStyle style = view.getStyle();
-    style[DisplayLayer::MovableMacros].visible = false;
-    view.setStyle(style);
-    BOOST_TEST((view.grab().toImage().pixelColor(block) == QColor(0x10, 0x14, 0x18)));
-    view.selectAt(view.getWorldToScreen({13.0, 3.0}));
-    BOOST_TEST(!view.getSelectedCell().has_value());
-
-    view.setStyle(DisplayStyle());
-    view.selectAt(view.getWorldToScreen({13.0, 3.0}));
-    BOOST_REQUIRE(view.getSelectedCell().has_value());
-    BOOST_TEST(*view.getSelectedCell() == 4U);
-
-    DetailsPanel details;
-    details.describe(view.getFrame(), view.getSelection());
-    BOOST_TEST(details.getTitle() == QStringLiteral("big"));
-    const QTableWidget *properties = details.findChildren<QTableWidget *>().front();
-    BOOST_TEST(properties->item(0, 1)->text() == QStringLiteral("Movable macro"));
-}
-
-BOOST_AUTO_TEST_CASE(the_clicked_net_stays_highlighted_while_the_table_refreshes) {
-    ShownDesign shown("stablenets");
-    LayoutView &view = *shown.window.getLayoutView();
-    DetailsPanel &details = *shown.window.getDetailsPanel();
-    view.getSelection().selectCells({0});
-    BOOST_REQUIRE(waitUntil([&] {
-        return details.getTitle() == QStringLiteral("c0");
-    }));
-    QTableWidget *nets = details.findChildren<QTableWidget *>()[1];
-    BOOST_REQUIRE(nets->rowCount() == 2);
-    nets->sortByColumn(2, Qt::DescendingOrder);
-    const auto rowOf = [nets](const QString &name) {
-        for (int row = 0; row < nets->rowCount(); ++row) {
-            if (nets->item(row, 0)->text() == name) {
-                return row;
-            }
-        }
-        return -1;
-    };
-    const auto highlighted = [nets] {
-        QStringList names;
-        for (const QModelIndex &index : nets->selectionModel()->selectedRows()) {
-            names.push_back(nets->item(index.row(), 0)->text());
-        }
-        return names;
-    };
-    BOOST_REQUIRE(rowOf(QStringLiteral("n1")) == 0);
-
-    Q_EMIT nets->itemClicked(nets->item(rowOf(QStringLiteral("n0")), 0));
-    BOOST_TEST(view.getSelection().getNets() == (std::vector<std::uint32_t>{0}));
-    QCoreApplication::processEvents();
-    BOOST_TEST(highlighted() == QStringList{QStringLiteral("n0")});
-
-    LayoutFrame moved = view.getFrame();
-    moved.x[2] += 30.0F;
-    view.setFrame(moved);
-    details.describe(view.getFrame(), view.getSelection());
-    BOOST_TEST(nets->rowCount() == 2);
-    BOOST_TEST(highlighted() == QStringList{QStringLiteral("n0")});
-    BOOST_TEST(nets->item(rowOf(QStringLiteral("n0")), 2)->text() == QStringLiteral("34.0"));
-    BOOST_TEST(rowOf(QStringLiteral("n0")) == 0);
-
-    view.getSelection().markNets({1});
-    QCoreApplication::processEvents();
-    BOOST_TEST(highlighted() == QStringList{QStringLiteral("n1")});
-}
-
-BOOST_AUTO_TEST_CASE(visibility_starts_hidden_even_when_it_was_left_open) {
-    const ScratchDir dir("visibilityclosed");
-    {
-        MainWindow window({"", dir.getFile("work").string(), ""});
-        window.show();
-        auto *visibility = window.findChild<QDockWidget *>(QStringLiteral("visibility"));
-        visibility->toggleViewAction()->trigger();
-        BOOST_REQUIRE(!visibility->isHidden());
-        window.close();
-    }
-    const QSettings saved(QStringLiteral("KTPlace"), QStringLiteral("KTPlace"));
-    BOOST_REQUIRE(saved.contains(QStringLiteral("window/state")));
-
-    MainWindow reopened({"", dir.getFile("work").string(), ""});
-    auto *visibility = reopened.findChild<QDockWidget *>(QStringLiteral("visibility"));
-    auto *details = reopened.findChild<QDockWidget *>(QStringLiteral("details"));
-    BOOST_TEST(visibility->isHidden());
-    BOOST_TEST(!details->isHidden());
-    QSettings(QStringLiteral("KTPlace"), QStringLiteral("KTPlace")).clear();
-}
-
-BOOST_AUTO_TEST_CASE(recent_designs_are_remembered_by_absolute_path) {
-    const ScratchDir dir("recentabsolute");
-    const fs::path design = dir.getDesign();
-    const fs::path relative = fs::relative(design);
-    BOOST_REQUIRE(relative.is_relative());
-    MainWindow window({"", dir.getFile("work").string(), ""});
-    std::optional<RunResult> result;
-    window.onFinished([&result](const RunResult &r) {
-        result = r;
-    });
-    window.openDesign(QString::fromStdString(relative.string()));
-    BOOST_REQUIRE(waitUntil([&result] {
-        return result.has_value();
-    }));
-    const QSettings settings(QStringLiteral("KTPlace"), QStringLiteral("KTPlace"));
-    BOOST_TEST(settings.value(QStringLiteral("recentDesigns")).toStringList().front() ==
-               QString::fromStdString(fs::absolute(relative).lexically_normal().string()));
-    QSettings(QStringLiteral("KTPlace"), QStringLiteral("KTPlace")).clear();
+    const Screen screen;
+    WindowSettings settings(file);
+    BOOST_TEST(settings.width == 1234);
+    BOOST_TEST(settings.getRecentDesigns().front() == design.string());
+    settings.clearRecentDesigns();
+    BOOST_TEST(settings.getRecentDesigns().empty());
 }

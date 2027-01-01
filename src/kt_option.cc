@@ -146,8 +146,8 @@ Options:
   --shell                   Interactive Tcl console (prompt on stderr)
   -v, --verbose             Also send trace diagnostics to the console.
                             <log>_trace.log is always written either way
-  --gui                     Open the Qt window instead, placing <input_dir> if
-                            given (needs a build with make GUI=1)
+  --gui                     Open a window instead, placing <input_dir> if given
+                            (needs a build with make GUI=1)
 
   -h, --help                Show this help message
   -V, --version             Show version information

@@ -8,7 +8,9 @@
 #include <boost/test/unit_test.hpp>
 #include <cmath>
 #include <cstddef>
+#include <format>
 #include <numeric>
+#include <ostream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -209,6 +211,19 @@ BOOST_AUTO_TEST_CASE(fenced_rows_label_each_piece_with_its_region) {
     BOOST_TEST(rows[0].subrows[1].x.end == 50.0);
     BOOST_TEST(rows[0].subrows[1].region == id);
     BOOST_TEST(rows[0].subrows[2].region == noRegion);
+}
+
+BOOST_AUTO_TEST_CASE(the_free_row_area_counts_overlapping_fixed_cells_once) {
+    ktDM db;
+    (void)db.addSubrow(db.addRow(0.0, 10.0, 1.0, 1.0), 0.0, 100.0);
+    (void)db.addCell("movable", 4.0, 10.0);
+    for (const double x : {20.0, 30.0, 90.0}) {
+        const std::size_t cell = db.addCell(std::format("fixed{}", x), 20.0, 20.0);
+        db.setCellPosition(cell, Point(x, 0.0));
+        db.setCellFixed(cell, true);
+    }
+    BOOST_TEST(db.getFreeRowArea() == 600.0);
+    BOOST_TEST(db.getMovableArea() == 40.0);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

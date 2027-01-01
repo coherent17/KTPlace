@@ -2,45 +2,38 @@
 
 #include "gui/kt_runner.h"
 
-#include <QMainWindow>
 #include <functional>
 #include <memory>
+#include <string>
 
 namespace ktplace::gui {
 
-class DetailsPanel;
+class ConsolePanel;
 class LayoutView;
-class LocateDialog;
-class LogView;
-class TclConsole;
-class VisibilityPanel;
+class LogPanel;
+class WindowSettings;
 
-class MainWindow : public QMainWindow {
+class MainWindow {
 public:
-    explicit MainWindow(RunRequest request, QWidget *parent = nullptr);
-    ~MainWindow() override;
+    MainWindow(RunRequest request, WindowSettings &settings, std::function<void()> wakeUp);
+    ~MainWindow();
 
     MainWindow(const MainWindow &) = delete;
     MainWindow &operator=(const MainWindow &) = delete;
 
-    void openDesign(const QString &design);
+    void openDesign(const std::string &design);
     void run();
-    void stop();
+    void execute(const std::string &command);
 
+    void draw();
+    [[nodiscard]] bool isMoving() const;
     [[nodiscard]] bool isRunning() const;
-    [[nodiscard]] LayoutView *getLayoutView() const;
-    [[nodiscard]] LogView *getLogView() const;
-    [[nodiscard]] TclConsole *getTclConsole() const;
-    [[nodiscard]] VisibilityPanel *getVisibilityPanel() const;
-    [[nodiscard]] DetailsPanel *getDetailsPanel() const;
-    [[nodiscard]] LocateDialog *getLocateDialog() const;
-    [[nodiscard]] QString getCursorText() const;
-    [[nodiscard]] QString getStatus() const;
-
-    void onFinished(std::function<void(const RunResult &)> callback);
-
-protected:
-    void closeEvent(QCloseEvent *event) override;
+    [[nodiscard]] bool isClosing() const;
+    [[nodiscard]] std::string getTitle() const;
+    [[nodiscard]] const std::string &getStatus() const;
+    [[nodiscard]] LayoutView &getLayoutView();
+    [[nodiscard]] const LogPanel &getLog() const;
+    [[nodiscard]] const ConsolePanel &getConsole() const;
 
 private:
     class Impl;

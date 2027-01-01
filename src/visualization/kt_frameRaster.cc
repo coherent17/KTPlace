@@ -78,6 +78,26 @@ TextMask getTextMask(const std::string &text, double height) {
     return mask;
 }
 
+Rgb getHeat(float scaled) {
+    constexpr float levels = 64.0F;
+    constexpr float faintest = 0.03F;
+    constexpr std::array<std::pair<float, Rgb>, 5> stops{{{0.0F, Rgb::of(0x1f4ed8)},
+                                                          {0.35F, Rgb::of(0x1fb58f)},
+                                                          {0.6F, Rgb::of(0xe6d22e)},
+                                                          {0.8F, Rgb::of(0xf08a24)},
+                                                          {1.0F, Rgb::of(0xe52b2b)}}};
+    const float value = std::floor(std::min(scaled, 1.0F) * levels) / levels;
+    if (value < faintest) {
+        return background;
+    }
+    const auto *const above =
+        std::ranges::lower_bound(stops, value, {}, &std::pair<float, Rgb>::first);
+    const auto &[high, highColour] = *above;
+    const auto &[low, lowColour] = *(above - 1);
+    return getMix(background, getMix(lowColour, highColour, (value - low) / (high - low)),
+                  0.78F * std::pow(value, 0.6F));
+}
+
 class CoverLayer {
 public:
     CoverLayer(int layerWidth, int layerHeight)
@@ -348,13 +368,6 @@ private:
                     Point(box.upperRight.x + by, box.upperRight.y + by));
     }
 
-    [[nodiscard]] static Rgb getHeat(float scaled) {
-        constexpr float heatLevels = 64.0F;
-        const float level = std::floor(std::min(scaled, 1.0F) * heatLevels);
-        const auto [r, g, b, alpha] = getDemandColour(level / heatLevels);
-        return getMix(background, {.r = r, .g = g, .b = b}, static_cast<float>(alpha) / 255.0F);
-    }
-
     void drawText(double x, double y, const std::string &text, double height, Rgb colour) {
         canvas.drawText(Point(getPixels(x), getPixels(y)), getTextMask(text, height * zoom),
                         colour);
@@ -388,28 +401,6 @@ std::string getDetail(const Snapshot &snapshot) {
 }
 
 }  // namespace
-
-std::array<std::uint8_t, 4> getDemandColour(float scaled) {
-    constexpr float faintDemand = 0.03F;
-    constexpr std::array<std::pair<float, Rgb>, 5> stops{{{0.0F, Rgb::of(0x1f4ed8)},
-                                                          {0.35F, Rgb::of(0x1fb58f)},
-                                                          {0.6F, Rgb::of(0xe6d22e)},
-                                                          {0.8F, Rgb::of(0xf08a24)},
-                                                          {1.0F, Rgb::of(0xe52b2b)}}};
-    const float value = std::clamp(scaled, 0.0F, 1.0F);
-    if (value < faintDemand) {
-        return {};
-    }
-    std::size_t k = 1;
-    while (k + 1 < stops.size() && value > stops[k].first) {
-        ++k;
-    }
-    const auto &[low, lowColour] = stops[k - 1];
-    const auto &[high, highColour] = stops[k];
-    const Rgb colour = getMix(lowColour, highColour, (value - low) / (high - low));
-    const auto alpha = std::lround(255.0F * 0.78F * std::pow(value, 0.6F));
-    return {colour.r, colour.g, colour.b, static_cast<std::uint8_t>(alpha)};
-}
 
 Image drawPlacement(const FrameScene &scene, const CellPositions &cells, const Snapshot &snapshot,
                     double zoom, bool withRows) {

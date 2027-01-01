@@ -1,117 +1,116 @@
 #include "gui/kt_layout.h"
 
 #include "datamodel/kt_constraintMgr.h"
+#include "datamodel/kt_die.h"
 #include "datamodel/kt_dm.h"
+#include "datamodel/kt_graph.h"
 #include "util/kt_glob.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace ktplace::gui {
 
 namespace {
 
-constexpr float macroAreaInTypicalCells = 16.0F;
+constexpr double macroAreaInTypicalCells = 16.0;
 
 float getMedian(std::vector<float> values) {
     if (values.empty()) {
         return 1.0F;
     }
     const auto mid = values.begin() + static_cast<std::ptrdiff_t>(values.size() / 2);
-    std::nth_element(values.begin(), mid, values.end());
+    std::ranges::nth_element(values, mid);
     return *mid > 0.0F ? *mid : 1.0F;
+}
+
+void addCells(LayoutGeometry &geometry, const Graph &graph) {
+    std::vector<float> movableWidths;
+    std::vector<float> movableHeights;
+    for (const Vertex &cell : graph.getCells()) {
+        geometry.name.push_back(cell.name);
+        geometry.width.push_back(static_cast<float>(cell.width));
+        geometry.height.push_back(static_cast<float>(cell.height));
+        geometry.fenceOf.push_back(cell.regionId);
+        if (!cell.isFixed) {
+            movableWidths.push_back(geometry.width.back());
+            movableHeights.push_back(geometry.height.back());
+        }
+    }
+    geometry.typicalWidth = getMedian(std::move(movableWidths));
+    const double macroArea =
+        macroAreaInTypicalCells * geometry.typicalWidth * getMedian(std::move(movableHeights));
+    for (const Vertex &cell : graph.getCells()) {
+        const bool isLarge = cell.getArea() > macroArea;
+        const CellKind kind = cell.isTerminal && !isLarge ? CellKind::Pad
+                              : cell.isFixed              ? CellKind::Macro
+                              : isLarge                   ? CellKind::MovableMacro
+                                                          : CellKind::Movable;
+        geometry.kind.push_back(kind);
+        ++geometry.kindCount[static_cast<std::size_t>(kind)];
+    }
+}
+
+void addNets(LayoutGeometry &geometry, const Graph &graph) {
+    geometry.pins = NetlistPins::of(graph);
+    for (std::size_t net = 0; net < graph.getNumNets(); ++net) {
+        geometry.netName.push_back(graph.getNet(net).name);
+    }
+    const PinsByCell pinsByCell(graph);
+    geometry.cellNetStart.push_back(0);
+    for (std::size_t v = 0; v < graph.getNumCells(); ++v) {
+        const std::size_t first = geometry.cellNet.size();
+        for (const std::uint32_t pinId : pinsByCell.getPinIds(v)) {
+            const std::uint32_t net = graph.getPin(pinId).netId;
+            if (geometry.cellNet.size() == first || geometry.cellNet.back() != net) {
+                geometry.cellNet.push_back(net);
+            }
+        }
+        geometry.cellNetStart.push_back(static_cast<std::uint32_t>(geometry.cellNet.size()));
+    }
+}
+
+void addRows(LayoutGeometry &geometry, const std::vector<RowInfo> &rows) {
+    for (const RowInfo &row : rows) {
+        geometry.rows.emplace_back(Point(row.getXlo(), row.coordinate),
+                                   Point(row.getXhi(), row.coordinate + row.height));
+    }
+    std::ranges::stable_sort(geometry.rows, {}, [](const BBox &row) {
+        return row.lowerLeft.y;
+    });
 }
 
 }  // namespace
 
 std::shared_ptr<const LayoutGeometry> LayoutGeometry::of(const ktDM &db) {
     auto geometry = std::make_shared<LayoutGeometry>();
-    const Graph &graph = db.getGraph();
-    const std::size_t n = graph.getNumCells();
-    geometry->name.reserve(n);
-    geometry->width.reserve(n);
-    geometry->height.reserve(n);
-    geometry->kind.reserve(n);
-
-    std::vector<float> movableWidths;
-    std::vector<float> movableHeights;
-    for (std::size_t v = 0; v < n; ++v) {
-        const Vertex &cell = graph.getCell(v);
-        geometry->name.push_back(cell.name);
-        geometry->width.push_back(static_cast<float>(cell.width));
-        geometry->height.push_back(static_cast<float>(cell.height));
-        geometry->kind.push_back(cell.isFixed ? CellKind::Macro : CellKind::Movable);
-        geometry->fenceOf.push_back(cell.regionId);
-        if (!cell.isFixed) {
-            movableWidths.push_back(static_cast<float>(cell.width));
-            movableHeights.push_back(static_cast<float>(cell.height));
-        }
-    }
-    geometry->typicalWidth = getMedian(movableWidths);
-    const float macroArea =
-        macroAreaInTypicalCells * geometry->typicalWidth * getMedian(std::move(movableHeights));
-    for (std::size_t v = 0; v < n; ++v) {
-        const Vertex &cell = graph.getCell(v);
-        const bool large = geometry->width[v] * geometry->height[v] > macroArea;
-        if (cell.isTerminal && !large) {
-            geometry->kind[v] = CellKind::Pad;
-        } else if (!cell.isFixed && large) {
-            geometry->kind[v] = CellKind::MovableMacro;
-        }
-    }
-
-    for (const RowInfo &row : db.getRows()) {
-        geometry->rows.push_back({.y = static_cast<float>(row.coordinate),
-                                  .height = static_cast<float>(row.height),
-                                  .xlo = static_cast<float>(row.getXlo()),
-                                  .xhi = static_cast<float>(row.getXhi())});
-    }
+    addCells(*geometry, db.getGraph());
+    addNets(*geometry, db.getGraph());
+    addRows(*geometry, db.getRows());
+    geometry->fences = db.getConstraints().getRegions();
     geometry->die = db.getPlacementDieBox();
-    for (const Region &region : db.getConstraints().getRegions()) {
-        LayoutGeometry::Fence &fence = geometry->fences.emplace_back();
-        fence.name = region.name;
-        for (const BBox &rect : region.rects) {
-            fence.rects.push_back(rect);
-        }
-    }
-
-    geometry->pins = NetlistPins::of(graph);
-    for (std::size_t net = 0; net < graph.getNumNets(); ++net) {
-        geometry->netName.push_back(graph.getNet(net).name);
-    }
-    geometry->cellNetStart.push_back(0);
-    const PinsByCell pins(graph);
-    for (std::size_t v = 0; v < n; ++v) {
-        const std::size_t first = geometry->cellNet.size();
-        for (const std::uint32_t pinId : pins.getPinIds(v)) {
-            const std::uint32_t net = graph.getPin(pinId).netId;
-            if (std::find(geometry->cellNet.begin() + static_cast<std::ptrdiff_t>(first),
-                          geometry->cellNet.end(), net) == geometry->cellNet.end()) {
-                geometry->cellNet.push_back(net);
-            }
-        }
-        geometry->cellNetStart.push_back(static_cast<std::uint32_t>(geometry->cellNet.size()));
-    }
+    const double freeArea = db.getFreeRowArea();
+    geometry->utilisation = freeArea > 0.0 ? db.getMovableArea() / freeArea : 0.0;
     return geometry;
 }
 
 LayoutFrame LayoutFrame::getCommitted(std::shared_ptr<const LayoutGeometry> geometry,
                                       const ktDM &db, std::string stage) {
     LayoutFrame frame;
-    const Graph &graph = db.getGraph();
-    const std::size_t n = graph.getNumCells();
-    frame.x.reserve(n);
-    frame.y.reserve(n);
-    for (std::size_t v = 0; v < n; ++v) {
-        frame.x.push_back(static_cast<float>(graph.getCell(v).position.x));
-        frame.y.push_back(static_cast<float>(graph.getCell(v).position.y));
+    for (const Vertex &cell : db.getGraph().getCells()) {
+        frame.x.push_back(static_cast<float>(cell.position.x));
+        frame.y.push_back(static_cast<float>(cell.position.y));
     }
     frame.geometry = std::move(geometry);
     frame.hpwl = db.getHpwl();
     frame.stage = std::move(stage);
+    frame.isCommitted = true;
     return frame;
 }
 

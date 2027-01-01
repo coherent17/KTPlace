@@ -38,11 +38,11 @@ SRC = os.path.join(ROOT, "src")
 # this, but `c++2b` is accepted by every version from 14 on, so it is the one that
 # works for both.
 FLAGS = "-std=c++2b -Wall -Wextra -Wpedantic -Wshadow -O2 -g -pthread -ffp-contract=off"
-THIRD_PARTY_INCLUDES = "-isystem %s -isystem %s" % (
-    os.path.join(ROOT, "third_party", "oneTBB", "include"),
-    os.path.join(ROOT, "third_party", "zlib"),
+THIRD_PARTY_INCLUDES = " ".join(
+    "-isystem %s" % os.path.join(ROOT, "third_party", folder)
+    for folder in ("oneTBB/include", "zlib", "CImg", "imgui", "imgui/backends", "implot",
+                   "glfw/include")
 )
-THIRD_PARTY_INCLUDES += " -isystem %s" % os.path.join(ROOT, "third_party", "CImg")
 
 
 def sources():

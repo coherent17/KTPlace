@@ -3,17 +3,15 @@
 namespace ktplace::gui {
 
 class LayoutView;
+class TaskQueue;
 
 class LayoutCommandBinding {
 public:
-    explicit LayoutCommandBinding(LayoutView &view);
+    LayoutCommandBinding(LayoutView &view, TaskQueue &tasks);
     ~LayoutCommandBinding();
 
     LayoutCommandBinding(const LayoutCommandBinding &) = delete;
     LayoutCommandBinding &operator=(const LayoutCommandBinding &) = delete;
-
-private:
-    LayoutView &view;
 };
 
 }  // namespace ktplace::gui

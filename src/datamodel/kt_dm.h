@@ -51,6 +51,7 @@ public:
     [[nodiscard]] std::size_t getNumTerminals() const;
     [[nodiscard]] std::size_t getNumMovableCells() const;
     [[nodiscard]] std::vector<std::size_t> getMovableCells() const;
+    [[nodiscard]] double getMovableArea() const;
     [[nodiscard]] std::vector<BBox> getFixedCellBoxes() const;
     [[nodiscard]] std::vector<BBox> getFixedCellAndIoPinBoxes() const;
 
@@ -85,6 +86,7 @@ public:
     [[nodiscard]] double getRowHeight() const;
     [[nodiscard]] std::vector<std::size_t> getCellsTallerThan(std::size_t rows) const;
     [[nodiscard]] std::vector<Row> getFencedRows() const;
+    [[nodiscard]] double getFreeRowArea() const;
     [[nodiscard]] int getRegionOf(std::size_t cellId) const;
 
     [[nodiscard]] Graph &getGraph() {
