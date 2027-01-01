@@ -237,10 +237,11 @@ jobs:
             benchmark/bookshelf/ICCAD04/ibm01 -w out/gui > gui.log 2>&1 &
           window=$!
           for _ in $(seq 1 120); do
-            grep -qs 'Placement completed successfully' out/gui/ktplace.log && break
-            grep -qs 'fatal' out/gui/ktplace.log gui.log && break
+            grep -qs 'Placement completed successfully\|fatal' out/gui/ktplace.log && break
+            kill -0 "$window" || break
             sleep 1
           done
+          cat gui.log
           kill "$window"
           test "$(wc -l < out/gui/placed.pl)" -eq 12752
 
@@ -284,18 +285,20 @@ jobs:
           build/bin/ktplace benchmark/bookshelf/ISPD_2005/adaptec1 -w out/adaptec1
 
       - name: ktplace --gui places a design
-        # The runner has no graphics driver, so Mesa draws the window.
+        # The runner has no graphics card, so Mesa draws the window in software.
+        env:
+          GALLIUM_DRIVER: llvmpipe
         run: |
           cp /ucrt64/bin/{opengl32,libgallium_wgl}.dll build/bin/
           build/bin/ktplace --gui benchmark/bookshelf/ICCAD04/ibm01 -w out/gui > gui.log 2>&1 &
           window=$!
           for _ in $(seq 1 120); do
-            grep -qs 'Placement completed successfully' out/gui/ktplace.log && break
-            grep -qs 'fatal' out/gui/ktplace.log gui.log && break
+            grep -qs 'Placement completed successfully\|fatal' out/gui/ktplace.log && break
+            kill -0 "$window" || break
             sleep 1
           done
-          kill "$window"
           cat gui.log
+          kill "$window"
           cmp out/gui/placed.pl out/ibm01/placed.pl
 
       - uses: actions/upload-artifact@v4
