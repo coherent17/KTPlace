@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <mutex>
 #include <ranges>
 #include <span>
 #include <string>
@@ -68,6 +69,8 @@ std::string getGrouped(std::size_t n) {
 
 TextMask getTextMask(const std::string &text, double height) {
     constexpr unsigned char ink = 255;
+    static std::mutex drawing;
+    const std::scoped_lock lock(drawing);
     const auto &font =
         cimg_library::CImgList<unsigned char>::font(static_cast<unsigned int>(std::lround(height)));
     TextMask mask;
