@@ -1,6 +1,5 @@
 #define BOOST_TEST_MODULE ktplace_datamodel
 #define BOOST_TEST_DYN_LINK
-#include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
 #include "datamodel/kt_graph.h"
 #include "datamodel/kt_rows.h"
@@ -198,10 +197,8 @@ BOOST_AUTO_TEST_CASE(fenced_rows_label_each_piece_with_its_region) {
     db.addSubrow(row, 0.0, 100.0);
     const std::size_t cell = db.addCell("m0", 1.0, 10.0);
     (void)cell;
-    ConstraintMgr mgr;
-    const int id = mgr.addRegion("f0", {Point(20.0, 0.0), Point(50.0, 10.0)});
-    mgr.assignByPrefix(id, "m", db.getGraph());
-    db.setConstraints(std::move(mgr));
+    const int id = db.addFence("f0", {BBox(Point(20.0, 0.0), Point(50.0, 10.0))});
+    db.addCellsToFence(id, db.getGraph().getCellsNamed({"m*"}));
 
     const std::vector<Row> rows = db.getFencedRows();
     BOOST_TEST_REQUIRE(rows.size() == 1u);
@@ -211,6 +208,40 @@ BOOST_AUTO_TEST_CASE(fenced_rows_label_each_piece_with_its_region) {
     BOOST_TEST(rows[0].subrows[1].x.end == 50.0);
     BOOST_TEST(rows[0].subrows[1].region == id);
     BOOST_TEST(rows[0].subrows[2].region == noRegion);
+}
+
+BOOST_AUTO_TEST_CASE(cells_and_nets_are_found_by_name_and_by_pattern) {
+    ktDM db;
+    for (const char *name : {"u1/a", "u1/b", "u2/a", "u2/reg[3]"}) {
+        db.addCell(name, 1.0, 1.0);
+    }
+    for (const char *name : {"clk", "data", "clk_2"}) {
+        db.addNet(name);
+    }
+    using Ids = std::vector<std::uint32_t>;
+    const Graph &graph = db.getGraph();
+    BOOST_TEST((graph.getCellsNamed({"u1/*"}) == Ids{0, 1}));
+    BOOST_TEST((graph.getCellsNamed({"u2/a", "u?/a"}) == Ids{0, 2}));
+    BOOST_TEST((graph.getCellsNamed({"u2/reg[3]", "u3/a"}) == Ids{3}));
+    BOOST_TEST((graph.getNetsNamed({"clk*"}) == Ids{0, 2}));
+}
+
+BOOST_AUTO_TEST_CASE(a_movable_cell_is_in_the_fence_that_it_was_added_to_last) {
+    ktDM db;
+    (void)db.addSubrow(db.addRow(0.0, 10.0, 1.0, 1.0), 0.0, 100.0);
+    for (const char *name : {"a", "b", "fixed"}) {
+        db.addCell(name, 4.0, 10.0);
+    }
+    db.setCellPosition("fixed", Point(20.0, 0.0));
+    db.setCellFixed("fixed", true);
+    const int left = db.addFence("left", {BBox::of(0.0, 0.0, 30.0, 10.0)});
+    const int right = db.addFence("right", {BBox::of(60.0, 0.0, 30.0, 10.0)});
+    BOOST_TEST(db.addCellsToFence(left, db.getGraph().getCellsNamed({"*"})) == 2);
+    BOOST_TEST(db.addCellsToFence(right, db.getGraph().getCellsNamed({"b"})) == 1);
+    BOOST_TEST(db.getRegionOf(db.getCellId("a")) == left);
+    BOOST_TEST(db.getRegionOf(db.getCellId("b")) == right);
+    BOOST_TEST(db.getRegionOf(db.getCellId("fixed")) == noRegion);
+    BOOST_TEST((db.getFreeRowAreaByRegion() == std::vector{400.0, 260.0, 300.0}));
 }
 
 BOOST_AUTO_TEST_CASE(the_free_row_area_counts_overlapping_fixed_cells_once) {

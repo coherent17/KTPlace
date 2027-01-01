@@ -19,6 +19,8 @@ class Interpreter;
 using Arguments = std::span<const Value>;
 using Command = std::function<Value(Interpreter &, Arguments)>;
 
+[[nodiscard]] std::vector<std::string> getWords(Arguments args);
+
 struct Arity {
     static constexpr std::size_t unlimited = std::numeric_limits<std::size_t>::max();
 

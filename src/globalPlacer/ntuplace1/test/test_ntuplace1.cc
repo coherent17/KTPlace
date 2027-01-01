@@ -3,13 +3,11 @@
 #define BOOST_TEST_MODULE ktplace_ntuplace1
 #define BOOST_TEST_DYN_LINK
 
-#include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
 #include "globalPlacer/ntuplace1/ntuplace1.h"
 
 #include <boost/test/unit_test.hpp>
 #include <string>
-#include <utility>
 #include <vector>
 
 using namespace ktplace;
@@ -191,10 +189,8 @@ BOOST_AUTO_TEST_CASE(fenced_cells_are_placed_in_their_region_and_others_kept_out
         addNet(db, "no" + std::to_string(i), {"o" + std::to_string(i), "padIn"});
     }
     {
-        ConstraintMgr mgr;
-        const int id = mgr.addRegion("f0", {Point(fx0, fy0), Point(fx1, fy1)});
-        mgr.assignByPrefix(id, "m", db.getGraph());
-        db.setConstraints(std::move(mgr));
+        const int id = db.addFence("f0", {BBox(Point(fx0, fy0), Point(fx1, fy1))});
+        db.addCellsToFence(id, db.getGraph().getCellsNamed({"m*"}));
     }
 
     const Placed placed = place(db, getSmallLeaves());

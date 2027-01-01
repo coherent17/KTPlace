@@ -1,6 +1,7 @@
 #define BOOST_TEST_MODULE ktplace_gui
 #define BOOST_TEST_DYN_LINK
 #include "datamodel/kt_dm.h"
+#include "datamodel/kt_rows.h"
 #include "gui/kt_consolePanel.h"
 #include "gui/kt_layout.h"
 #include "gui/kt_layoutRenderer.h"
@@ -133,7 +134,8 @@ End
     [[nodiscard]] LayoutFrame readFrame() const {
         const std::string design = writeDesign();
         const std::unique_ptr<ktDM> db = getInputFormat(design)->read(design);
-        return LayoutFrame::getCommitted(LayoutGeometry::of(*db), *db, "load");
+        return LayoutFrame::getCommitted(LayoutGeometry::of(*db), LayoutFences::of(*db), *db,
+                                         "load");
     }
 
 private:
@@ -747,6 +749,30 @@ BOOST_AUTO_TEST_CASE(layout_commands_drive_the_view_from_the_console) {
     const fs::path image = session.dir.getFile("view.png");
     session.evaluate(std::format("layout_capture {{{}}}", image.string()));
     BOOST_TEST(fs::file_size(image) > 1000U);
+}
+
+BOOST_AUTO_TEST_CASE(a_new_fence_is_shown_and_leaves_the_view_as_it_was) {
+    Session session("fence");
+    session.open();
+    LayoutView &view = session.getView();
+    session.evaluate("layout_view_area 0 0 10 8");
+    session.evaluate("layout_select c0");
+    BOOST_TEST(view.getFrame().fences->regions.empty());
+    const float leftBefore = view.getOnWindow(Point(0.0, 0.0)).x;
+
+    session.evaluate("create_fence left {0 0 12 8}");
+    BOOST_TEST(session.evaluate("add_cells_to_fence left c*") == "6\n");
+    const LayoutFences &fences = *view.getFrame().fences;
+    BOOST_REQUIRE_EQUAL(fences.regions.size(), 1U);
+    BOOST_TEST(fences.regions.front().name == "left");
+    BOOST_TEST(fences.regionOfCell[0] == 0);
+    BOOST_TEST(fences.regionOfCell[big] == noRegion);
+    BOOST_TEST(session.getSelected() == Ids{0});
+    BOOST_TEST(view.getOnWindow(Point(0.0, 0.0)).x == leftBefore);
+
+    session.press(ImGuiKey_LeftArrow);
+    BOOST_TEST(view.getFrame().stage == "load");
+    BOOST_TEST(view.getFrame().fences->regions.empty());
 }
 
 BOOST_AUTO_TEST_CASE(closing_the_window_ends_a_command_that_waits_for_it, *utf::timeout(60)) {

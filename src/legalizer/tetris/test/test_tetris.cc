@@ -3,13 +3,11 @@
 #define BOOST_TEST_MODULE ktplace_tetris
 #define BOOST_TEST_DYN_LINK
 
-#include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
 #include "legalizer/tetris/tetris.h"
 
 #include <boost/test/unit_test.hpp>
 #include <string>
-#include <utility>
 
 using namespace ktplace;
 
@@ -114,10 +112,8 @@ BOOST_AUTO_TEST_CASE(every_cell_ends_on_its_side_of_a_fence) {
     addRows(db, 10, 100.0);
     addCells(db, "m", 20, Point(90.0, 85.0));
     addCells(db, "o", 20, Point(30.0, 30.0));
-    ConstraintMgr fences;
-    const int region = fences.addRegion("f0", {Point(20.0, 20.0), Point(50.0, 60.0)});
-    fences.assignByPrefix(region, "m", db.getGraph());
-    db.setConstraints(std::move(fences));
+    const int region = db.addFence("f0", {BBox(Point(20.0, 20.0), Point(50.0, 60.0))});
+    db.addCellsToFence(region, db.getGraph().getCellsNamed({"m*"}));
     legalize(db);
     BOOST_TEST(db.getDefects().empty());
 }

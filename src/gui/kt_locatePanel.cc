@@ -4,6 +4,7 @@
 #include "gui/kt_layoutView.h"
 #include "gui/kt_theme.h"
 #include "gui/kt_widgets.h"
+#include "util/kt_glob.h"
 
 #include <array>
 #include <cstddef>
@@ -37,7 +38,7 @@ void LocatePanel::update() {
     done = wanted;
     found.clear();
     if (done.design && !done.pattern.empty()) {
-        found = matchNames(done.target == Target::Cells ? done.design->name : done.design->netName,
+        found = getMatches(done.target == Target::Cells ? done.design->name : done.design->netName,
                            std::array{done.pattern});
     }
 }

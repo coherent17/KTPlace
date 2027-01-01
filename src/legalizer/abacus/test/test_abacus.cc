@@ -3,7 +3,6 @@
 #define BOOST_TEST_MODULE ktplace_abacus
 #define BOOST_TEST_DYN_LINK
 
-#include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
 #include "legalizer/abacus/abacus.h"
 
@@ -32,10 +31,8 @@ void addCells(ktDM &db, const std::string &prefix, int count, const Point &posit
 }
 
 void fenceMembers(ktDM &db, const BBox &box) {
-    ConstraintMgr fences;
-    const int region = fences.addRegion("f0", {box.lowerLeft, box.upperRight});
-    fences.assignByPrefix(region, "m", db.getGraph());
-    db.setConstraints(std::move(fences));
+    const int region = db.addFence("f0", {box});
+    db.addCellsToFence(region, db.getGraph().getCellsNamed({"m*"}));
 }
 
 void legalize(ktDM &db) {

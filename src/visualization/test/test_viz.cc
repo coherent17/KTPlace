@@ -1,7 +1,6 @@
 #define BOOST_TEST_MODULE ktplace_viz
 #define BOOST_TEST_DYN_LINK
 
-#include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
 #include "datamodel/kt_solution.h"
 #include "geometry/kt_geometry.h"
@@ -372,9 +371,7 @@ BOOST_AUTO_TEST_CASE(an_svg_frame_draws_every_cell_the_rows_and_the_fences) {
     addRows(db, 100, 4.0, 400.0);
     addCells(db, {BBox::of(0.0, 0.0, 400.0, 400.0)}, true);
     addCells(db, std::vector<BBox>(5000, BBox::of(8.0, 4.0, 8.0, 4.0)));
-    ConstraintMgr fences;
-    (void)fences.addRegion("f0", {Point(0.0, 0.0), Point(50.0, 50.0)});
-    db.setConstraints(std::move(fences));
+    db.addFence("f0", {BBox(Point(0.0, 0.0), Point(50.0, 50.0))});
     writeFrameSvg(dir.getFile("a.svg"), FrameScene(db), getPositions(db),
                   {.stage = "", .heading = "a stage", .note = "a note", .hpwl = 5.0}, 3, 10);
     const std::string svg = readAll(dir.getFile("a.svg"));
@@ -390,9 +387,7 @@ BOOST_AUTO_TEST_CASE(an_svg_frame_draws_every_cell_the_rows_and_the_fences) {
 BOOST_AUTO_TEST_CASE(a_fence_name_that_leaves_the_picture_is_cut_off) {
     ktDM db;
     addRows(db, 1, 100.0, 100.0);
-    ConstraintMgr fences;
-    (void)fences.addRegion(std::string(200, 'W'), {Point(90.0, -2.0), Point(100.0, 8.0)});
-    db.setConstraints(std::move(fences));
+    db.addFence(std::string(200, 'W'), {BBox(Point(90.0, -2.0), Point(100.0, 8.0))});
     const Image image = drawPlacement(FrameScene(db), {}, {}, 1.0);
     BOOST_TEST((image.pixels.back() == image.pixels.front()));
 }

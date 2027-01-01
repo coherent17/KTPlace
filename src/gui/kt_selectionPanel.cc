@@ -1,5 +1,6 @@
 #include "gui/kt_selectionPanel.h"
 
+#include "datamodel/kt_rows.h"
 #include "geometry/kt_geometry.h"
 #include "gui/kt_layout.h"
 #include "gui/kt_layoutStyle.h"
@@ -44,9 +45,9 @@ void SelectionPanel::describeCell(const LayoutFrame &frame, std::uint32_t cell) 
         {"Size", std::format("{:g} \u00d7 {:g}", geometry.width[cell], geometry.height[cell])},
         {"Position", std::format("({:.1f}, {:.1f})", frame.x[cell], frame.y[cell])},
     };
-    if (const std::int32_t fence = geometry.fenceOf[cell];
-        fence >= 0 && static_cast<std::size_t>(fence) < geometry.fences.size()) {
-        properties.emplace_back("Fence", geometry.fences[static_cast<std::size_t>(fence)].name);
+    if (const std::int32_t region = frame.fences->regionOfCell[cell]; region != noRegion) {
+        properties.emplace_back("Fence",
+                                frame.fences->regions[static_cast<std::size_t>(region)].name);
     }
     describeNets(frame, geometry.getNetsOf(cell));
 }
