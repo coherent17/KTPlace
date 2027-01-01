@@ -249,7 +249,8 @@ test check: $(TEST_BINS)
 
 # Each test binary: its own source plus the engine objects (no main()). The Tcl
 # tests read the example scripts next to them, so they get the source tree's path.
-$(BIN_DIR)/test_tcl: TEST_DEFINES := -DKTPLACE_SOURCE_ROOT='"$(abspath $(CURDIR))"'
+SOURCE_ROOT := $(if $(EXE),$(shell cygpath -m $(CURDIR)),$(CURDIR))
+$(BIN_DIR)/test_tcl: TEST_DEFINES := -DKTPLACE_SOURCE_ROOT='"$(SOURCE_ROOT)"'
 
 define testBinary
 $(BIN_DIR)/$(basename $(notdir $(1))): $(1) $$(LIB_OBJS) $$(BUNDLED_LIBS) | dirs
