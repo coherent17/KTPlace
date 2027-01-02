@@ -89,7 +89,7 @@ BUNDLED_LIBS := $(LIB_DIR)/libtbb.a $(LIB_DIR)/libz.a
 LIBS := $(STATIC_LDFLAGS) $(BUNDLED_LIBS) -pthread $(SYSTEM_LIBS)
 
 # Subdirectories
-SUBDIRS := datamodel solver io globalPlacer legalizer detailPlacer visualization util tcl geometry
+SUBDIRS := datamodel solver io cluster globalPlacer legalizer detailPlacer visualization util tcl geometry
 
 # Source files in current directory
 LOCAL_SRCS := kt_place.cc kt_option.cc kt_flowMgr.cc kt_batch.cc kt_shell.cc kt_tclCmd.cc
@@ -225,7 +225,7 @@ TEST_LIBS := -lboost_unit_test_framework$(if $(EXE),-mt)
 TEST_SRCS := datamodel/test/test_datamodel.cc datamodel/test/test_constraint.cc io/test/test_io.cc \
              test/test_flow.cc test/test_option.cc util/test/test_util.cc visualization/test/test_viz.cc \
              detailPlacer/fastdp/test/test_fastdp.cc detailPlacer/abcdplace/test/test_abcdplace.cc \
-             globalPlacer/ntuplace1/test/test_ntuplace1.cc globalPlacer/cluster/test/test_cluster.cc \
+             globalPlacer/ntuplace1/test/test_ntuplace1.cc cluster/test/test_cluster.cc \
              globalPlacer/simpl/test/test_simpl.cc globalPlacer/kraftwerk2/test/test_kraftwerk2.cc \
              globalPlacer/eplace/test/test_eplace.cc geometry/test/test_geometry.cc solver/test/test_solver.cc tcl/test/test_tcl.cc \
              legalizer/abacus/test/test_abacus.cc legalizer/tetris/test/test_tetris.cc \

@@ -1,11 +1,12 @@
 #include "solver/community/kt_community.h"
 
+#include "util/kt_packedLists.h"
 #include "util/kt_parallel.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
+#include <limits>
 #include <numeric>
 #include <span>
 #include <utility>
@@ -18,164 +19,88 @@ namespace {
 constexpr double leastGain = 1e-12;
 constexpr std::uint32_t none = std::numeric_limits<std::uint32_t>::max();
 
-struct Neighbour {
-    std::uint32_t node = 0;
-    double weight = 0.0;
-};
+void joinRepeated(std::vector<Neighbour> &neighbours, std::size_t first) {
+    const auto begin = neighbours.begin() + static_cast<std::ptrdiff_t>(first);
+    std::sort(begin, neighbours.end(), [](const Neighbour &a, const Neighbour &b) {
+        return std::pair(a.node, a.weight) < std::pair(b.node, b.weight);
+    });
+    auto last = begin;
+    for (auto next = begin; next != neighbours.end(); ++next) {
+        if (last != begin && std::prev(last)->node == next->node) {
+            std::prev(last)->weight += next->weight;
+        } else {
+            *last++ = *next;
+        }
+    }
+    neighbours.erase(last, neighbours.end());
+}
 
 struct Network {
-    std::vector<double> sizes;
-    std::vector<double> degrees = {};
-    std::vector<std::size_t> firstNeighbour{0};
-    std::vector<Neighbour> neighbours = {};
+    WeightedGraph graph;
+    std::vector<double> degrees;
 
-    [[nodiscard]] std::uint32_t getNumNodes() const {
-        return static_cast<std::uint32_t>(sizes.size());
-    }
-    [[nodiscard]] std::span<const Neighbour> getNeighbours(std::uint32_t node) const {
-        return std::span(neighbours)
-            .subspan(firstNeighbour[node], firstNeighbour[node + 1] - firstNeighbour[node]);
+    [[nodiscard]] std::size_t getNumNodes() const {
+        return graph.nodeSizes.size();
     }
 };
 
-struct Partition {
-    std::vector<std::uint32_t> communityOf;
-    std::vector<double> sizes;
-    std::vector<double> degrees;
-    std::vector<std::uint32_t> numMembers;
+struct Community {
+    double size = 0.0;
+    double degree = 0.0;
+    std::uint32_t numMembers = 0;
+};
 
-    explicit Partition(std::size_t numCommunities)
-        : sizes(numCommunities), degrees(numCommunities), numMembers(numCommunities) {}
-
-    void join(std::uint32_t node, std::uint32_t community, const Network &network) {
-        communityOf[node] = community;
-        sizes[community] += network.sizes[node];
-        degrees[community] += network.degrees[node];
-        ++numMembers[community];
+class Partition {
+public:
+    Partition(const Network &divided, std::vector<std::uint32_t> ids)
+        : network(&divided), communityOf(std::move(ids)), communities(communityOf.size()) {
+        for (std::size_t node = 0; node < communityOf.size(); ++node) {
+            Community &community = communities[communityOf[node]];
+            community.size += network->graph.nodeSizes[node];
+            community.degree += network->degrees[node];
+            ++community.numMembers;
+        }
     }
-    void leave(std::uint32_t node, const Network &network) {
-        const std::uint32_t community = communityOf[node];
-        sizes[community] -= network.sizes[node];
-        degrees[community] -= network.degrees[node];
-        --numMembers[community];
+
+    void move(std::size_t node, std::uint32_t to) {
+        Community &old = communities[communityOf[node]];
+        old.size -= network->graph.nodeSizes[node];
+        old.degree -= network->degrees[node];
+        --old.numMembers;
+        Community &joined = communities[to];
+        joined.size += network->graph.nodeSizes[node];
+        joined.degree += network->degrees[node];
+        ++joined.numMembers;
+        communityOf[node] = to;
+    }
+
+    [[nodiscard]] const std::vector<std::uint32_t> &getCommunities() const {
+        return communityOf;
+    }
+    [[nodiscard]] std::uint32_t getCommunityOf(std::size_t node) const {
+        return communityOf[node];
+    }
+    [[nodiscard]] const Community &getCommunity(std::uint32_t id) const {
+        return communities[id];
+    }
+    [[nodiscard]] bool isAlone(std::size_t node) const {
+        return communities[communityOf[node]].numMembers == 1;
     }
     [[nodiscard]] std::size_t getNumCommunities() const {
-        return numMembers.size() - static_cast<std::size_t>(std::ranges::count(numMembers, 0U));
-    }
-};
-
-class WeightsToCommunities {
-public:
-    explicit WeightsToCommunities(std::size_t numCommunities) : weights(numCommunities) {}
-
-    void add(std::uint32_t community, double weight) {
-        if (weights[community] == 0.0) {
-            touched.push_back(community);
-        }
-        weights[community] += weight;
-    }
-    [[nodiscard]] double operator[](std::uint32_t community) const {
-        return weights[community];
-    }
-    [[nodiscard]] std::span<const std::uint32_t> getCommunities() const {
-        return touched;
-    }
-    void clear() {
-        for (const std::uint32_t community : touched) {
-            weights[community] = 0.0;
-        }
-        touched.clear();
+        return communities.size() - static_cast<std::size_t>(std::ranges::count(
+                                        communities, 0U, &Community::numMembers));
     }
 
 private:
-    std::vector<double> weights;
-    std::vector<std::uint32_t> touched;
+    const Network *network;
+    std::vector<std::uint32_t> communityOf;
+    std::vector<Community> communities;
 };
 
-Network getNetwork(std::vector<double> sizes, std::span<const WeightedEdge> edges) {
-    Network network{.sizes = std::move(sizes)};
-    const std::size_t numNodes = network.sizes.size();
-    std::vector<std::size_t> firstEdge(numNodes + 1);
-    for (const auto &[from, to, weight] : edges) {
-        ++firstEdge[from + 1];
-        ++firstEdge[to + 1];
-    }
-    std::partial_sum(firstEdge.begin(), firstEdge.end(), firstEdge.begin());
-    std::vector<Neighbour> ends(firstEdge.back());
-    std::vector<std::size_t> next(firstEdge.begin(), firstEdge.end() - 1);
-    for (const auto &[from, to, weight] : edges) {
-        ends[next[from]++] = {.node = to, .weight = weight};
-        ends[next[to]++] = {.node = from, .weight = weight};
-    }
-    std::vector<std::size_t> numNeighbours(numNodes + 1);
-    network.degrees.resize(numNodes);
-    parallelFor(numNodes, [&](std::size_t node) {
-        const auto own =
-            std::span(ends).subspan(firstEdge[node], firstEdge[node + 1] - firstEdge[node]);
-        std::ranges::stable_sort(own, {}, &Neighbour::node);
-        std::size_t last = 0;
-        for (const auto &[neighbour, weight] : own) {
-            network.degrees[node] += weight;
-            if (numNeighbours[node + 1] > 0 && own[last].node == neighbour) {
-                own[last].weight += weight;
-            } else {
-                last = numNeighbours[node + 1]++;
-                own[last] = {.node = neighbour, .weight = weight};
-            }
-        }
-    });
-    std::partial_sum(numNeighbours.begin(), numNeighbours.end(), numNeighbours.begin());
-    network.neighbours.resize(numNeighbours.back());
-    parallelFor(numNodes, [&](std::size_t node) {
-        const auto first = ends.begin() + static_cast<std::ptrdiff_t>(firstEdge[node]);
-        std::copy_n(first, numNeighbours[node + 1] - numNeighbours[node],
-                    network.neighbours.begin() + static_cast<std::ptrdiff_t>(numNeighbours[node]));
-    });
-    network.firstNeighbour = std::move(numNeighbours);
-    return network;
-}
-
-Network getMerged(const Network &network, std::span<const std::uint32_t> newNodeOf,
-                  std::size_t numNewNodes) {
-    Network merged{.sizes = std::vector<double>(numNewNodes),
-                   .degrees = std::vector<double>(numNewNodes)};
-    std::vector<std::vector<std::uint32_t>> members(numNewNodes);
-    for (std::uint32_t node = 0; node < network.getNumNodes(); ++node) {
-        merged.sizes[newNodeOf[node]] += network.sizes[node];
-        merged.degrees[newNodeOf[node]] += network.degrees[node];
-        members[newNodeOf[node]].push_back(node);
-    }
-    WeightsToCommunities weights(numNewNodes);
-    for (std::uint32_t newNode = 0; newNode < numNewNodes; ++newNode) {
-        for (const std::uint32_t member : members[newNode]) {
-            for (const auto &[neighbour, weight] : network.getNeighbours(member)) {
-                if (newNodeOf[neighbour] != newNode) {
-                    weights.add(newNodeOf[neighbour], weight);
-                }
-            }
-        }
-        for (const std::uint32_t neighbour : weights.getCommunities()) {
-            merged.neighbours.push_back({.node = neighbour, .weight = weights[neighbour]});
-        }
-        weights.clear();
-        merged.firstNeighbour.push_back(merged.neighbours.size());
-    }
-    return merged;
-}
-
-Partition getPartition(const Network &network, std::vector<std::uint32_t> communityOf) {
-    Partition partition(network.sizes.size());
-    partition.communityOf = std::move(communityOf);
-    for (std::uint32_t node = 0; node < network.getNumNodes(); ++node) {
-        partition.join(node, partition.communityOf[node], network);
-    }
-    return partition;
-}
-
 Partition getSingletons(const Network &network) {
-    std::vector<std::uint32_t> communityOf(network.sizes.size());
-    std::ranges::iota(communityOf, 0U);
-    return getPartition(network, std::move(communityOf));
+    std::vector<std::uint32_t> ids(network.getNumNodes());
+    std::ranges::iota(ids, 0U);
+    return {network, std::move(ids)};
 }
 
 std::size_t numberFromZero(std::vector<std::uint32_t> &ids) {
@@ -190,132 +115,199 @@ std::size_t numberFromZero(std::vector<std::uint32_t> &ids) {
     return count;
 }
 
+Network getNetwork(WeightedGraph graph) {
+    Network network{.graph = std::move(graph), .degrees = {}};
+    network.degrees.resize(network.getNumNodes());
+    parallelFor(network.getNumNodes(), [&](std::size_t node) {
+        for (const Neighbour &neighbour : network.graph.neighbours[node]) {
+            network.degrees[node] += neighbour.weight;
+        }
+    });
+    return network;
+}
+
+Network getMerged(const Network &network, std::span<const std::uint32_t> newNodeOf,
+                  std::size_t numNewNodes) {
+    std::vector<double> sizes(numNewNodes);
+    std::vector<double> degrees(numNewNodes);
+    std::vector<std::vector<std::uint32_t>> members(numNewNodes);
+    for (std::uint32_t node = 0; node < newNodeOf.size(); ++node) {
+        sizes[newNodeOf[node]] += network.graph.nodeSizes[node];
+        degrees[newNodeOf[node]] += network.degrees[node];
+        members[newNodeOf[node]].push_back(node);
+    }
+    PackedLists<Neighbour> neighbours(
+        numNewNodes, [&](std::size_t newNode, std::vector<Neighbour> &list) {
+            const std::size_t first = list.size();
+            for (const std::uint32_t member : members[newNode]) {
+                for (const auto &[neighbour, weight] : network.graph.neighbours[member]) {
+                    if (newNodeOf[neighbour] != newNode) {
+                        list.push_back({.node = newNodeOf[neighbour], .weight = weight});
+                    }
+                }
+            }
+            joinRepeated(list, first);
+        });
+    return {.graph = {.nodeSizes = std::move(sizes), .neighbours = std::move(neighbours)},
+            .degrees = std::move(degrees)};
+}
+
 class CommunitySearch {
 public:
     CommunitySearch(const Network &weightedNetwork, const CommunityLimits &communityLimits)
         : network(weightedNetwork),
           limits(communityLimits),
-          totalDegree(std::accumulate(network.degrees.begin(), network.degrees.end(), 0.0)),
-          weights(network.sizes.size()) {}
+          totalDegree(std::accumulate(network.degrees.begin(), network.degrees.end(), 0.0)) {}
 
-    bool moveNodes(Partition &partition);
-    [[nodiscard]] Partition getRefined(const Partition &partition);
+    [[nodiscard]] bool moveNodes(Partition &partition) const;
+    [[nodiscard]] Partition getRefined(const Partition &partition) const;
 
 private:
-    template <typename IsCandidate>
-    std::uint32_t getBestCommunity(std::uint32_t node, const Partition &partition,
-                                   IsCandidate isCandidate);
+    std::size_t moveInTurns(Partition &partition, auto &&isFree, auto &&isCandidate) const;
+    [[nodiscard]] std::uint32_t getBestCommunity(std::size_t node, const Partition &partition,
+                                                 auto &&isCandidate) const;
+    [[nodiscard]] bool isRoomIn(const Community &community, std::size_t node) const {
+        return community.size + network.graph.nodeSizes[node] <= limits.largestSize;
+    }
 
     const Network &network;
     const CommunityLimits &limits;
     double totalDegree;
-    WeightsToCommunities weights;
 };
 
-template <typename IsCandidate>
-std::uint32_t CommunitySearch::getBestCommunity(std::uint32_t node, const Partition &partition,
-                                                IsCandidate isCandidate) {
-    for (const auto &[neighbour, weight] : network.getNeighbours(node)) {
-        if (isCandidate(neighbour)) {
-            weights.add(partition.communityOf[neighbour], weight);
+std::uint32_t CommunitySearch::getBestCommunity(std::size_t node, const Partition &partition,
+                                                auto &&isCandidate) const {
+    const std::span<const Neighbour> neighbours = network.graph.neighbours[node];
+    std::vector<Neighbour> joined;
+    joined.reserve(neighbours.size());
+    for (const auto &[neighbour, weight] : neighbours) {
+        if (isCandidate(node, neighbour)) {
+            joined.push_back({.node = partition.getCommunityOf(neighbour), .weight = weight});
         }
     }
-    const auto getGain = [&](std::uint32_t community) {
-        return weights[community] - limits.resolution * network.degrees[node] *
-                                        partition.degrees[community] / totalDegree;
+    joinRepeated(joined, 0);
+
+    const double degree = network.degrees[node];
+    const auto getGain = [&](double weight, double degreeOfOthers) {
+        return weight - limits.resolution * degree * degreeOfOthers / totalDegree;
     };
-    std::uint32_t best = partition.communityOf[node];
-    double bestGain = getGain(best);
-    for (const std::uint32_t community : weights.getCommunities()) {
-        const double gain = getGain(community);
-        if (gain > bestGain + leastGain &&
-            partition.sizes[community] + network.sizes[node] <= limits.largestSize) {
-            best = community;
+    const std::uint32_t own = partition.getCommunityOf(node);
+    const auto inside = std::ranges::find(joined, own, &Neighbour::node);
+    std::uint32_t best = own;
+    double bestGain = getGain(inside == joined.end() ? 0.0 : inside->weight,
+                              partition.getCommunity(own).degree - degree);
+    for (const auto &[id, weight] : joined) {
+        const Community &community = partition.getCommunity(id);
+        const double gain = getGain(weight, community.degree);
+        if (id != own && gain > bestGain + leastGain && isRoomIn(community, node)) {
+            best = id;
             bestGain = gain;
         }
     }
-    weights.clear();
     return best;
 }
 
-bool CommunitySearch::moveNodes(Partition &partition) {
-    std::deque<std::uint32_t> waiting(network.sizes.size());
-    std::ranges::iota(waiting, 0U);
-    std::vector<bool> isWaiting(waiting.size(), true);
-    bool hasMoved = false;
-    while (!waiting.empty()) {
-        const std::uint32_t node = waiting.front();
-        waiting.pop_front();
-        isWaiting[node] = false;
-        const std::uint32_t old = partition.communityOf[node];
-        partition.leave(node, network);
-        const std::uint32_t best = getBestCommunity(node, partition, [](std::uint32_t) {
-            return true;
-        });
-        partition.join(node, best, network);
-        if (best == old) {
-            continue;
-        }
-        hasMoved = true;
-        for (const auto &[neighbour, weight] : network.getNeighbours(node)) {
-            if (partition.communityOf[neighbour] != best && !isWaiting[neighbour]) {
-                isWaiting[neighbour] = true;
-                waiting.push_back(neighbour);
+std::size_t CommunitySearch::moveInTurns(Partition &partition, auto &&isFree,
+                                         auto &&isCandidate) const {
+    constexpr std::size_t numTurns = 16;
+    constexpr std::size_t grain = 256;
+    std::size_t numMoved = 0;
+    std::vector<std::uint32_t> wanted((network.getNumNodes() + numTurns - 1) / numTurns);
+    for (std::size_t turn = 0; turn < numTurns; ++turn) {
+        const std::size_t count =
+            (network.getNumNodes() - std::min(turn, network.getNumNodes()) + numTurns - 1) /
+            numTurns;
+        parallelFor(
+            count,
+            [&](std::size_t i) {
+                wanted[i] = getBestCommunity(turn + i * numTurns, partition, isCandidate);
+            },
+            grain);
+        for (std::size_t i = 0; i < count; ++i) {
+            const std::size_t node = turn + i * numTurns;
+            const Community &community = partition.getCommunity(wanted[i]);
+            if (wanted[i] != partition.getCommunityOf(node) && isFree(node) &&
+                community.numMembers > 0 && isRoomIn(community, node)) {
+                partition.move(node, wanted[i]);
+                ++numMoved;
             }
+        }
+    }
+    return numMoved;
+}
+
+bool CommunitySearch::moveNodes(Partition &partition) const {
+    constexpr std::size_t maxRounds = 10;
+    constexpr double fewNodes = 0.01;
+    bool hasMoved = false;
+    for (std::size_t round = 0; round < maxRounds; ++round) {
+        const std::size_t numMoved = moveInTurns(
+            partition,
+            [](std::size_t) {
+                return true;
+            },
+            [](std::size_t, std::uint32_t) {
+                return true;
+            });
+        hasMoved = hasMoved || numMoved > 0;
+        if (static_cast<double>(numMoved) <=
+            fewNodes * static_cast<double>(network.getNumNodes())) {
+            break;
         }
     }
     return hasMoved;
 }
 
-Partition CommunitySearch::getRefined(const Partition &partition) {
+Partition CommunitySearch::getRefined(const Partition &partition) const {
     Partition refined = getSingletons(network);
-    for (std::uint32_t node = 0; node < network.getNumNodes(); ++node) {
-        if (refined.communityOf[node] != node || refined.numMembers[node] != 1) {
-            continue;
-        }
-        refined.leave(node, network);
-        const std::uint32_t best = getBestCommunity(node, refined, [&](std::uint32_t neighbour) {
-            return partition.communityOf[neighbour] == partition.communityOf[node];
+    moveInTurns(
+        refined,
+        [&](std::size_t node) {
+            return refined.isAlone(node);
+        },
+        [&](std::size_t node, std::uint32_t neighbour) {
+            return partition.getCommunityOf(neighbour) == partition.getCommunityOf(node);
         });
-        refined.join(node, best, network);
-    }
     return refined;
 }
 
 }  // namespace
 
-std::vector<std::uint32_t> getCommunities(std::vector<double> nodeSizes,
-                                          std::span<const WeightedEdge> edges,
-                                          CommunityMethod method, const CommunityLimits &limits) {
-    Network network = getNetwork(std::move(nodeSizes), edges);
-    Partition partition = getSingletons(network);
-    std::vector<std::uint32_t> nodeOf = partition.communityOf;
+std::vector<std::uint32_t> getCommunities(WeightedGraph graph, CommunityMethod method,
+                                          const CommunityLimits &limits) {
+    Network network = getNetwork(std::move(graph));
+    std::vector<std::uint32_t> nodeOf(network.getNumNodes());
+    std::ranges::iota(nodeOf, 0U);
+    std::vector<std::uint32_t> communityOf = nodeOf;
     for (std::size_t level = 1; level <= limits.maxLevels; ++level) {
-        CommunitySearch search(network, limits);
-        if (!search.moveNodes(partition) || level == limits.maxLevels ||
+        const CommunitySearch search(network, limits);
+        Partition partition(network, std::move(communityOf));
+        const bool hasMoved = search.moveNodes(partition);
+        communityOf = partition.getCommunities();
+        if (!hasMoved || level == limits.maxLevels ||
             partition.getNumCommunities() <= limits.enoughCommunities) {
             break;
         }
         std::vector<std::uint32_t> newNodeOf = method == CommunityMethod::Leiden
-                                                   ? search.getRefined(partition).communityOf
-                                                   : partition.communityOf;
+                                                   ? search.getRefined(partition).getCommunities()
+                                                   : communityOf;
         const std::size_t numNewNodes = numberFromZero(newNodeOf);
-        if (numNewNodes == network.sizes.size()) {
+        if (numNewNodes == network.getNumNodes()) {
             break;
         }
-        std::vector<std::uint32_t> communityOf(numNewNodes);
-        for (std::uint32_t node = 0; node < network.getNumNodes(); ++node) {
-            communityOf[newNodeOf[node]] = partition.communityOf[node];
+        std::vector<std::uint32_t> communityOfNew(numNewNodes);
+        for (std::size_t node = 0; node < newNodeOf.size(); ++node) {
+            communityOfNew[newNodeOf[node]] = communityOf[node];
         }
-        numberFromZero(communityOf);
+        numberFromZero(communityOfNew);
         for (std::uint32_t &node : nodeOf) {
             node = newNodeOf[node];
         }
+        communityOf = std::move(communityOfNew);
         network = getMerged(network, newNodeOf, numNewNodes);
-        partition = getPartition(network, std::move(communityOf));
     }
     for (std::uint32_t &node : nodeOf) {
-        node = partition.communityOf[node];
+        node = communityOf[node];
     }
     numberFromZero(nodeOf);
     return nodeOf;

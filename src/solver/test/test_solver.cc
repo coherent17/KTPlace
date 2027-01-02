@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <numbers>
+#include <oneapi/tbb/global_control.h>
 #include <span>
 #include <vector>
 
@@ -184,21 +185,48 @@ BOOST_AUTO_TEST_CASE(a_bipartition_respects_fixed_nodes_and_edges_that_pull_to_a
 }
 
 BOOST_AUTO_TEST_CASE(communities_are_the_tightly_connected_groups_within_the_size_limit) {
-    std::vector<WeightedEdge> edges{{.from = 2, .to = 3, .weight = 1.0}};
-    for (const std::uint32_t first : {0U, 3U}) {
-        edges.push_back({.from = first, .to = first + 1, .weight = 1.0});
-        edges.push_back({.from = first + 1, .to = first + 2, .weight = 1.0});
-        edges.push_back({.from = first, .to = first + 2, .weight = 1.0});
-    }
     using Ids = std::vector<std::uint32_t>;
-    const std::vector<double> sizes(6, 1.0);
+    WeightedGraph graph{.nodeSizes = std::vector<double>(6, 1.0), .neighbours = {}};
+    for (const Ids &ids :
+         {Ids{1, 2}, Ids{0, 2}, Ids{0, 1, 3}, Ids{2, 4, 5}, Ids{3, 5}, Ids{3, 4}}) {
+        std::vector<Neighbour> neighbours;
+        for (const std::uint32_t id : ids) {
+            neighbours.push_back({.node = id, .weight = 1.0});
+        }
+        graph.neighbours.add(neighbours);
+    }
     for (const CommunityMethod method : {CommunityMethod::Louvain, CommunityMethod::Leiden}) {
-        BOOST_TEST(getCommunities(sizes, edges, method, {}) == (Ids{0, 0, 0, 1, 1, 1}));
-        const Ids pairs = getCommunities(sizes, edges, method, {.largestSize = 2.0});
+        BOOST_TEST(getCommunities(graph, method, {}) == (Ids{0, 0, 0, 1, 1, 1}));
+        const Ids pairs = getCommunities(graph, method, {.largestSize = 2.0});
         for (std::uint32_t id = 0; id < 6; ++id) {
             BOOST_TEST(std::ranges::count(pairs, id) <= 2);
         }
     }
+}
+
+BOOST_AUTO_TEST_CASE(communities_do_not_depend_on_the_number_of_threads) {
+    constexpr std::size_t side = 128;
+    const auto getNode = [](std::size_t x, std::size_t y) {
+        return static_cast<std::uint32_t>((y % side) * side + x % side);
+    };
+    const WeightedGraph torus{
+        .nodeSizes = std::vector<double>(side * side, 1.0),
+        .neighbours = {side * side, [&](std::size_t node, std::vector<Neighbour> &neighbours) {
+                           const std::size_t x = node % side;
+                           const std::size_t y = node / side;
+                           for (const std::uint32_t next :
+                                {getNode(x + 1, y), getNode(x + side - 1, y), getNode(x, y + 1),
+                                 getNode(x, y + side - 1)}) {
+                               const auto weight = static_cast<double>(1 + node * next % 7);
+                               neighbours.push_back({.node = next, .weight = weight});
+                           }
+                       }}};
+    const auto getGroups = [&torus] {
+        return getCommunities(torus, CommunityMethod::Leiden, {.largestSize = 12.0});
+    };
+    const std::vector<std::uint32_t> groups = getGroups();
+    const tbb::global_control oneThread(tbb::global_control::max_allowed_parallelism, 1);
+    BOOST_TEST((getGroups() == groups));
 }
 
 BOOST_AUTO_TEST_CASE(the_poisson_grid_is_rounded_up_to_a_power_of_two) {

@@ -3,10 +3,14 @@
 #include "util/kt_commandHistory.h"
 #include "util/kt_glob.h"
 #include "util/kt_log.h"
+#include "util/kt_packedLists.h"
+#include "util/kt_parallel.h"
 #include "util/kt_platform.h"
 #include "util/kt_scopedTimer.h"
 
+#include <algorithm>
 #include <boost/test/unit_test.hpp>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -302,6 +306,21 @@ BOOST_AUTO_TEST_CASE(the_platform_reports_its_cpu_threads_and_memory) {
     BOOST_TEST(info.cores <= info.threads);
     BOOST_TEST(info.memoryBytes > 0U);
     BOOST_TEST(info.availableBytes <= info.memoryBytes);
+}
+
+BOOST_AUTO_TEST_CASE(lists_filled_in_parallel_keep_their_order) {
+    const std::size_t numLists = 2 * parallelGrain + 5;
+    const PackedLists<std::size_t> lists(numLists,
+                                         [](std::size_t list, std::vector<std::size_t> &items) {
+                                             items.insert(items.end(), list % 3, list);
+                                         });
+    BOOST_REQUIRE(lists.size() == numLists);
+    bool isInOrder = true;
+    for (std::size_t list = 0; list < numLists; ++list) {
+        isInOrder = isInOrder && lists[list].size() == list % 3 &&
+                    std::ranges::count(lists[list], list) == std::ssize(lists[list]);
+    }
+    BOOST_TEST(isInOrder);
 }
 
 BOOST_AUTO_TEST_CASE(globs_match_like_a_shell) {

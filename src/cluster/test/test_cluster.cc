@@ -3,16 +3,17 @@
 #define BOOST_TEST_MODULE ktplace_cluster
 #define BOOST_TEST_DYN_LINK
 
+#include "cluster/cluster.h"
 #include "datamodel/kt_dm.h"
+#include "datamodel/kt_solution.h"
 #include "geometry/kt_geometry.h"
-#include "globalPlacer/cluster/cluster.h"
 
 #include <boost/test/unit_test.hpp>
 #include <cstddef>
 #include <string>
 
 using namespace ktplace;
-using cluster::ClusteredDesign;
+using cluster::CellClusters;
 
 namespace {
 
@@ -52,27 +53,32 @@ ClusterOptions getOptions(const std::string &algorithm) {
 
 BOOST_AUTO_TEST_SUITE(ktplace_cluster)
 
-BOOST_AUTO_TEST_CASE(tightly_connected_cells_become_one_cell) {
+BOOST_AUTO_TEST_CASE(tightly_connected_cells_are_one_cell_for_as_long_as_their_clusters_exist) {
     for (const char *algorithm : {"louvain", "leiden"}) {
         ktDM db;
         buildGroups(db, "abc");
-        const ClusteredDesign clusters(db, getOptions(algorithm));
-        const ktDM &design = clusters.getDesign();
-        BOOST_TEST(design.getNumCells() == 3);
-        BOOST_TEST(design.getNumNets() == 2);
-        BOOST_TEST(design.getNumRows() == db.getNumRows());
-        BOOST_TEST(design.getMovableArea() == db.getMovableArea());
+        const double area = db.getMovableArea();
+        const auto checksum = db.getChecksum();
+        {
+            const CellClusters clusters(db, getOptions(algorithm));
+            BOOST_TEST(db.getNumCells() == 3);
+            BOOST_TEST(db.getNumNets() == 2);
+            BOOST_TEST(db.getMovableArea() == area);
+        }
+        BOOST_TEST(db.getNumCells() == 3 * cellsPerGroup);
+        BOOST_TEST(db.getChecksum() == checksum);
     }
 }
 
 BOOST_AUTO_TEST_CASE(the_cells_of_a_cluster_stand_side_by_side_in_its_place) {
     ktDM db;
     buildGroups(db, "ab");
-    const ClusteredDesign clusters(db, getOptions("leiden"));
-    Solution placed = clusters.getDesign().getSolution();
-    placed.x = {30.0, 70.0};
-    placed.y = {0.0, 20.0};
-    db.setSolution(clusters.getCellPositions(placed));
+    Solution cells;
+    {
+        const CellClusters clusters(db, getOptions("leiden"));
+        cells = clusters.getCellPositions({.x = {30.0, 70.0}, .y = {0.0, 20.0}});
+    }
+    db.setSolution(cells);
     BOOST_TEST(db.getDefects().empty());
     BOOST_TEST(db.getCellPosition("a0").x < 40.0);
     BOOST_TEST(db.getCellPosition("b0").x >= 70.0);
@@ -84,11 +90,10 @@ BOOST_AUTO_TEST_CASE(fixed_cells_and_cells_of_another_fence_stay_alone) {
     db.setCellFixed("a1", true);
     const int region = db.addFence("fence", {BBox::of(0.0, 0.0, 50.0, 40.0)});
     db.addCellsToFence(region, db.getGraph().getCellsNamed({"b2"}));
-    const ClusteredDesign clusters(db, getOptions("leiden"));
-    const ktDM &design = clusters.getDesign();
-    BOOST_TEST(design.getNumCells() == 4);
-    BOOST_TEST(design.getNumMovableCells() == 3);
-    BOOST_TEST(design.getRegionOf(design.getCellId("b2")) == region);
+    const CellClusters clusters(db, getOptions("leiden"));
+    BOOST_TEST(db.getNumCells() == 4);
+    BOOST_TEST(db.getNumMovableCells() == 3);
+    BOOST_TEST(db.getRegionOf(db.getCellId("b2")) == region);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

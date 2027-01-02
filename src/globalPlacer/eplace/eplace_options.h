@@ -27,6 +27,7 @@ struct EplaceOptions {
     double coarseUntil = 0.2;
     double smallestCharge = std::numbers::sqrt2;
     double fillersPerCell = 0.5;
+    double clusterOverflow = 0.5;
     std::size_t traceEvery = 10;
     std::size_t reportEvery = 50;
 
@@ -63,6 +64,9 @@ struct EplaceOptions {
             option("fillers_per_cell", &EplaceOptions::fillersPerCell,
                    "most filler cells per cell, larger ones where there is more space to fill; 0 "
                    "for no limit, as in the paper"),
+            option("cluster_overflow", &EplaceOptions::clusterOverflow,
+                   "overflow at which the placement of clusters ends and that of their cells "
+                   "begins"),
             option("trace_every", &EplaceOptions::traceEvery,
                    "a picture every so many iterations; 0 for none"),
             option("report_every", &EplaceOptions::reportEvery,
