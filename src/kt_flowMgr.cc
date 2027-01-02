@@ -3,13 +3,13 @@
 #include "kt_option.h"
 #include "kt_tclCmd.h"
 
+#include "cluster/cluster.h"
 #include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
 #include "datamodel/kt_solution.h"
 #include "detailPlacer/abcdplace/abcdplace.h"
 #include "detailPlacer/fastdp/fastdp.h"
 #include "geometry/kt_geometry.h"
-#include "globalPlacer/cluster/cluster.h"
 #include "globalPlacer/eplace/eplace.h"
 #include "globalPlacer/kraftwerk2/kraftwerk2.h"
 #include "globalPlacer/ntuplace1/ntuplace1.h"
@@ -69,6 +69,7 @@ struct AlgorithmEntry {
     std::string_view title;
     Placer run = nullptr;
     Placer resume = nullptr;
+    Placer placeClusters = nullptr;
     bool placesTallCells = false;
 };
 
@@ -76,11 +77,13 @@ constexpr std::array globalPlacers{
     AlgorithmEntry{.name = "eplace",
                    .title = "ePlace",
                    .run = run<eplace::runEplace, EplaceOptions>,
-                   .resume = run<eplace::resumeEplace, EplaceOptions>},
+                   .resume = run<eplace::resumeEplace, EplaceOptions>,
+                   .placeClusters = run<eplace::placeClusters, EplaceOptions>},
     AlgorithmEntry{.name = "simpl",
                    .title = "SimPL",
                    .run = run<simpl::runSimpl, SimplOptions>,
-                   .resume = run<simpl::resumeSimpl, SimplOptions>},
+                   .resume = run<simpl::resumeSimpl, SimplOptions>,
+                   .placeClusters = run<simpl::runSimpl, SimplOptions>},
     AlgorithmEntry{.name = "ntuplace1",
                    .title = "NTUplace1",
                    .run = run<ntuplace1::runNtuplace1, Ntuplace1Options>,
@@ -550,7 +553,7 @@ ProgressHooks FlowMgr::Impl::getHooks(const AlgorithmEntry &algorithm, std::stri
             const Solution solution = getCells(placed);
             const CellPositions cells{.x = {solution.x.begin(), solution.x.end()},
                                       .y = {solution.y.begin(), solution.y.end()}};
-            const double hpwl = db->getHpwl(solution);
+            const double hpwl = db->getHpwl(placed);
             plots.recordFrame(cells, hpwl, info);
             if (frameHook) {
                 frameHook(runningStage, cells.x, cells.y, hpwl);
@@ -561,18 +564,20 @@ ProgressHooks FlowMgr::Impl::getHooks(const AlgorithmEntry &algorithm, std::stri
 }
 
 void FlowMgr::Impl::placeClusters(const ClusterOptions &clusterOptions) {
-    const bool alwaysStartsAnew =
-        globalPlacer->resume == nullptr || globalPlacer->resume == globalPlacer->run;
-    if (alwaysStartsAnew) {
+    if (globalPlacer->placeClusters == nullptr) {
         ktlog.fatal("{} cannot place the cells from where the clusters are; use eplace or simpl",
                     globalPlacer->title);
     }
-    const cluster::ClusteredDesign clusters(*db, clusterOptions);
-    const auto getCells = [&clusters](const Solution &placed) {
-        return clusters.getCellPositions(placed);
-    };
-    db->setSolution(getCells(globalPlacer->run(
-        clusters.getDesign(), getHooks(*globalPlacer, "Placement of clusters", getCells))));
+    Solution cells;
+    {
+        const cluster::CellClusters clusters(*db, clusterOptions);
+        const auto getCells = [&clusters](const Solution &placed) {
+            return clusters.getCellPositions(placed);
+        };
+        cells = getCells(globalPlacer->placeClusters(
+            *db, getHooks(*globalPlacer, "Placement of clusters", getCells)));
+    }
+    db->setSolution(cells);
 }
 
 void FlowMgr::Impl::runStage(std::string_view name, const std::function<void()> &work) {

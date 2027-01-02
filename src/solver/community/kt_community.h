@@ -1,17 +1,22 @@
 #pragma once
 
+#include "util/kt_packedLists.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <span>
 #include <vector>
 
 namespace ktplace::solver {
 
-struct WeightedEdge {
-    std::uint32_t from = 0;
-    std::uint32_t to = 0;
+struct Neighbour {
+    std::uint32_t node = 0;
     double weight = 0.0;
+};
+
+struct WeightedGraph {
+    std::vector<double> nodeSizes;
+    PackedLists<Neighbour> neighbours;
 };
 
 enum class CommunityMethod : std::uint8_t { Louvain, Leiden };
@@ -23,9 +28,7 @@ struct CommunityLimits {
     double resolution = 1.0;
 };
 
-[[nodiscard]] std::vector<std::uint32_t> getCommunities(std::vector<double> nodeSizes,
-                                                        std::span<const WeightedEdge> edges,
-                                                        CommunityMethod method,
+[[nodiscard]] std::vector<std::uint32_t> getCommunities(WeightedGraph graph, CommunityMethod method,
                                                         const CommunityLimits &limits);
 
 }  // namespace ktplace::solver

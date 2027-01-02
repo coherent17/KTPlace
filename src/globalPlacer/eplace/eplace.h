@@ -12,6 +12,9 @@ namespace ktplace::eplace {
 [[nodiscard]] Solution runEplace(const ktDM &db, const EplaceOptions &options,
                                  const ProgressHooks &hooks = {});
 
+[[nodiscard]] Solution placeClusters(const ktDM &db, const EplaceOptions &options,
+                                     const ProgressHooks &hooks = {});
+
 [[nodiscard]] Solution resumeEplace(const ktDM &db, const EplaceOptions &options,
                                     const ProgressHooks &hooks = {});
 

@@ -513,6 +513,12 @@ Solution runEplace(const ktDM &db, const EplaceOptions &options, const ProgressH
         .run();
 }
 
+Solution placeClusters(const ktDM &db, const EplaceOptions &options, const ProgressHooks &hooks) {
+    EplaceOptions clusterOptions = options;
+    clusterOptions.targetOverflow = options.clusterOverflow;
+    return runEplace(db, clusterOptions, hooks);
+}
+
 Solution resumeEplace(const ktDM &db, const EplaceOptions &options, const ProgressHooks &hooks) {
     return EplacePlacer(db, options, hooks, db.getSolution()).run();
 }
