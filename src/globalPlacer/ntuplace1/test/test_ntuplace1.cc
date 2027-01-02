@@ -21,8 +21,7 @@ constexpr double rowWidth = 100.0;
 
 void addRows(ktDM &db) {
     for (int r = 0; r < rowCount; ++r) {
-        const std::size_t row = db.addRow(r * rowHeight, rowHeight, 1.0, 1.0);
-        db.addSubrow(row, 0.0, rowWidth);
+        db.addRow(BBox::of(0.0, r * rowHeight, rowWidth, rowHeight));
     }
 }
 

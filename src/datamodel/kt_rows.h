@@ -1,5 +1,6 @@
 #pragma once
 
+#include "datamodel/kt_constraintMgr.h"
 #include "geometry/kt_geometry.h"
 
 #include <algorithm>
@@ -11,8 +12,6 @@
 #include <vector>
 
 namespace ktplace {
-
-inline constexpr int noRegion = -1;
 
 struct SiteGrid {
     static constexpr double tolerance = 1e-6;
@@ -50,13 +49,22 @@ struct SiteGrid {
 struct Subrow {
     Interval x;
     int region = noRegion;
+
+    friend bool operator==(const Subrow &, const Subrow &) = default;
 };
 
 struct Row {
-    double coordinate = 0.0;
+    double y = 0.0;
     double height = 0.0;
     SiteGrid sites;
     std::vector<Subrow> subrows;
+
+    [[nodiscard]] Interval getY() const {
+        return Interval(y, y + height);
+    }
+    [[nodiscard]] BBox getBox(const Interval &x) const {
+        return BBox(Point(x.start, y), Point(x.end, y + height));
+    }
 };
 
 struct RowSegment {
@@ -67,15 +75,9 @@ struct RowSegment {
     std::vector<std::uint32_t> cells;
 };
 
-struct FenceRect {
-    BBox box;
-    int region = noRegion;
-};
+[[nodiscard]] std::vector<Subrow> getFencedSubrows(const Row &row, std::span<const Region> fences);
 
-[[nodiscard]] std::vector<Subrow> splitRowByFences(const Interval &row, const Interval &band,
-                                                   const SiteGrid &sites,
-                                                   const std::vector<FenceRect> &rects);
-
+[[nodiscard]] BBox getBoxAround(std::span<const Row> rows);
 [[nodiscard]] std::size_t getRowSpan(double cellHeight, double rowHeight);
 [[nodiscard]] bool isStacked(std::span<const Row> rows, std::size_t bottom, std::size_t count);
 [[nodiscard]] std::vector<Interval> getBlockedX(const Interval &band, std::span<const BBox> boxes,

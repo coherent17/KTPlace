@@ -19,8 +19,7 @@ constexpr double rowHeight = 10.0;
 
 void addRows(ktDM &db, int count, double numSites) {
     for (int r = 0; r < count; ++r) {
-        const std::size_t row = db.addRow(r * rowHeight, rowHeight, 1.0, 1.0);
-        db.addSubrow(row, 0.0, numSites);
+        db.addRow(BBox::of(0.0, r * rowHeight, numSites, rowHeight));
     }
 }
 
@@ -234,9 +233,8 @@ BOOST_AUTO_TEST_CASE(a_cell_without_nets_stays_where_it_is) {
 
 BOOST_AUTO_TEST_CASE(cells_stay_inside_the_pieces_of_a_split_row) {
     ktDM db;
-    const std::size_t row = db.addRow(0.0, rowHeight, 1.0, 1.0);
-    db.addSubrow(row, 0.0, 6.0);
-    db.addSubrow(row, 20.0, 5.0);
+    db.addRow(BBox::of(0.0, 0.0, 6.0, rowHeight));
+    db.addRow(BBox::of(20.0, 0.0, 5.0, rowHeight));
     addCell(db, "a", 0.0, 0);
     addCell(db, "b", 5.0, 0);
     addFixed(db, "pad", 3.0, 0, 1.0);

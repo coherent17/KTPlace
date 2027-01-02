@@ -2,6 +2,7 @@
 #define BOOST_TEST_DYN_LINK
 #include "datamodel/kt_dm.h"
 #include "datamodel/kt_graph.h"
+#include "datamodel/kt_rows.h"
 #include "geometry/kt_geometry.h"
 #include "io/kt_inputReader.h"
 
@@ -11,6 +12,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string_view>
+#include <vector>
 
 using namespace ktplace;
 namespace fs = std::filesystem;
@@ -102,7 +104,7 @@ MACRO NSTD
 END NSTD
 MACRO RAM
   CLASS BLOCK ;
-  SIZE 10.000 BY 20.000 ;
+  SIZE 5.000 BY 10.000 ;
 END RAM
 END LIBRARY
 )";
@@ -167,6 +169,7 @@ NumRows : 1
 CoreRow Horizontal
   Coordinate   :  4
   Height       :  2
+  Sitespacing  :  0.5
   SubrowOrigin :  1 NumSites :  10
   SubrowOrigin :  20 Numsites :  0
 End
@@ -193,10 +196,10 @@ End
     BOOST_TEST(graph.getNetPins(1).size() == 1);
 
     BOOST_TEST_REQUIRE(db->getNumRows() == 1);
-    BOOST_TEST(db->getRows()[0].coordinate == 4.0);
-    BOOST_TEST(db->getRows()[0].getPitch() == 1.0);
-    BOOST_TEST(db->getRows()[0].subrows.size() == 1);
-    BOOST_TEST(db->getRows()[0].getXhi() == 11.0);
+    BOOST_TEST(db->getRows()[0].y == 4.0);
+    BOOST_TEST(db->getRows()[0].height == 2.0);
+    BOOST_TEST(db->getRows()[0].sites.pitch == 0.5);
+    BOOST_TEST((db->getRows()[0].subrows == std::vector{Subrow{.x = Interval(1.0, 6.0)}}));
 }
 
 BOOST_AUTO_TEST_CASE(a_pad_without_a_size_is_a_point) {
@@ -234,15 +237,14 @@ BOOST_AUTO_TEST_CASE(reads_components_pins_nets_rows_and_fences) {
     BOOST_TEST(getCell(*db, "top/u[1]").height == 900.0);
     BOOST_TEST(getCell(*db, "top/u[1]").position.y == 2000.0);
     BOOST_TEST(!getCell(*db, "top/u[1]").isFixed);
-    BOOST_TEST(getCell(*db, "m1").width == 10000.0);
+    BOOST_TEST(getCell(*db, "m1").width == 5000.0);
     BOOST_TEST(getCell(*db, "m1").isFixed);
 
-    BOOST_TEST(db->getDie().getDieArea().upperRight.y == 20000.0);
+    BOOST_TEST((db->getDie() == BBox(Point(0.0, 0.0), Point(10000.0, 20000.0))));
     BOOST_TEST_REQUIRE(db->getNumRows() == 1);
-    BOOST_TEST(db->getRows()[0].coordinate == 900.0);
+    BOOST_TEST(db->getRows()[0].y == 900.0);
     BOOST_TEST(db->getRows()[0].height == 900.0);
-    BOOST_TEST(db->getRows()[0].getXlo() == 100.0);
-    BOOST_TEST(db->getRows()[0].getXhi() == 1100.0);
+    BOOST_TEST((db->getRows()[0].subrows == std::vector{Subrow{.x = Interval(100.0, 1100.0)}}));
 
     BOOST_TEST(db->getConstraints().getNumRegions() == 1);
     BOOST_TEST(getCell(*db, "top/u[2]").regionId == 0);

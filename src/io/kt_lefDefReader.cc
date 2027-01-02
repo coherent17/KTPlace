@@ -259,7 +259,7 @@ void DefReader::addRow(std::string_view statement) {
             pitch = getNumber(takeWord(statement));
         }
     }
-    db.addSubrow(db.addRow(y, site.height * unitsPerMicron, pitch, pitch), x, numSites);
+    db.addRow(BBox::of(x, y, numSites * pitch, site.height * unitsPerMicron), pitch);
 }
 
 std::vector<DefReader::Component> DefReader::parseComponents(std::string_view text) const {

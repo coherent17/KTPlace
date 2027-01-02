@@ -138,7 +138,7 @@ private:
     const ProgressHooks &hooks;
     const Graph &graph = db.getGraph();
     const std::vector<Row> rows = db.getFencedRows();
-    const BBox die = db.getPlacementDieBox();
+    const BBox die = db.getDie();
     const Solution target = db.getSolution();
     Solution placement = target;
     RipplelgOptions opts;
@@ -158,12 +158,12 @@ private:
 };
 
 std::size_t RippleLegalizer::getNearestRow(double y) const {
-    const auto above = std::ranges::lower_bound(rows, y, {}, &Row::coordinate);
+    const auto above = std::ranges::lower_bound(rows, y, {}, &Row::y);
     const auto k = static_cast<std::size_t>(above - rows.begin());
     if (k == rows.size()) {
         return rows.size() - 1;
     }
-    if (k > 0 && y - rows[k - 1].coordinate < rows[k].coordinate - y) {
+    if (k > 0 && y - rows[k - 1].y < rows[k].y - y) {
         return k - 1;
     }
     return k;
@@ -433,7 +433,7 @@ bool RippleLegalizer::Window::isAllowed(std::size_t bottom) const {
 }
 
 double RippleLegalizer::Window::getRowDistance(std::size_t bottom) const {
-    return std::abs(legalizer.rows[bottom].coordinate - legalizer.gy[target]);
+    return std::abs(legalizer.rows[bottom].y - legalizer.gy[target]);
 }
 
 std::vector<double> RippleLegalizer::Window::getMarks(std::size_t bottom) const {
@@ -658,7 +658,7 @@ void RippleLegalizer::commit(std::uint32_t t, const Insertion &best) {
         xs[c] = x;
     }
     xs[t] = best.x;
-    ys[t] = rows[best.bottomRow].coordinate;
+    ys[t] = rows[best.bottomRow].y;
     bottomOf[t] = best.bottomRow;
     placed[t] = 1;
     for (std::size_t k = best.bottomRow; k < best.bottomRow + spanOf[t]; ++k) {

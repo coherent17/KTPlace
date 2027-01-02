@@ -28,7 +28,7 @@ void connect(ktDM &db, const std::string &a, const std::string &b) {
 
 void buildGroups(ktDM &db, const std::string &names) {
     for (int r = 0; r < 4; ++r) {
-        db.addSubrow(db.addRow(r * rowHeight, rowHeight, 1.0, 1.0), 0.0, 100.0);
+        db.addRow(BBox::of(0.0, r * rowHeight, 100.0, rowHeight));
     }
     for (const char name : names) {
         const std::string group(1, name);

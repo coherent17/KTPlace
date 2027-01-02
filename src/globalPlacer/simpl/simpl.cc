@@ -98,7 +98,7 @@ private:
     const Graph &graph = db.getGraph();
     const ConstraintMgr &fences = db.getConstraints();
     const bool hasFences = opts.fences && fences.getNumRegions() > 0;
-    const BBox die = db.getPlacementDieBox();
+    const BBox die = db.getDie();
     const Netlist netlist{graph, db.getMovableCells()};
     const std::vector<std::size_t> &movable = netlist.movable;
 
@@ -163,8 +163,7 @@ void SimplPlacer::buildLegalizers() {
         }
         std::vector<FreeSpace::Row> freeRows;
         for (const Row &row : openRows) {
-            FreeSpace::Row &open = freeRows.emplace_back(
-                Interval(row.coordinate, row.coordinate + row.height), std::vector<Interval>{});
+            FreeSpace::Row &open = freeRows.emplace_back(row.getY(), std::vector<Interval>{});
             for (const Subrow &subrow : row.subrows) {
                 if (!hasFences || subrow.region == region) {
                     open.spans.push_back(subrow.x);

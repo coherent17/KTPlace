@@ -9,7 +9,6 @@
 #include <cstddef>
 #include <format>
 #include <numeric>
-#include <ostream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -144,88 +143,57 @@ BOOST_AUTO_TEST_CASE(the_checksum_follows_the_placement) {
     BOOST_TEST(a.getChecksum() == b.getChecksum());
 }
 
-BOOST_AUTO_TEST_SUITE(row_fences)
+BOOST_AUTO_TEST_SUITE(rows_and_fences)
+
+namespace {
+
+using Subrows = std::vector<Subrow>;
+
+Subrows getFencedRow(const std::vector<std::vector<BBox>> &fences) {
+    ktDM db;
+    db.addRow(BBox::of(0.0, 0.0, 100.0, 10.0));
+    for (const std::vector<BBox> &boxes : fences) {
+        db.addFence("fence", boxes);
+    }
+    return db.getFencedRows().front().subrows;
+}
+
+}  // namespace
 
 BOOST_AUTO_TEST_CASE(a_fence_covering_the_row_becomes_member_space) {
-    const std::vector<Subrow> p = splitRowByFences(
-        Interval(0.0, 100.0), Interval(0.0, 10.0), SiteGrid{},
-        {FenceRect{.box = BBox(Point(20.0, 0.0), Point(50.0, 10.0)), .region = 0}});
-    BOOST_TEST_REQUIRE(p.size() == 3u);
-    BOOST_TEST(p[0].x.start == 0.0);
-    BOOST_TEST(p[0].x.end == 20.0);
-    BOOST_TEST(p[0].region == noRegion);
-    BOOST_TEST(p[1].x.start == 20.0);
-    BOOST_TEST(p[1].x.end == 50.0);
-    BOOST_TEST(p[1].region == 0);
-    BOOST_TEST(p[2].x.start == 50.0);
-    BOOST_TEST(p[2].x.end == 100.0);
-    BOOST_TEST(p[2].region == noRegion);
+    BOOST_TEST((getFencedRow({{BBox::of(20.0, 0.0, 30.0, 10.0)}}) ==
+                Subrows{{Interval(0.0, 20.0), noRegion},
+                        {Interval(20.0, 50.0), 0},
+                        {Interval(50.0, 100.0), noRegion}}));
+    BOOST_TEST((getFencedRow({{BBox::of(20.0, 10.0, 30.0, 10.0)}}) ==
+                Subrows{{Interval(0.0, 100.0), noRegion}}));
 }
 
 BOOST_AUTO_TEST_CASE(a_fence_reaching_partly_into_the_row_blocks_it_for_everyone) {
-    const std::vector<Subrow> p = splitRowByFences(
-        Interval(0.0, 100.0), Interval(0.0, 10.0), SiteGrid{},
-        {FenceRect{.box = BBox(Point(60.0, 5.0), Point(70.0, 20.0)), .region = 0}});
-    BOOST_TEST_REQUIRE(p.size() == 2u);
-    BOOST_TEST(p[0].x.end == 60.0);
-    BOOST_TEST(p[1].x.start == 70.0);
-    BOOST_TEST(p[0].region == noRegion);
-    BOOST_TEST(p[1].region == noRegion);
+    BOOST_TEST((getFencedRow({{BBox::of(60.0, 5.0, 10.0, 15.0)}}) ==
+                Subrows{{Interval(0.0, 60.0), noRegion}, {Interval(70.0, 100.0), noRegion}}));
 }
 
 BOOST_AUTO_TEST_CASE(fence_edges_off_the_site_grid_are_snapped_inward) {
-    const std::vector<Subrow> p = splitRowByFences(
-        Interval(0.0, 100.0), Interval(0.0, 10.0), SiteGrid{},
-        {FenceRect{.box = BBox(Point(20.5, 0.0), Point(49.5, 10.0)), .region = 3}});
-    BOOST_TEST_REQUIRE(p.size() == 3u);
-    BOOST_TEST(p[0].x.end == 20.0);
-    BOOST_TEST(p[1].x.start == 21.0);
-    BOOST_TEST(p[1].x.end == 49.0);
-    BOOST_TEST(p[1].region == 3);
-    BOOST_TEST(p[2].x.start == 50.0);
+    BOOST_TEST((getFencedRow({{BBox::of(20.5, 0.0, 29.0, 10.0)}}) ==
+                Subrows{{Interval(0.0, 20.0), noRegion},
+                        {Interval(21.0, 49.0), 0},
+                        {Interval(50.0, 100.0), noRegion}}));
 }
 
-BOOST_AUTO_TEST_CASE(adjacent_rectangles_of_one_region_merge_and_rows_without_fences_pass_through) {
-    const std::vector<Subrow> p = splitRowByFences(
-        Interval(0.0, 100.0), Interval(0.0, 10.0), SiteGrid{},
-        {FenceRect{.box = BBox(Point(10.0, 0.0), Point(30.0, 10.0)), .region = 1},
-         FenceRect{.box = BBox(Point(30.0, 0.0), Point(40.0, 50.0)), .region = 1}});
-    BOOST_TEST_REQUIRE(p.size() == 3u);
-    BOOST_TEST(p[1].x.start == 10.0);
-    BOOST_TEST(p[1].x.end == 40.0);
-    BOOST_TEST(p[1].region == 1);
-    const std::vector<Subrow> q = splitRowByFences(
-        Interval(0.0, 100.0), Interval(200.0, 210.0), SiteGrid{},
-        {FenceRect{.box = BBox(Point(10.0, 0.0), Point(30.0, 10.0)), .region = 1}});
-    BOOST_TEST_REQUIRE(q.size() == 1u);
-    BOOST_TEST(q[0].x.start == 0.0);
-    BOOST_TEST(q[0].x.end == 100.0);
-    BOOST_TEST(q[0].region == noRegion);
-}
-
-BOOST_AUTO_TEST_CASE(fenced_rows_label_each_piece_with_its_region) {
-    ktDM db;
-    const std::size_t row = db.addRow(0.0, 10.0, 1.0, 1.0);
-    db.addSubrow(row, 0.0, 100.0);
-    const std::size_t cell = db.addCell("m0", 1.0, 10.0);
-    (void)cell;
-    const int id = db.addFence("f0", {BBox(Point(20.0, 0.0), Point(50.0, 10.0))});
-    db.addCellsToFence(id, db.getGraph().getCellsNamed({"m*"}));
-
-    const std::vector<Row> rows = db.getFencedRows();
-    BOOST_TEST_REQUIRE(rows.size() == 1u);
-    BOOST_TEST_REQUIRE(rows[0].subrows.size() == 3u);
-    BOOST_TEST(rows[0].subrows[0].region == noRegion);
-    BOOST_TEST(rows[0].subrows[1].x.start == 20.0);
-    BOOST_TEST(rows[0].subrows[1].x.end == 50.0);
-    BOOST_TEST(rows[0].subrows[1].region == id);
-    BOOST_TEST(rows[0].subrows[2].region == noRegion);
+BOOST_AUTO_TEST_CASE(boxes_of_one_fence_merge_and_the_first_fence_gets_what_two_share) {
+    BOOST_TEST((getFencedRow({{BBox::of(10.0, 0.0, 20.0, 10.0), BBox::of(30.0, 0.0, 10.0, 50.0)},
+                              {BBox::of(20.0, 0.0, 40.0, 10.0)}}) ==
+                Subrows{{Interval(0.0, 10.0), noRegion},
+                        {Interval(10.0, 40.0), 0},
+                        {Interval(40.0, 60.0), 1},
+                        {Interval(60.0, 100.0), noRegion}}));
 }
 
 BOOST_AUTO_TEST_CASE(row_segments_hold_the_cells_between_the_obstacles) {
     ktDM db;
-    db.addSubrow(db.addRow(0.0, 10.0, 1.0, 1.0), 0.0, 30.0);
-    db.addSubrow(db.addRow(10.0, 10.0, 1.0, 1.0), 0.0, 30.0);
+    db.addRow(BBox::of(0.0, 0.0, 30.0, 10.0));
+    db.addRow(BBox::of(0.0, 10.0, 30.0, 10.0));
     const auto add = [&db](const char *name, double x, double y) {
         db.setCellPosition(db.addCell(name, 2.0, 10.0), Point(x, y));
         return static_cast<std::uint32_t>(db.getCellId(name));
@@ -264,7 +232,7 @@ BOOST_AUTO_TEST_CASE(cells_and_nets_are_found_by_name_and_by_pattern) {
 
 BOOST_AUTO_TEST_CASE(a_movable_cell_is_in_the_fence_that_it_was_added_to_last) {
     ktDM db;
-    (void)db.addSubrow(db.addRow(0.0, 10.0, 1.0, 1.0), 0.0, 100.0);
+    db.addRow(BBox::of(0.0, 0.0, 100.0, 10.0));
     for (const char *name : {"a", "b", "fixed"}) {
         db.addCell(name, 4.0, 10.0);
     }
@@ -282,7 +250,7 @@ BOOST_AUTO_TEST_CASE(a_movable_cell_is_in_the_fence_that_it_was_added_to_last) {
 
 BOOST_AUTO_TEST_CASE(the_free_row_area_counts_overlapping_fixed_cells_once) {
     ktDM db;
-    (void)db.addSubrow(db.addRow(0.0, 10.0, 1.0, 1.0), 0.0, 100.0);
+    db.addRow(BBox::of(0.0, 0.0, 100.0, 10.0));
     (void)db.addCell("movable", 4.0, 10.0);
     for (const double x : {20.0, 30.0, 90.0}) {
         const std::size_t cell = db.addCell(std::format("fixed{}", x), 20.0, 20.0);
@@ -332,7 +300,7 @@ namespace {
 struct TwoRows {
     TwoRows() {
         for (const double y : {0.0, 10.0}) {
-            db.addSubrow(db.addRow(y, 10.0, 1.0, 1.0), 0.0, 200.0);
+            db.addRow(BBox::of(0.0, y, 200.0, 10.0));
         }
     }
 
@@ -369,14 +337,26 @@ BOOST_FIXTURE_TEST_CASE(a_cell_must_stand_on_a_row_and_a_site, TwoRows) {
     BOOST_TEST(getOnlyDefect() == "cells off their row");
 }
 
-BOOST_FIXTURE_TEST_CASE(rows_at_one_height_are_joined, TwoRows) {
-    db.addSubrow(db.addRow(0.0, 10.0, 1.0, 1.0), 300.0, 50.0);
-    const std::vector<Row> rows = db.getFencedRows();
-    BOOST_TEST_REQUIRE(rows.size() == 2u);
-    BOOST_TEST_REQUIRE(rows.front().subrows.size() == 2u);
-    BOOST_TEST(rows.front().subrows.back().x.start == 300.0);
+BOOST_FIXTURE_TEST_CASE(rows_are_sorted_and_those_at_one_height_are_joined, TwoRows) {
+    db.addRow(BBox::of(300.0, 0.0, 50.0, 10.0));
+    db.addRow(BBox::of(0.0, -10.0, 200.0, 10.0));
+    const std::vector<Row> &rows = db.getRows();
+    BOOST_TEST_REQUIRE(rows.size() == 3u);
+    BOOST_TEST(rows[0].y == -10.0);
+    BOOST_TEST((rows[1].subrows ==
+                std::vector<Subrow>{{.x = Interval(0.0, 200.0)}, {.x = Interval(300.0, 350.0)}}));
     add("small", 4.0, 10.0, Point(320.0, 0.0));
     BOOST_TEST(db.getDefects().empty());
+}
+
+BOOST_FIXTURE_TEST_CASE(the_die_is_around_the_rows_the_fixed_cells_and_the_given_area, TwoRows) {
+    add("movable", 4.0, 10.0, Point(500.0, 0.0));
+    BOOST_TEST((db.getDie() == BBox::of(0.0, 0.0, 200.0, 20.0)));
+    add("fixed", 4.0, 10.0, Point(-10.0, 0.0));
+    db.setCellFixed("fixed", true);
+    BOOST_TEST((db.getDie() == BBox::of(-10.0, 0.0, 210.0, 20.0)));
+    db.setDieArea(BBox::of(0.0, 0.0, 210.0, 30.0));
+    BOOST_TEST((db.getDie() == BBox::of(-10.0, 0.0, 220.0, 30.0)));
 }
 
 BOOST_AUTO_TEST_CASE(sites_follow_the_origin_and_pitch_of_their_row) {

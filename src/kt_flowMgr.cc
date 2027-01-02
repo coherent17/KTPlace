@@ -5,7 +5,6 @@
 
 #include "datamodel/kt_constraintMgr.h"
 #include "datamodel/kt_dm.h"
-#include "datamodel/kt_rows.h"
 #include "datamodel/kt_solution.h"
 #include "detailPlacer/abcdplace/abcdplace.h"
 #include "detailPlacer/fastdp/fastdp.h"
@@ -401,7 +400,7 @@ void FlowMgr::Impl::createFence(const std::string &name, std::vector<BBox> boxes
     if (getFence(name)) {
         throw std::invalid_argument(std::format("there is already a fence {}", name));
     }
-    const BBox die = db->getPlacementDieBox();
+    const BBox die = db->getDie();
     for (BBox &box : boxes) {
         box = box.getIntersection(die);
     }

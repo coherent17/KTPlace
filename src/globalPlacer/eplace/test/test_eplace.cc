@@ -46,7 +46,7 @@ void connect(ktDM &db, const std::string &a, const std::string &b) {
 
 void addRows(ktDM &db) {
     for (int r = 0; r < static_cast<int>(side / rowHeight); ++r) {
-        db.addSubrow(db.addRow(r * rowHeight, rowHeight, 1.0, 1.0), 0.0, side);
+        db.addRow(BBox::of(0.0, r * rowHeight, side, rowHeight));
     }
 }
 
@@ -185,7 +185,7 @@ BOOST_AUTO_TEST_CASE(a_mesh_spreads_inside_the_die) {
     const Solution solution = runEplace(db, {});
     BOOST_TEST(getOverlapShare(db, solution) < 0.3);
     for (const std::size_t c : db.getMovableCells()) {
-        BOOST_TEST(db.getPlacementDieBox().contains(solution.getPosition(c)));
+        BOOST_TEST(db.getDie().contains(solution.getPosition(c)));
     }
     for (std::size_t c = 0; c < db.getNumCells(); ++c) {
         if (!db.getGraph().getCell(c).isMovable()) {

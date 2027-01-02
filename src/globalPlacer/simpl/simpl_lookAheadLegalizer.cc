@@ -86,7 +86,7 @@ LookAheadLegalizer::LookAheadLegalizer(const ktDM &db, const std::vector<std::si
                                        const SimplOptions &options)
     : graph(db.getGraph()),
       opts(options),
-      die(db.getPlacementDieBox()),
+      die(db.getDie()),
       freeSpace{.rows = std::move(freeRows)} {
     cutIntoPieces(db, cells);
     buildGrid(area);

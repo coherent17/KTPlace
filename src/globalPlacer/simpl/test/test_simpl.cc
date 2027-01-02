@@ -35,8 +35,7 @@ struct Built {
 
 void addRows(ktDM &db) {
     for (int r = 0; r < rowCount; ++r) {
-        const std::size_t row = db.addRow(r * rowHeight, rowHeight, 1.0, 1.0);
-        db.addSubrow(row, 0.0, rowWidth);
+        db.addRow(BBox::of(0.0, r * rowHeight, rowWidth, rowHeight));
     }
 }
 
@@ -116,11 +115,9 @@ void addCrowd(ktDM &db, int count, const Point &position) {
 LookAheadLegalizer getLegalizer(const ktDM &db, const SimplOptions &options) {
     std::vector<FreeSpace::Row> freeRows;
     for (const Row &row : db.getFencedRows()) {
-        freeRows.emplace_back(Interval(row.coordinate, row.coordinate + row.height),
-                              std::vector{row.subrows.front().x});
+        freeRows.emplace_back(row.getY(), std::vector{row.subrows.front().x});
     }
-    return LookAheadLegalizer(db, db.getMovableCells(), std::move(freeRows),
-                              db.getPlacementDieBox(), options);
+    return LookAheadLegalizer(db, db.getMovableCells(), std::move(freeRows), db.getDie(), options);
 }
 
 }  // namespace

@@ -120,7 +120,7 @@ double getTotalArea(std::span<const Shape> shapes) {
 }
 
 std::vector<BBox> getRegionAreas(const ktDM &db) {
-    std::vector<BBox> areas{db.getPlacementDieBox()};
+    std::vector<BBox> areas{db.getDie()};
     for (int id = 0; std::cmp_less(id, db.getConstraints().getNumRegions()); ++id) {
         areas.push_back(db.getConstraints().getRegion(id)->bounds);
     }
@@ -149,8 +149,7 @@ std::vector<BBox> getRowBoxes(const ktDM &db, int region, std::span<const BBox> 
     for (const Row &row : db.getFencedRows()) {
         for (const Subrow &open : getFreeSubrows(row, obstacles, 0.0)) {
             if (open.region == region) {
-                boxes.push_back(
-                    BBox::of(open.x.start, row.coordinate, open.x.getLength(), row.height));
+                boxes.push_back(row.getBox(open.x));
             }
         }
     }
