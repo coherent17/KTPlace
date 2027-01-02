@@ -187,6 +187,7 @@ useful ones:
 | `eplace` | `overflow` | stop when this share of the cell area is in overfull bins; less is slower (`0.07`) |
 | `eplace` | `density` | how full a bin may be (`0.97`) |
 | `eplace` | `growth` | how fast the spreading force grows; closer to `1` is slower and a little better (`1.015`) |
+| `fastdp` | `loss_passes` | passes in which a swap may lose wirelength; more are slower and a little better (`20`) |
 | `visualizer` | `plot` | `0` draws no pictures, which saves time on large designs (`1`) |
 | `visualizer` | `anim_max_frames` | most frames in a GIF (`360`) |
 

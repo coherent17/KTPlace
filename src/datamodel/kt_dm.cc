@@ -617,7 +617,7 @@ std::vector<RowSegment> ktDM::getRowSegments() const {
         const Vertex &cell = graph.getCell(c);
         if (cell.isMovable() && getRowSpan(cell.height, rowHeight) == 1) {
             cells.push_back(c);
-        } else {
+        } else if (!cell.isIoPin) {
             obstacles.push_back(cell.getBox());
         }
     }
