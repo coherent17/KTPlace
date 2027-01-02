@@ -41,6 +41,7 @@
 #include <ios>
 #include <memory>
 #include <oneapi/tbb/global_control.h>
+#include <oneapi/tbb/info.h>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -192,13 +193,11 @@ void reportSummary(std::span<const CommittedStage> stages) {
     table.emit();
 }
 
-void writeTimerFile(const std::string &path, const std::string &design,
+void writeTimerFile(const std::string &path, const std::string &design, std::size_t threads,
                     std::span<const CommittedStage> stages) {
     const std::vector<TimedRun> runs = TimerRegistry::getInstance().getRuns();
     std::ofstream file(path, std::ios::binary);
-    file << std::format(
-                R"({{"program":"KTPlace {}","threads":{},"design":)", version,
-                tbb::global_control::active_value(tbb::global_control::max_allowed_parallelism))
+    file << std::format(R"({{"program":"KTPlace {}","threads":{},"design":)", version, threads)
          << std::quoted(design) << R"(,"stages":[)";
     std::string_view separator = "\n";
     for (const CommittedStage &entry : stages) {
@@ -258,6 +257,8 @@ private:
     const AlgorithmEntry *detailedPlacer = nullptr;
     std::vector<CommittedStage> committed;
     std::string_view runningStage;
+    std::optional<tbb::global_control> threadLimit;
+    std::size_t threads = 0;
     bool hasNewFences = false;
     bool stepsRun = false;
     bool placementWritten = false;
@@ -271,6 +272,7 @@ private:
     void runLegalization();
     void runDetailedPlacement();
     void chooseAlgorithms();
+    void limitThreads();
     void runStage(std::string_view name, const std::function<void()> &work);
     void run(const AlgorithmEntry &algorithm, std::string_view heading, Placer place);
     void placeClusters(const ClusterOptions &clusterOptions);
@@ -421,7 +423,7 @@ void FlowMgr::Impl::finish() {
     if (!committed.empty()) {
         ktlog.beginStep("summary");
         TimerRegistry::getInstance().report();
-        writeTimerFile(options.getTimerFile(), getDesignName(loadedDesign), committed);
+        writeTimerFile(options.getTimerFile(), getDesignName(loadedDesign), threads, committed);
         reportSummary(committed);
     }
 }
@@ -619,8 +621,22 @@ void FlowMgr::Impl::placeClusters(const ClusterOptions &clusterOptions) {
     db->setSolution(cells);
 }
 
+void FlowMgr::Impl::limitThreads() {
+    const auto usable = static_cast<std::size_t>(tbb::info::default_concurrency());
+    const std::size_t asked =
+        options.threads > 0 ? options.threads : loadOptions<FlowOptions>().threads;
+    const std::size_t limit = asked > 0 ? std::min(asked, usable) : usable;
+    if (limit != threads) {
+        threads = limit;
+        threadLimit.reset();
+        threadLimit.emplace(tbb::global_control::max_allowed_parallelism, threads);
+        ktlog.echo("using {} of {} threads", threads, usable);
+    }
+}
+
 void FlowMgr::Impl::runStage(std::string_view name, const std::function<void()> &work) {
     showNewFences();
+    limitThreads();
     runningStage = name;
     const Stopwatch stopwatch;
     {

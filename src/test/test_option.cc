@@ -167,6 +167,16 @@ BOOST_AUTO_TEST_CASE(every_flag_is_accepted_in_both_its_short_and_long_form) {
     }
 }
 
+BOOST_AUTO_TEST_CASE(the_number_of_threads_is_automatic_unless_it_is_given) {
+    BOOST_TEST(parse({"ktplace", design}).threads == 0U);
+    BOOST_TEST(parse({"ktplace", design, "-j", "3"}).threads == 3U);
+    BOOST_TEST(parse({"ktplace", design, "-j3"}).threads == 3U);
+    BOOST_TEST(parse({"ktplace", design, "--threads", "3"}).threads == 3U);
+    for (const char *wrong : {"0", "-1", "3x", "many"}) {
+        BOOST_CHECK_THROW(parse({"ktplace", design, "-j", wrong}), std::runtime_error);
+    }
+}
+
 BOOST_AUTO_TEST_CASE(a_flag_at_the_end_without_a_value_is_rejected) {
     for (const char *flag : {"-w", "--work-dir", "-tcl", "--tcl"}) {
         BOOST_TEST_CONTEXT(flag) {

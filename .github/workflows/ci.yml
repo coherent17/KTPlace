@@ -108,11 +108,11 @@ jobs:
           name: program
           path: build/bin/ktplace
 
-      - name: Second runs write the same files
+      - name: Second runs with three threads write the same files
         if: github.event_name != 'pull_request'
         run: |
-          build/bin/ktplace benchmark/bookshelf/ICCAD04/ibm01 -w again/ibm01
-          build/bin/ktplace benchmark/bookshelf/ISPD_2005/adaptec1 -w again/adaptec1
+          build/bin/ktplace benchmark/bookshelf/ICCAD04/ibm01 -w again/ibm01 -j 3
+          build/bin/ktplace benchmark/bookshelf/ISPD_2005/adaptec1 -w again/adaptec1 -j 3
           cmp out/ibm01/placed.pl again/ibm01/placed.pl
           cmp out/adaptec1/placed.pl again/adaptec1/placed.pl
           diff -r out/ibm01/plots again/ibm01/plots

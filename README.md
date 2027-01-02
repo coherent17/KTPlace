@@ -94,6 +94,7 @@ ktplace <input_dir> [options]
 | --- | --- |
 | `-w, --work-dir <dir>` | where everything is written (default: the current directory) |
 | `-tcl, --tcl <file>` | a Tcl script that sets options, or is the run itself |
+| `-j, --threads <n>` | how many threads to use (default: all the machine has) |
 | `--shell` | interactive Tcl shell |
 | `--gui` | the window (needs `make GUI=1`) |
 | `-v, --verbose` | show the trace log too |
@@ -195,6 +196,7 @@ useful ones:
 | `flow` | `legalizer` | `abacus`, `tetris`, `ripplelg` (`abacus`) |
 | `flow` | `detailed_placer` | `fastdp`, `abcdplace` (`fastdp`) |
 | `flow` | `macro_rows` | movable cells of more rows than this are macros (`3`) |
+| `flow` | `threads` | how many threads to use from the next step on, unless `-j` says it; `0` is all the machine has (`0`) |
 | `cluster` | `algorithm` | `louvain` or `leiden` places clusters of connected cells first (`none`) |
 | `eplace` | `overflow` | stop when this share of the cell area is in overfull bins; less is slower (`0.07`) |
 | `eplace` | `density` | how full a bin may be (`0.97`) |
