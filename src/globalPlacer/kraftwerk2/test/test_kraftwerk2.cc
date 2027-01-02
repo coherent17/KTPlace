@@ -109,6 +109,20 @@ BOOST_AUTO_TEST_CASE(a_clump_is_spread_until_little_overlap_is_left) {
     }
 }
 
+BOOST_AUTO_TEST_CASE(a_fixed_block_far_away_does_not_attract_the_cells) {
+    ktDM db;
+    makeMesh(db);
+    const double hpwlWithoutBlock = db.getHpwl(kraftwerk2::runKraftwerk2(db, {}));
+    const std::size_t block = db.addCell("block", 20.0, 20.0);
+    db.setCellPosition(block, Point(78.0, 78.0));
+    db.setCellFixed(block, true);
+    BOOST_TEST(db.getHpwl(kraftwerk2::runKraftwerk2(db, {})) == hpwlWithoutBlock);
+
+    Kraftwerk2Options asInThePaper;
+    asInThePaper.spaceAroundFixed = true;
+    BOOST_TEST(db.getHpwl(kraftwerk2::runKraftwerk2(db, asInThePaper)) != hpwlWithoutBlock);
+}
+
 BOOST_AUTO_TEST_CASE(placement_is_deterministic) {
     ktDM db;
     makeMesh(db);

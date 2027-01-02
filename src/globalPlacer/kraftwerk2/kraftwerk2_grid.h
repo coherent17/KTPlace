@@ -38,6 +38,17 @@ struct BinGrid {
         return std::min(count - 1, static_cast<std::size_t>(std::max(0.0, (v - origin) / size)));
     }
 
+    void visitNeighbours(std::size_t bin, auto &&visit) const {
+        const std::size_t column = bin % nx;
+        const std::size_t row = bin / nx;
+        for (std::size_t j = row > 0 ? row - 1 : 0; j <= std::min(ny - 1, row + 1); ++j) {
+            for (std::size_t i = column > 0 ? column - 1 : 0; i <= std::min(nx - 1, column + 1);
+                 ++i) {
+                visit(j * nx + i);
+            }
+        }
+    }
+
     template <typename Add>
     void rasterizeRow(const BBox &clipped, std::size_t j, Add add) const {
         const double by0 = region.lowerLeft.y + static_cast<double>(j) * binHeight;
