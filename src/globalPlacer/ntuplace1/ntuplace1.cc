@@ -1,15 +1,15 @@
 #include "globalPlacer/ntuplace1/ntuplace1.h"
 
 #include "datamodel/kt_constraintMgr.h"
-#include "datamodel/kt_die.h"
 #include "datamodel/kt_dm.h"
 #include "datamodel/kt_graph.h"
 #include "datamodel/kt_rows.h"
 #include "datamodel/kt_solution.h"
 #include "geometry/kt_geometry.h"
 #include "globalPlacer/ntuplace1/ntuplace1_options.h"
+#include "solver/bipartition/kt_bipartition.h"
 #include "util/kt_log.h"
-#include "util/kt_reportTable.h"
+#include "util/kt_parallel.h"
 
 #include <algorithm>
 #include <array>
@@ -17,725 +17,428 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <functional>
 #include <limits>
-#include <numeric>
-#include <queue>
+#include <oneapi/tbb/enumerable_thread_specific.h>
+#include <span>
 #include <utility>
 #include <vector>
 
 namespace ktplace::ntuplace1 {
 
-struct HyperNet {
-    std::vector<std::uint32_t> cells;
-    BBox fixedPinBox = BBox::getEmpty();
-    std::size_t fixedPins = 0;
-};
+using solver::Side;
 
 namespace {
 
-constexpr std::uint32_t noIndex = 0xFFFFFFFFu;
+constexpr double eps = 1e-6;
+constexpr double lookAheadStep = 0.05;
+constexpr int bisectionSteps = 40;
+constexpr std::uint32_t none = std::numeric_limits<std::uint32_t>::max();
+constexpr double infinity = std::numeric_limits<double>::infinity();
 
-struct RatioRegion {
-    BBox box;
+struct ChipPart {
+    BBox box = BBox::getEmpty();
+    double freeArea = 0.0;
     std::vector<std::uint32_t> cells;
-    std::size_t depth = 0;
-};
+    double cellArea = 0.0;
+    bool holdsCells = true;
 
-double getOverlap(const BBox &a, const BBox &b) {
-    const BBox overlap = a.getIntersection(b);
-    const double w = overlap.getWidth();
-    const double h = overlap.getHeight();
-    return (w > 0.0 && h > 0.0) ? w * h : 0.0;
-}
-
-constexpr int maxPasses = 8;
-constexpr std::uint8_t anchoredBothSides = 3;
-constexpr double balanceSlack = 0.02;
-
-struct Stats {
-    std::size_t numMovable = 0;
-    std::size_t numFixed = 0;
-    std::size_t nets = 0;
-    std::size_t cuts = 0;
-    std::size_t ratioRetries = 0;
-    std::size_t maxDepth = 0;
-    std::size_t minLeafCells = 0;
-    double hpwlFinal = 0.0;
-    double retriesPerCut = 0.0;
-    std::size_t fenceRegions = 0;
-    std::size_t fenceViolations = 0;
-};
-
-void report(const Stats &r) {
-    ReportTable t("NTUplace1 solver results");
-    t.setHeaders({"metric", "value"});
-    t.addRow({"movable cells", std::format("{}", r.numMovable)});
-    t.addRow({"fixed blocks", std::format("{}", r.numFixed)});
-    t.addRow({"hypergraph nets", std::format("{}", r.nets)});
-    t.addRow({"cuts accepted", std::format("{}", r.cuts)});
-    t.addRow({"look-ahead retries", std::format("{}", r.ratioRetries)});
-    t.addRow({"retries per cut", std::format("{:.3}", r.retriesPerCut)});
-    t.addRow({"recursion depth reached", std::format("{}", r.maxDepth)});
-    t.addRow({"smallest leaf", std::format("{}", r.minLeafCells)});
-    t.addRow({"HPWL estimate (pre-legalization)", std::format("{:.6}", r.hpwlFinal)});
-    if (r.fenceRegions > 0) {
-        t.addRow({"fence regions", std::format("{}", r.fenceRegions)});
-        t.addRow({"cells outside their fence", std::format("{}", r.fenceViolations)});
+    void addCell(std::uint32_t cell, double area) {
+        cells.push_back(cell);
+        cellArea += area;
     }
-    t.emit();
+};
+
+using Halves = std::array<ChipPart, 2>;
+
+struct Cut {
+    Halves halves;
+    std::vector<Side> sides = {};
+    std::size_t numRetries = 0;
+};
+
+struct NetCost {
+    double cost = 0.0;
+    Side side = Side::Either;
+};
+
+Interval getSpan(const BBox &box, bool isVertical) {
+    return isVertical ? box.getX() : box.getY();
 }
+
+std::array<BBox, 2> getBoxesBeside(const BBox &box, bool isVertical, double position) {
+    std::array boxes{box, box};
+    (isVertical ? boxes[0].upperRight.x : boxes[0].upperRight.y) = position;
+    (isVertical ? boxes[1].lowerLeft.x : boxes[1].lowerLeft.y) = position;
+    return boxes;
+}
+
+bool isFirstFuller(const Halves &halves) {
+    return halves[0].cellArea * halves[1].freeArea > halves[1].cellArea * halves[0].freeArea;
+}
+
+NetCost getCostOfCutting(const Interval &outside, double center0, double center1) {
+    const auto getLengthWith = [&outside](double start, double end) {
+        return std::max(outside.end, end) - std::min(outside.start, start);
+    };
+    const double at0 = getLengthWith(center0, center0);
+    const double at1 = getLengthWith(center1, center1);
+    if (outside.start > outside.end || at0 == at1) {
+        return {.cost = getLengthWith(center0, center1) - std::max(0.0, at0)};
+    }
+    return {.cost = std::abs(at1 - at0), .side = at0 < at1 ? Side::First : Side::Second};
+}
+
+class RoomOfRows {
+public:
+    explicit RoomOfRows(std::span<const double> lengths) {
+        while (numLeaves < lengths.size()) {
+            numLeaves *= 2;
+        }
+        longest.assign(2 * numLeaves, -1.0);
+        std::ranges::copy(lengths, longest.begin() + static_cast<std::ptrdiff_t>(numLeaves));
+        for (std::size_t i = numLeaves; --i > 0;) {
+            longest[i] = std::max(longest[2 * i], longest[2 * i + 1]);
+        }
+    }
+
+    bool takeFirstFit(double width) {
+        if (longest[1] < width) {
+            return false;
+        }
+        std::size_t i = 1;
+        while (i < numLeaves) {
+            i = longest[2 * i] >= width ? 2 * i : 2 * i + 1;
+        }
+        longest[i] -= width;
+        while ((i /= 2) > 0) {
+            longest[i] = std::max(longest[2 * i], longest[2 * i + 1]);
+        }
+        return true;
+    }
+
+private:
+    std::size_t numLeaves = 1;
+    std::vector<double> longest;
+};
 
 }  // namespace
 
 class RatioPlacer {
 public:
-    RatioPlacer(const ktDM &database, const ProgressHooks &callbacks)
-        : db(database), hooks(callbacks) {}
+    RatioPlacer(const ktDM &database, const Ntuplace1Options &options,
+                const ProgressHooks &callbacks);
 
-    Stats place(const Ntuplace1Options &params);
+    void place();
 
     [[nodiscard]] const Solution &getSolution() const {
         return solution;
     }
 
 private:
-    void build();
-    void collectHyperNets();
-    void collectRows();
-    [[nodiscard]] double getCellArea(std::uint32_t i) const {
-        return graph.getCell(movable[i]).getArea();
-    }
-    void copyCentres();
-    double getFreeAreaIn(const BBox &area) const;
-    double getMovableArea(const std::vector<std::uint32_t> &) const;
-    void divide(RatioRegion r);
-    [[nodiscard]] int getForcedSide(int region, const RatioRegion &r0, const RatioRegion &r1) const;
-    std::size_t applyFences();
-    struct CutLine {
-        bool isVertical = false;
-        double position = 0.0;
-    };
-    class Bipartition;
-    [[nodiscard]] std::vector<std::int8_t> getForcedSides(const std::vector<std::uint32_t> &cells,
-                                                          const RatioRegion &r0,
-                                                          const RatioRegion &r1) const;
-    std::size_t splitCells(const std::vector<std::uint32_t> &cells, const CutLine &cutLine,
-                           double free0, double free1, RatioRegion &r0, RatioRegion &r1);
-    void placeLeaf(const RatioRegion &r);
-    void setRegionCentre(const RatioRegion &r);
+    template <typename Visit>
+    void visitFreeSpace(const BBox &box, Visit visit) const;
+    [[nodiscard]] ChipPart getEmptyPart(const BBox &box) const;
+    [[nodiscard]] double getCutPosition(const ChipPart &part, bool isVertical) const;
+    [[nodiscard]] Cut getCut(const ChipPart &part);
+    void divideCells(const ChipPart &part, bool isVertical, Cut &cut);
+    [[nodiscard]] std::vector<Side> getSidesOfFences(const Halves &halves) const;
+    [[nodiscard]] solver::Hypergraph getNetsOf(const ChipPart &part, bool isVertical,
+                                               const Halves &halves);
+    [[nodiscard]] bool canHoldCells(const ChipPart &part) const;
+    void moveToCenter(const ChipPart &part);
+    void moveIntoChip(const BBox &chip);
 
     const ktDM &db;
+    const Ntuplace1Options &opts;
     const ProgressHooks &hooks;
     const Graph &graph = db.getGraph();
-    const std::vector<std::size_t> movable = db.getMovableCells();
-    const std::vector<BBox> fixedRects = db.getFixedCellAndIoPinBoxes();
-    const ConstraintMgr &fences = db.getConstraints();
+    const PinsByCell pinsByCell{graph};
+    SiteGrid rowGrid;
+    std::vector<BBox> freePieces;
     Solution solution = db.getSolution();
-    std::vector<HyperNet> hyperNets;
-    std::vector<std::vector<std::uint32_t>> cellNets;
-    std::vector<BBox> rowRects;
-    BBox rowBox = BBox::getEmpty();
-    double maxRowH = 0.0;
-    std::vector<double> posX, posY;
-    Ntuplace1Options opts;
-    Stats result;
-
-    std::uint32_t gen = 0;
-    std::vector<std::uint32_t> localGen, localOf;
-    std::vector<std::uint32_t> netGen;
-    std::vector<std::uint8_t> anchor;
-    std::vector<std::array<std::uint32_t, 2>> sideCount;
-    std::vector<std::uint32_t> regionNets;
+    std::vector<std::uint32_t> partOf;
+    std::vector<std::uint32_t> indexInPart;
+    tbb::enumerable_thread_specific<std::vector<bool>> visitedNets{graph.getNumNets()};
 };
 
-void RatioPlacer::collectHyperNets() {
-    std::vector<std::uint32_t> indexOf(graph.getNumCells(), noIndex);
-    for (std::uint32_t i = 0; i < movable.size(); ++i) {
-        indexOf[movable[i]] = i;
+RatioPlacer::RatioPlacer(const ktDM &database, const Ntuplace1Options &options,
+                         const ProgressHooks &callbacks)
+    : db(database),
+      opts(options),
+      hooks(callbacks),
+      partOf(graph.getNumCells(), none),
+      indexInPart(graph.getNumCells(), none) {
+    const std::vector<BBox> obstacles = db.getFixedCellAndIoPinBoxes();
+    const std::vector<Row> rows = db.getFencedRows();
+    if (!rows.empty()) {
+        rowGrid = {.origin = rows.front().coordinate, .pitch = db.getRowHeight()};
     }
-    cellNets.assign(movable.size(), {});
-    for (std::size_t n = 0; n < graph.getNumNets(); ++n) {
-        const auto id = static_cast<std::uint32_t>(hyperNets.size());
-        HyperNet net;
-        for (const Pin &pin : graph.getNetPins(n)) {
-            if (const std::uint32_t i = indexOf[pin.cellId]; i == noIndex) {
-                net.fixedPinBox.extend(solution.x[pin.cellId] + pin.offset.x,
-                                       solution.y[pin.cellId] + pin.offset.y);
-                ++net.fixedPins;
-            } else if (cellNets[i].empty() || cellNets[i].back() != id) {
-                cellNets[i].push_back(id);
-                net.cells.push_back(i);
-            }
-        }
-        if (!net.cells.empty() && net.cells.size() + net.fixedPins >= 2) {
-            hyperNets.push_back(std::move(net));
-            continue;
-        }
-        for (const std::uint32_t i : net.cells) {
-            cellNets[i].pop_back();
+    for (const Row &row : rows) {
+        for (const Subrow &piece : getFreeSubrows(row, obstacles, eps)) {
+            freePieces.push_back(
+                BBox::of(piece.x.start, row.coordinate, piece.x.getLength(), row.height));
         }
     }
 }
 
-void RatioPlacer::collectRows() {
-    for (const RowInfo &row : db.getRows()) {
-        for (const SubrowInfo &subrow : row.subrows) {
-            const BBox rect(Point(subrow.getXlo(), row.coordinate),
-                            Point(subrow.getXhi(row.getPitch()), row.coordinate + row.height));
-            if (rect.getWidth() > 0.0) {
-                rowRects.push_back(rect);
-                rowBox.extend(rect);
-                maxRowH = std::max(maxRowH, rect.getHeight());
-            }
+template <typename Visit>
+void RatioPlacer::visitFreeSpace(const BBox &box, Visit visit) const {
+    auto piece = std::ranges::lower_bound(freePieces, box.lowerLeft.y - rowGrid.pitch - eps, {},
+                                          [](const BBox &free) {
+                                              return free.lowerLeft.y;
+                                          });
+    for (; piece != freePieces.end() && piece->lowerLeft.y < box.upperRight.y; ++piece) {
+        const BBox overlap = piece->getIntersection(box);
+        if (overlap.getWidth() > 0.0 && overlap.getHeight() > 0.0) {
+            visit(*piece, overlap);
         }
     }
-    if (rowRects.empty()) {
-        rowBox = db.getPlacementDieBox();
+}
+
+ChipPart RatioPlacer::getEmptyPart(const BBox &box) const {
+    ChipPart part;
+    visitFreeSpace(box, [&part](const BBox &, const BBox &overlap) {
+        part.freeArea += overlap.getArea();
+        part.box.extend(overlap);
+    });
+    return part;
+}
+
+double RatioPlacer::getCutPosition(const ChipPart &part, bool isVertical) const {
+    const double leastArea = 0.5 * std::min(part.cellArea, part.freeArea);
+    const auto isLargeEnough = [&](std::size_t half, double position) {
+        return getEmptyPart(getBoxesBeside(part.box, isVertical, position)[half]).freeArea >=
+               leastArea;
+    };
+    const Interval span = getSpan(part.box, isVertical);
+    const double center = span.getCenter();
+    const std::size_t smaller = isLargeEnough(0, center) ? 1 : 0;
+    if (isLargeEnough(smaller, center)) {
+        return center;
     }
-    std::ranges::stable_sort(rowRects, {}, [](const BBox &rect) {
-        return rect.lowerLeft.y;
+    Interval search(center, smaller == 0 ? span.end : span.start);
+    for (int step = 0; step < bisectionSteps; ++step) {
+        const double middle = search.getCenter();
+        (isLargeEnough(smaller, middle) ? search.end : search.start) = middle;
+    }
+    return isLargeEnough(1 - smaller, search.end) ? search.end : center;
+}
+
+Cut RatioPlacer::getCut(const ChipPart &part) {
+    const double rowHeight = rowGrid.pitch;
+    const bool isVertical =
+        part.box.getWidth() >= part.box.getHeight() || part.box.getHeight() < 1.5 * rowHeight;
+    const Interval span = getSpan(part.box, isVertical);
+    const auto getHalvesAt = [&](double position) {
+        if (!isVertical) {
+            position = std::clamp(rowGrid.getNearestSite(position), span.start + rowHeight,
+                                  span.end - rowHeight);
+        }
+        const auto [first, second] = getBoxesBeside(part.box, isVertical, position);
+        return Halves{getEmptyPart(first), getEmptyPart(second)};
+    };
+    double position = getCutPosition(part, isVertical);
+    Cut cut{.halves = getHalvesAt(position)};
+    divideCells(part, isVertical, cut);
+
+    const double step = std::max(lookAheadStep * span.getLength(), isVertical ? 0.0 : rowHeight);
+    const Interval reach(span.start + 0.5 * step, span.end - 0.5 * step);
+    const bool isFirstTooSmall = isFirstFuller(cut.halves);
+    const auto isWorthMoving = [&] {
+        return part.holdsCells && !(cut.halves[0].holdsCells && cut.halves[1].holdsCells) &&
+               isFirstFuller(cut.halves) == isFirstTooSmall && cut.numRetries < opts.maxRetries;
+    };
+    while (isWorthMoving() && reach.contains(position += isFirstTooSmall ? step : -step)) {
+        Halves halves = getHalvesAt(position);
+        if (halves[0].box != cut.halves[0].box || halves[1].box != cut.halves[1].box) {
+            cut.halves = std::move(halves);
+            ++cut.numRetries;
+            divideCells(part, isVertical, cut);
+        }
+    }
+    return cut;
+}
+
+void RatioPlacer::divideCells(const ChipPart &part, bool isVertical, Cut &cut) {
+    auto &[first, second] = cut.halves;
+    if (first.freeArea == 0.0 || second.freeArea == 0.0) {
+        cut.sides.assign(part.cells.size(), first.freeArea > 0.0 ? Side::First : Side::Second);
+    } else {
+        const double fullness = std::max(1.0, part.cellArea / part.freeArea);
+        cut.sides = solver::getCheapestBipartition(
+            getNetsOf(part, isVertical, cut.halves),
+            Interval(std::max(0.0, part.cellArea - fullness * second.freeArea),
+                     std::min(part.cellArea, fullness * first.freeArea)),
+            cut.sides);
+    }
+    for (std::size_t i = 0; i < part.cells.size(); ++i) {
+        (cut.sides[i] == Side::First ? first : second)
+            .addCell(part.cells[i], graph.getCell(part.cells[i]).getArea());
+    }
+    for (ChipPart &half : cut.halves) {
+        half.holdsCells = part.holdsCells && canHoldCells(half);
+    }
+}
+
+std::vector<Side> RatioPlacer::getSidesOfFences(const Halves &halves) const {
+    std::vector<Side> sides;
+    for (const Region &region : db.getConstraints().getRegions()) {
+        const auto reaches = [&region](const BBox &box) {
+            return std::ranges::any_of(region.rects, [&box](const BBox &rect) {
+                return rect.isOverlapping(box);
+            });
+        };
+        const bool reachesFirst = reaches(halves[0].box);
+        sides.push_back(reachesFirst == reaches(halves[1].box) ? Side::Either
+                        : reachesFirst                         ? Side::First
+                                                               : Side::Second);
+    }
+    return sides;
+}
+
+solver::Hypergraph RatioPlacer::getNetsOf(const ChipPart &part, bool isVertical,
+                                          const Halves &halves) {
+    solver::Hypergraph nets;
+    const std::vector<Side> sidesOfFences = getSidesOfFences(halves);
+    for (const std::uint32_t cell : part.cells) {
+        const Vertex &vertex = graph.getCell(cell);
+        nets.addNode(vertex.getArea(),
+                     vertex.regionId == noRegion ? Side::Either : sidesOfFences[vertex.regionId]);
+    }
+    const double center0 = getSpan(halves[0].box, isVertical).getCenter();
+    const double center1 = getSpan(halves[1].box, isVertical).getCenter();
+    const std::uint32_t id = partOf[part.cells.front()];
+    std::vector<bool> &isVisited = visitedNets.local();
+    std::vector<std::size_t> visited;
+    std::vector<std::uint32_t> ends;
+    std::vector<std::size_t> lastNet(part.cells.size(), graph.getNumNets());
+    for (const std::uint32_t cell : part.cells) {
+        for (const std::uint32_t pinOfCell : pinsByCell.getPinIds(cell)) {
+            const std::size_t net = graph.getPin(pinOfCell).netId;
+            if (isVisited[net]) {
+                continue;
+            }
+            isVisited[net] = true;
+            visited.push_back(net);
+            ends.clear();
+            BBox outside = BBox::getEmpty();
+            for (const Pin &pin : graph.getNetPins(net)) {
+                if (partOf[pin.cellId] != id) {
+                    outside.extend(solution.x[pin.cellId] + pin.offset.x,
+                                   solution.y[pin.cellId] + pin.offset.y);
+                } else if (const std::uint32_t node = indexInPart[pin.cellId];
+                           std::exchange(lastNet[node], net) != net) {
+                    ends.push_back(node);
+                }
+            }
+            const auto [cost, side] =
+                getCostOfCutting(getSpan(outside, isVertical), center0, center1);
+            nets.addEdge(ends, cost, side);
+        }
+    }
+    for (const std::size_t net : visited) {
+        isVisited[net] = false;
+    }
+    return nets;
+}
+
+bool RatioPlacer::canHoldCells(const ChipPart &part) const {
+    std::vector<double> lengths;
+    visitFreeSpace(part.box, [&](const BBox &piece, const BBox &overlap) {
+        const double middle = piece.getCenter().y;
+        if (middle >= part.box.lowerLeft.y && middle < part.box.upperRight.y) {
+            lengths.push_back(overlap.getWidth());
+        }
+    });
+    std::vector<double> widths;
+    for (const std::uint32_t cell : part.cells) {
+        const Vertex &vertex = graph.getCell(cell);
+        widths.insert(widths.end(), getRowSpan(vertex.height, rowGrid.pitch), vertex.width);
+    }
+    std::ranges::sort(widths, std::greater{});
+    RoomOfRows room(lengths);
+    return std::ranges::all_of(widths, [&room](double width) {
+        return room.takeFirstFit(width);
     });
 }
 
-void RatioPlacer::build() {
-    collectHyperNets();
-    collectRows();
-    result.numMovable = movable.size();
-    result.numFixed = fixedRects.size();
-    result.nets = hyperNets.size();
-
-    localGen.assign(movable.size(), 0);
-    localOf.assign(movable.size(), 0);
-    netGen.assign(hyperNets.size(), 0);
-    anchor.assign(hyperNets.size(), 0);
-    sideCount.assign(hyperNets.size(), {0, 0});
-    gen = 0;
-
-    posX.assign(movable.size(), rowBox.getCenter().x);
-    posY.assign(movable.size(), rowBox.getCenter().y);
+void RatioPlacer::moveToCenter(const ChipPart &part) {
+    const Point center = part.box.getCenter();
+    for (const std::uint32_t cell : part.cells) {
+        solution.x[cell] = center.x - 0.5 * graph.getCell(cell).width;
+        solution.y[cell] = center.y - 0.5 * graph.getCell(cell).height;
+        partOf[cell] = none;
+    }
 }
 
-double RatioPlacer::getFreeAreaIn(const BBox &area) const {
-    if (rowRects.empty()) {
-        return std::max(0.0, area.getArea());
-    }
-    double rows = 0.0;
-    auto it =
-        std::ranges::lower_bound(rowRects, area.lowerLeft.y - maxRowH, {}, [](const BBox &row) {
-            return row.lowerLeft.y;
-        });
-    for (; it != rowRects.end() && it->lowerLeft.y < area.upperRight.y; ++it) {
-        rows += getOverlap(*it, area);
-    }
-    const BBox clipped = area.getIntersection(rowBox);
-    double fixed = 0.0;
-    if (clipped.upperRight.x > clipped.lowerLeft.x && clipped.upperRight.y > clipped.lowerLeft.y) {
-        for (const BBox &f : fixedRects) {
-            fixed += getOverlap(f, clipped);
+void RatioPlacer::moveIntoChip(const BBox &chip) {
+    const ConstraintMgr &fences = db.getConstraints();
+    for (const std::size_t cell : db.getMovableCells()) {
+        const Vertex &vertex = graph.getCell(cell);
+        Point position(std::max(chip.lowerLeft.x,
+                                std::min(solution.x[cell], chip.upperRight.x - vertex.width)),
+                       std::max(chip.lowerLeft.y,
+                                std::min(solution.y[cell], chip.upperRight.y - vertex.height)));
+        if (vertex.regionId != noRegion) {
+            fences.clampToRegion(vertex.regionId, position);
+        } else {
+            fences.pushOutOfRegions(position, chip);
         }
+        solution.x[cell] = position.x;
+        solution.y[cell] = position.y;
     }
-    return std::max(0.0, rows - fixed);
 }
 
-double RatioPlacer::getMovableArea(const std::vector<std::uint32_t> &cells) const {
-    double a = 0.0;
-    for (const std::uint32_t c : cells) {
-        a += getCellArea(c);
+void RatioPlacer::place() {
+    ChipPart chip = getEmptyPart(BBox(Point(-infinity, -infinity), Point(infinity, infinity)));
+    for (const std::size_t cell : db.getMovableCells()) {
+        chip.addCell(static_cast<std::uint32_t>(cell), graph.getCell(cell).getArea());
     }
-    return a;
-}
-
-class RatioPlacer::Bipartition {
-public:
-    Bipartition(RatioPlacer &owner, const std::vector<std::uint32_t> &regionCells,
-                const CutLine &cutLine, double targetArea, double areaTolerance,
-                const std::vector<std::int8_t> &forcedSides);
-
-    void run();
-    [[nodiscard]] std::size_t getNumCutNets();
-    [[nodiscard]] const std::vector<std::uint8_t> &getSides() const {
-        return side;
+    if (chip.cells.empty() || freePieces.empty()) {
+        return;
     }
-
-private:
-    using GainAndCell = std::pair<int, std::uint32_t>;
-
-    void collectNets(const CutLine &cutLine);
-    [[nodiscard]] std::uint8_t getAnchor(const HyperNet &net, const CutLine &cutLine) const;
-    void assignFirstSides();
-    void countSides();
-    void startPass();
-    bool runPass();
-    [[nodiscard]] int pickSide();
-    void move(std::uint32_t i);
-    void updateNeighbourGains(std::uint32_t net);
-    void undoMovesAfter(std::size_t numKept);
-
-    [[nodiscard]] double getArea(std::uint32_t i) const {
-        return placer.getCellArea(cells[i]);
-    }
-    [[nodiscard]] const std::vector<std::uint32_t> &getNets(std::uint32_t i) const {
-        return placer.cellNets[cells[i]];
-    }
-    [[nodiscard]] bool isForced(std::uint32_t i) const {
-        return !forced.empty() && forced[i] >= 0;
-    }
-    [[nodiscard]] double getDeviation(double area) const {
-        return std::fabs(area - target);
-    }
-    [[nodiscard]] double getAreaAfterFlip(std::uint32_t i) const {
-        return side[i] == 0 ? area0 - getArea(i) : area0 + getArea(i);
-    }
-    [[nodiscard]] int getGain(std::uint32_t i) const;
-
-    RatioPlacer &placer;
-    const std::vector<std::uint32_t> &cells;
-    const std::vector<std::int8_t> &forced;
-    double target;
-    double tolerance;
-    double area0 = 0.0;
-    std::vector<std::uint8_t> side;
-    std::vector<int> gain;
-    std::vector<char> locked;
-    std::vector<std::uint32_t> moves;
-    std::array<std::priority_queue<GainAndCell>, 2> heaps;
-};
-
-RatioPlacer::Bipartition::Bipartition(RatioPlacer &owner,
-                                      const std::vector<std::uint32_t> &regionCells,
-                                      const CutLine &cutLine, double targetArea,
-                                      double areaTolerance,
-                                      const std::vector<std::int8_t> &forcedSides)
-    : placer(owner),
-      cells(regionCells),
-      forced(forcedSides),
-      target(targetArea),
-      tolerance(areaTolerance),
-      side(regionCells.size(), 0),
-      gain(regionCells.size(), 0),
-      locked(regionCells.size(), 0) {
-    moves.reserve(cells.size());
-    collectNets(cutLine);
-    assignFirstSides();
-}
-
-void RatioPlacer::Bipartition::collectNets(const CutLine &cutLine) {
-    ++placer.gen;
-    for (std::uint32_t i = 0; i < cells.size(); ++i) {
-        placer.localGen[cells[i]] = placer.gen;
-        placer.localOf[cells[i]] = i;
-    }
-    placer.regionNets.clear();
-    for (std::uint32_t i = 0; i < cells.size(); ++i) {
-        for (const std::uint32_t net : getNets(i)) {
-            if (placer.netGen[net] != placer.gen) {
-                placer.netGen[net] = placer.gen;
-                placer.regionNets.push_back(net);
-                placer.anchor[net] = getAnchor(placer.hyperNets[net], cutLine);
+    const BBox chipBox = chip.box;
+    moveToCenter(chip);
+    std::vector<ChipPart> parts{std::move(chip)};
+    std::size_t level = 0;
+    std::size_t numCuts = 0;
+    std::size_t numRetries = 0;
+    for (; !parts.empty() && level < opts.maxLevels; ++level) {
+        for (std::uint32_t p = 0; p < parts.size(); ++p) {
+            for (std::uint32_t i = 0; i < parts[p].cells.size(); ++i) {
+                partOf[parts[p].cells[i]] = p;
+                indexInPart[parts[p].cells[i]] = i;
             }
         }
-    }
-}
-
-std::uint8_t RatioPlacer::Bipartition::getAnchor(const HyperNet &net,
-                                                 const CutLine &cutLine) const {
-    std::uint8_t anchor = 0;
-    for (const std::uint32_t c : net.cells) {
-        if (placer.localGen[c] != placer.gen) {
-            const double p = cutLine.isVertical ? placer.posX[c] : placer.posY[c];
-            anchor |= (p < cutLine.position) ? 1 : (p > cutLine.position) ? 2 : 0;
+        std::vector<Cut> cuts(parts.size());
+        parallelFor(
+            parts.size(),
+            [&](std::size_t p) {
+                cuts[p] = getCut(parts[p]);
+            },
+            1);
+        numCuts += cuts.size();
+        parts.clear();
+        for (Cut &cut : cuts) {
+            numRetries += cut.numRetries;
+            for (ChipPart &half : cut.halves) {
+                moveToCenter(half);
+                if (half.cells.size() > opts.leafCells) {
+                    parts.push_back(std::move(half));
+                }
+            }
         }
+        hooks.showFrame(solution, {.note = std::format("Cuts of level {}", level + 1)});
     }
-    if (net.fixedPins > 0) {
-        const Interval span = cutLine.isVertical ? net.fixedPinBox.getX() : net.fixedPinBox.getY();
-        anchor |= (span.end < cutLine.position) ? 1 : (span.start > cutLine.position) ? 2 : 3;
-    }
-    return anchor;
-}
-
-void RatioPlacer::Bipartition::assignFirstSides() {
-    for (std::uint32_t i = 0; i < cells.size(); ++i) {
-        if (isForced(i) && forced[i] == 0) {
-            area0 += getArea(i);
-        }
-    }
-    for (std::uint32_t i = 0; i < cells.size(); ++i) {
-        if (isForced(i)) {
-            side[i] = static_cast<std::uint8_t>(forced[i]);
-        } else if (area0 + 0.5 * getArea(i) <= target) {
-            area0 += getArea(i);
-        } else {
-            side[i] = 1;
-        }
-    }
-}
-
-int RatioPlacer::Bipartition::getGain(std::uint32_t i) const {
-    const std::uint8_t from = side[i];
-    const std::uint8_t to = 1 - from;
-    int total = 0;
-    for (const std::uint32_t net : getNets(i)) {
-        if (placer.anchor[net] == anchoredBothSides) {
-            continue;
-        }
-        total += placer.sideCount[net][from] == 1 ? 1 : 0;
-        total -= placer.sideCount[net][to] == 0 ? 1 : 0;
-    }
-    return total;
-}
-
-void RatioPlacer::Bipartition::countSides() {
-    for (const std::uint32_t net : placer.regionNets) {
-        const std::uint8_t anchor = placer.anchor[net];
-        placer.sideCount[net] = {(anchor & 1) != 0 ? 1u : 0u, (anchor & 2) != 0 ? 1u : 0u};
-    }
-    for (std::uint32_t i = 0; i < cells.size(); ++i) {
-        for (const std::uint32_t net : getNets(i)) {
-            ++placer.sideCount[net][side[i]];
-        }
-    }
-}
-
-void RatioPlacer::Bipartition::startPass() {
-    countSides();
-    moves.clear();
-    heaps = {};
-    for (std::uint32_t i = 0; i < cells.size(); ++i) {
-        gain[i] = getGain(i);
-        locked[i] = isForced(i) ? 1 : 0;
-        if (locked[i] == 0) {
-            heaps[side[i]].emplace(gain[i], i);
-        }
-    }
-}
-
-int RatioPlacer::Bipartition::pickSide() {
-    int picked = -1;
-    int pickedGain = std::numeric_limits<int>::min();
-    for (int s = 0; s < 2; ++s) {
-        auto &heap = heaps[s];
-        const auto isStale = [&](const GainAndCell &entry) {
-            const auto [value, i] = entry;
-            return locked[i] != 0 || gain[i] != value || side[i] != s;
-        };
-        while (!heap.empty() && isStale(heap.top())) {
-            heap.pop();
-        }
-        if (heap.empty()) {
-            continue;
-        }
-        const auto [value, i] = heap.top();
-        const double deviation = getDeviation(getAreaAfterFlip(i));
-        const bool keepsBalance = deviation <= tolerance || deviation < getDeviation(area0);
-        if (keepsBalance && value > pickedGain) {
-            pickedGain = value;
-            picked = s;
-        }
-    }
-    return picked;
-}
-
-void RatioPlacer::Bipartition::updateNeighbourGains(std::uint32_t net) {
-    for (const std::uint32_t c : placer.hyperNets[net].cells) {
-        if (placer.localGen[c] != placer.gen) {
-            continue;
-        }
-        const std::uint32_t j = placer.localOf[c];
-        if (locked[j] != 0) {
-            continue;
-        }
-        if (const int updated = getGain(j); updated != gain[j]) {
-            gain[j] = updated;
-            heaps[side[j]].emplace(updated, j);
-        }
-    }
-}
-
-void RatioPlacer::Bipartition::move(std::uint32_t i) {
-    const std::uint8_t from = side[i];
-    const std::uint8_t to = 1 - from;
-    area0 = getAreaAfterFlip(i);
-    side[i] = to;
-    locked[i] = 1;
-    moves.push_back(i);
-    for (const std::uint32_t net : getNets(i)) {
-        if (placer.anchor[net] == anchoredBothSides) {
-            continue;
-        }
-        std::array<std::uint32_t, 2> &count = placer.sideCount[net];
-        const bool isCritical = count[to] <= 1 || count[from] <= 2;
-        --count[from];
-        ++count[to];
-        if (isCritical) {
-            updateNeighbourGains(net);
-        }
-    }
-}
-
-void RatioPlacer::Bipartition::undoMovesAfter(std::size_t numKept) {
-    for (; moves.size() > numKept; moves.pop_back()) {
-        const std::uint32_t i = moves.back();
-        area0 = getAreaAfterFlip(i);
-        side[i] = 1 - side[i];
-    }
-}
-
-bool RatioPlacer::Bipartition::runPass() {
-    startPass();
-    int totalGain = 0;
-    int bestGain = 0;
-    std::size_t numKept = 0;
-    double bestDeviation = getDeviation(area0);
-    for (int from = pickSide(); from >= 0; from = pickSide()) {
-        const auto [value, i] = heaps[from].top();
-        heaps[from].pop();
-        totalGain += value;
-        move(i);
-        const double deviation = getDeviation(area0);
-        if (deviation <= tolerance &&
-            (totalGain > bestGain || (totalGain == bestGain && deviation < bestDeviation))) {
-            bestGain = totalGain;
-            bestDeviation = deviation;
-            numKept = moves.size();
-        }
-    }
-    undoMovesAfter(numKept);
-    return numKept > 0;
-}
-
-void RatioPlacer::Bipartition::run() {
-    for (int pass = 0; pass < maxPasses && runPass(); ++pass) {
-    }
-}
-
-std::size_t RatioPlacer::Bipartition::getNumCutNets() {
-    countSides();
-    return static_cast<std::size_t>(
-        std::ranges::count_if(placer.regionNets, [&](std::uint32_t net) {
-            return placer.anchor[net] != anchoredBothSides && placer.sideCount[net][0] > 0 &&
-                   placer.sideCount[net][1] > 0;
-        }));
-}
-
-void RatioPlacer::setRegionCentre(const RatioRegion &r) {
-    const auto [cx, cy] = r.box.getCenter();
-    for (const std::uint32_t c : r.cells) {
-        posX[c] = cx;
-        posY[c] = cy;
-    }
-}
-
-void RatioPlacer::placeLeaf(const RatioRegion &r) {
-    const std::size_t k = r.cells.size();
-    if (k == 0) {
-        return;
-    }
-    const double w = std::max(r.box.getWidth(), 1e-9), h = std::max(r.box.getHeight(), 1e-9);
-    const std::size_t cols =
-        std::max<std::size_t>(1, static_cast<std::size_t>(std::ceil(std::sqrt(k * w / h))));
-    const std::size_t rowsN = (k + cols - 1) / cols;
-    for (std::size_t q = 0; q < k; ++q) {
-        const std::size_t cx = q % cols, cy = q / cols;
-        posX[r.cells[q]] =
-            r.box.lowerLeft.x + w * (static_cast<double>(cx) + 0.5) / static_cast<double>(cols);
-        posY[r.cells[q]] =
-            r.box.lowerLeft.y + h * (static_cast<double>(cy) + 0.5) / static_cast<double>(rowsN);
-    }
-}
-
-int RatioPlacer::getForcedSide(int region, const RatioRegion &r0, const RatioRegion &r1) const {
-    const Region *reg = fences.getRegion(region);
-    if (reg == nullptr) {
-        return -1;
-    }
-    const auto overlapArea = [&](const RatioRegion &b) {
-        double a = 0.0;
-        for (const BBox &rc : reg->rects) {
-            a += getOverlap(rc, b.box);
-        }
-        return a;
-    };
-    const double a0 = overlapArea(r0), a1 = overlapArea(r1);
-    if (a0 > 0.0 && a1 <= 0.0) {
-        return 0;
-    }
-    if (a1 > 0.0 && a0 <= 0.0) {
-        return 1;
-    }
-    return -1;
-}
-
-std::size_t RatioPlacer::applyFences() {
-    if (fences.getNumRegions() == 0) {
-        return 0;
-    }
-    std::size_t outside = 0;
-    for (const std::size_t c : movable) {
-        const int region = graph.getCell(c).regionId;
-        Point p = solution.getPosition(c);
-        if (region != noRegion) {
-            fences.clampToRegion(region, p);
-            outside += fences.contains(region, p) ? 0u : 1u;
-        } else {
-            (void)fences.pushOutOfRegions(p, rowBox);
-        }
-        solution.x[c] = p.x;
-        solution.y[c] = p.y;
-    }
-    return outside;
-}
-
-std::vector<std::int8_t> RatioPlacer::getForcedSides(const std::vector<std::uint32_t> &cells,
-                                                     const RatioRegion &r0,
-                                                     const RatioRegion &r1) const {
-    if (fences.getNumRegions() == 0) {
-        return {};
-    }
-    std::vector<std::int8_t> forced(cells.size(), -1);
-    for (std::size_t i = 0; i < cells.size(); ++i) {
-        const int region = graph.getCell(movable[cells[i]]).regionId;
-        if (region != noRegion) {
-            forced[i] = static_cast<std::int8_t>(getForcedSide(region, r0, r1));
-        }
-    }
-    return forced;
-}
-
-std::size_t RatioPlacer::splitCells(const std::vector<std::uint32_t> &cells, const CutLine &cutLine,
-                                    double free0, double free1, RatioRegion &r0, RatioRegion &r1) {
-    const double total = getMovableArea(cells);
-    const double target = total * free0 / (free0 + free1);
-    double maxCell = 0.0;
-    for (const std::uint32_t c : cells) {
-        maxCell = std::max(maxCell, getCellArea(c));
-    }
-    const std::vector<std::int8_t> forced = getForcedSides(cells, r0, r1);
-    double tolerance = std::max(balanceSlack * total, 2.0 * maxCell);
-    for (std::size_t attempt = 0;; ++attempt) {
-        Bipartition bipartition(*this, cells, cutLine, target, tolerance, forced);
-        bipartition.run();
-        r0.cells.clear();
-        r1.cells.clear();
-        for (std::size_t i = 0; i < cells.size(); ++i) {
-            (bipartition.getSides()[i] == 0 ? r0 : r1).cells.push_back(cells[i]);
-        }
-        const double area0 = getMovableArea(r0.cells);
-        const bool fits = (area0 <= free0 && total - area0 <= free1) || total > free0 + free1;
-        if (fits || attempt >= opts.maxRatioRetries || tolerance <= 2.0 * maxCell) {
-            return bipartition.getNumCutNets();
-        }
-        ++result.ratioRetries;
-        tolerance = std::max(0.5 * tolerance, 2.0 * maxCell);
-    }
-}
-
-void RatioPlacer::divide(RatioRegion r) {
-    result.maxDepth = std::max(result.maxDepth, r.depth);
-    if (r.cells.size() <= opts.targetLeafCells || r.depth >= opts.maxLevels) {
-        if (!r.cells.empty()) {
-            result.minLeafCells = (result.minLeafCells == 0)
-                                      ? r.cells.size()
-                                      : std::min(result.minLeafCells, r.cells.size());
-        }
-        placeLeaf(r);
-        return;
-    }
-
-    const double w = r.box.getWidth();
-    const double h = r.box.getHeight();
-    const bool isVertical = w >= h;
-    const CutLine cutLine{
-        .isVertical = isVertical,
-        .position = isVertical ? r.box.lowerLeft.x + 0.5 * w : r.box.lowerLeft.y + 0.5 * h};
-
-    RatioRegion r0{.box = r.box, .cells = {}, .depth = r.depth + 1};
-    RatioRegion r1 = r0;
-    (isVertical ? r0.box.upperRight.x : r0.box.upperRight.y) = cutLine.position;
-    (isVertical ? r1.box.lowerLeft.x : r1.box.lowerLeft.y) = cutLine.position;
-
-    const double free0 = getFreeAreaIn(r0.box);
-    const double free1 = getFreeAreaIn(r1.box);
-    if (free0 <= 0.0 && free1 <= 0.0) {
-        placeLeaf(r);
-        return;
-    }
-    if (free0 <= 0.0 || free1 <= 0.0) {
-        RatioRegion &keep = free0 > 0.0 ? r0 : r1;
-        keep.cells = std::move(r.cells);
-        setRegionCentre(keep);
-        divide(std::move(keep));
-        return;
-    }
-
-    const std::size_t numCutNets = splitCells(r.cells, cutLine, free0, free1, r0, r1);
-    ++result.cuts;
-    ktlog.trace("  ratio cut depth {}: {} cells -> {} / {} (target {:.1f}%), {} nets cut", r.depth,
-                r.cells.size(), r0.cells.size(), r1.cells.size(), 100.0 * free0 / (free0 + free1),
-                numCutNets);
-    setRegionCentre(r0);
-    setRegionCentre(r1);
-    if (hooks.onFrame && r.depth < opts.drawnCutLevels) {
-        copyCentres();
-        hooks.onFrame(solution, {.note = std::format("Ratio cut at level {}", r.depth + 1)});
-    }
-    divide(std::move(r0));
-    divide(std::move(r1));
-}
-
-void RatioPlacer::copyCentres() {
-    for (std::size_t i = 0; i < movable.size(); ++i) {
-        const double width = graph.getCell(movable[i]).width;
-        const double height = graph.getCell(movable[i]).height;
-        solution.x[movable[i]] =
-            std::clamp(posX[i] - 0.5 * width, rowBox.lowerLeft.x,
-                       std::max(rowBox.lowerLeft.x, rowBox.upperRight.x - width));
-        solution.y[movable[i]] =
-            std::clamp(posY[i] - 0.5 * height, rowBox.lowerLeft.y,
-                       std::max(rowBox.lowerLeft.y, rowBox.upperRight.y - height));
-    }
-}
-
-Stats RatioPlacer::place(const Ntuplace1Options &params) {
-    opts = params;
-    build();
-    if (movable.empty()) {
-        return result;
-    }
-    ktlog.trace("  ratio build: {} movable movable, {} fixed blocks, {} hypernets",
-                result.numMovable, result.numFixed, result.nets);
-
-    RatioRegion root;
-    root.box = rowBox;
-    root.cells.resize(movable.size());
-    std::iota(root.cells.begin(), root.cells.end(), 0u);
-    divide(std::move(root));
-
-    copyCentres();
-    result.fenceRegions = fences.getNumRegions();
-    result.fenceViolations = applyFences();
-    hooks.showFrame(solution, {.note = "Partitioned placement"});
-
-    double total = 0.0;
-    for (const HyperNet &n : hyperNets) {
-        BBox box = BBox::getEmpty();
-        for (const std::uint32_t c : n.cells) {
-            box.extend(posX[c], posY[c]);
-        }
-        box.extend(n.fixedPinBox);
-        total += box.getHalfPerimeter();
-    }
-    result.hpwlFinal = total;
-    result.retriesPerCut = result.cuts > 0 ? static_cast<double>(result.ratioRetries) /
-                                                 static_cast<double>(result.cuts)
-                                           : 0.0;
-    ktlog.trace("  ratio placement: {} cuts, {} retries, {} levels, HPWL {:.6e}", result.cuts,
-                result.ratioRetries, result.maxDepth, result.hpwlFinal);
-    return result;
+    moveIntoChip(chipBox);
+    ktlog.echo("NTUplace1: {} cuts in {} levels, {} look-ahead retries, HPWL {:.6e}", numCuts,
+               level, numRetries, db.getHpwl(solution));
 }
 
 Solution runNtuplace1(const ktDM &db, const Ntuplace1Options &options, const ProgressHooks &hooks) {
-    RatioPlacer placer(db, hooks);
-    report(placer.place(options));
+    RatioPlacer placer(db, options, hooks);
+    placer.place();
     return placer.getSolution();
 }
 

@@ -207,8 +207,8 @@ useful ones:
 | Detailed placement | FastDP (default) | Pan, Viswanathan, Chu, ICCAD 2005 | [FastDP](docs/detailed-placement/fastdp/README.md) |
 | | ABCDPlace, faster but improves less | Lin et al., IEEE TCAD 2020 | |
 
-Movable macros are placed together with all other cells, then moved apart as little as possible; ePlace and
-SimPL then place the other cells again around them.
+Movable macros are placed together with all other cells, then moved apart as little as possible; all global
+placers but Kraftwerk2 then place the other cells again around them.
 
 ## Releases
 

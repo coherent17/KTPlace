@@ -390,14 +390,17 @@ BOOST_AUTO_TEST_CASE(clusters_are_placed_before_the_cells) {
 BOOST_AUTO_TEST_CASE(clusters_need_a_placer_that_can_go_on_from_them) {
     const ScratchDir dir("noclusters");
     writeBookshelfDesign(dir);
-    expectFatal(
-        [&] {
-            FlowMgr flow;
-            ConfigMgr::getInstance().set(Component::Cluster, "algorithm", std::string("louvain"));
-            ConfigMgr::getInstance().set(Component::Flow, "algorithm", std::string("kraftwerk2"));
-            flow.run(getOptionsFor(dir, getDesignDir(dir).string()));
-        },
-        "use eplace or simpl");
+    for (const std::string placer : {"kraftwerk2", "ntuplace1"}) {
+        expectFatal(
+            [&] {
+                FlowMgr flow;
+                ConfigMgr::getInstance().set(Component::Cluster, "algorithm",
+                                             std::string("louvain"));
+                ConfigMgr::getInstance().set(Component::Flow, "algorithm", placer);
+                flow.run(getOptionsFor(dir, getDesignDir(dir).string()));
+            },
+            "use eplace or simpl");
+    }
 }
 
 BOOST_AUTO_TEST_CASE(a_step_before_read_design_is_a_tcl_error) {
