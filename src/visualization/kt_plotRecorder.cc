@@ -203,7 +203,7 @@ void PlotRecorder::Impl::animate(const std::string &name, std::size_t numFrames,
 }
 
 void PlotRecorder::Impl::animatePlacement(const FrameScene &scene, std::size_t numCells) const {
-    const ScopedTimer timer("draw-placement");
+    const ScopedTimer timer("placement animation");
     const std::vector<AnimationFrame> frames = getAnimationFrames(snapshots.size(), options);
     animate("placement.gif", frames.size(), [&](std::size_t i) {
         const auto [snapshot, progress] = frames[i];
@@ -218,7 +218,7 @@ void PlotRecorder::Impl::animatePlacement(const FrameScene &scene, std::size_t n
 }
 
 void PlotRecorder::Impl::animateDemand(const FrameScene &scene, const Graph &graph) const {
-    const ScopedTimer timer("draw-demand");
+    const ScopedTimer timer("demand animation");
     const NetlistPins pins = NetlistPins::of(graph);
     std::vector<HeatMap> demands(snapshots.size());
     tbb::parallel_for(std::size_t{0}, snapshots.size(), [&](std::size_t i) {

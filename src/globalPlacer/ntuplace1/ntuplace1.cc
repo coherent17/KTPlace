@@ -10,6 +10,7 @@
 #include "solver/bipartition/kt_bipartition.h"
 #include "util/kt_log.h"
 #include "util/kt_parallel.h"
+#include "util/kt_scopedTimer.h"
 
 #include <algorithm>
 #include <array>
@@ -169,6 +170,7 @@ RatioPlacer::RatioPlacer(const ktDM &database, const Ntuplace1Options &options,
       hooks(callbacks),
       partOf(graph.getNumCells(), none),
       indexInPart(graph.getNumCells(), none) {
+    const ScopedTimer timer("setup");
     const std::vector<BBox> obstacles = db.getFixedCellAndIoPinBoxes();
     const std::vector<Row> rows = db.getFencedRows();
     if (!rows.empty()) {
@@ -404,6 +406,7 @@ void RatioPlacer::place() {
     std::size_t numCuts = 0;
     std::size_t numRetries = 0;
     for (; !parts.empty() && level < opts.maxLevels; ++level) {
+        const ScopedTimer timer("level of cuts");
         for (std::uint32_t p = 0; p < parts.size(); ++p) {
             for (std::uint32_t i = 0; i < parts[p].cells.size(); ++i) {
                 partOf[parts[p].cells[i]] = p;

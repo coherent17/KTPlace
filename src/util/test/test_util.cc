@@ -218,36 +218,26 @@ BOOST_AUTO_TEST_CASE(a_step_prints_a_centred_banner_and_prefixes_its_lines) {
     BOOST_TEST(log.getContents() == rule + "\n" + title + "\n" + rule + "\n[load] reading\n");
 }
 
-BOOST_AUTO_TEST_CASE(a_scoped_timer_records_its_interval_on_scope_exit) {
+BOOST_AUTO_TEST_CASE(a_step_is_counted_under_the_step_it_is_nested_in) {
     TimerRegistry::getInstance().reset();
-    {
-        const ScopedTimer timer("unit-timer-a");
-        BOOST_TEST(timer.getElapsedSeconds() >= 0.0);
+    for (const char *outerStep : {"first", "second"}) {
+        const ScopedTimer outer(outerStep);
+        for (int run = 0; run < 3; ++run) {
+            const ScopedTimer nested("nested");
+        }
     }
-    const TimerStats *stats = TimerRegistry::getInstance().find("unit-timer-a");
-    BOOST_REQUIRE(stats != nullptr);
-    BOOST_TEST(stats->calls == 1U);
-    BOOST_TEST(stats->wallSeconds >= 0.0);
-    BOOST_TEST(stats->cpuSeconds >= 0.0);
-}
-
-BOOST_AUTO_TEST_CASE(repeated_intervals_accumulate_under_one_name) {
-    TimerRegistry::getInstance().reset();
-    for (int i = 0; i < 5; ++i) {
-        const ScopedTimer timer("unit-timer-b");
+    const std::vector<StepTime> steps = TimerRegistry::getInstance().getSteps();
+    BOOST_TEST_REQUIRE(steps.size() == 4);
+    for (const std::size_t outer : {0, 2}) {
+        BOOST_TEST(steps[outer].step == (outer == 0 ? "first" : "second"));
+        BOOST_TEST(steps[outer].depth == 0U);
+        BOOST_TEST(steps[outer].numRuns == 1U);
+        BOOST_TEST(steps[outer].wallSeconds >= steps[outer].nestedSeconds);
+        BOOST_TEST(steps[outer].nestedSeconds == steps[outer + 1].wallSeconds);
+        BOOST_TEST(steps[outer + 1].step == "nested");
+        BOOST_TEST(steps[outer + 1].depth == 1U);
+        BOOST_TEST(steps[outer + 1].numRuns == 3U);
     }
-    const TimerStats *stats = TimerRegistry::getInstance().find("unit-timer-b");
-    BOOST_REQUIRE(stats != nullptr);
-    BOOST_TEST(stats->calls == 5U);
-}
-
-BOOST_AUTO_TEST_CASE(parallelism_of_an_unrun_timer_is_zero_not_a_division) {
-    const TimerStats fresh;
-    BOOST_TEST(fresh.getParallelism() == 0.0);
-    const TimerStats serial{.wallSeconds = 1.0, .cpuSeconds = 1.0, .calls = 1};
-    BOOST_TEST(serial.getParallelism() == 1.0);
-    const TimerStats parallel{.wallSeconds = 1.0, .cpuSeconds = 4.0, .calls = 1};
-    BOOST_TEST(parallel.getParallelism() == 4.0);
 }
 
 BOOST_AUTO_TEST_CASE(command_history_persists_across_sessions) {

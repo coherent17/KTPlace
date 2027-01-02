@@ -62,6 +62,8 @@ compile_commands.json
 # Default work-directory output: a run with no -w writes into the current
 # directory, so these land in the repo root.
 placed.pl
+ktplace_timer.json
+profile.html
 plots/
 
 benchmark/bm_status.py

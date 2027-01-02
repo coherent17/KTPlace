@@ -4,6 +4,7 @@
 #include "datamodel/kt_graph.h"
 #include "geometry/kt_geometry.h"
 #include "io/kt_inputReader.h"
+#include "util/kt_scopedTimer.h"
 
 #include <algorithm>
 #include <cctype>
@@ -207,8 +208,12 @@ std::unique_ptr<ktDM> readBookshelf(const fs::path &directory) {
         setPositions(*db, readOptional(directory, ".pl"));
         addRows(*db, readOptional(directory, ".scl"));
     };
-    tbb::parallel_invoke(readNets, readCellsAndRows);
+    {
+        const ScopedTimer timer("cells and rows");
+        tbb::parallel_invoke(readNets, readCellsAndRows);
+    }
 
+    const ScopedTimer timer("nets");
     const std::string weightText = readOptional(directory, ".wts");
     const NetWeights weights = getNetWeights(weightText);
     const auto parse = [&](std::string_view piece) {

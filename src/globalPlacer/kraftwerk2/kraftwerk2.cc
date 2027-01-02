@@ -71,6 +71,7 @@ public:
 
 private:
     void buildSystem(bool horizontal, bool withRhs, SparseSystem &sys) const;
+    void buildSystems(bool withRhs);
     void placeInitially();
     void clampToDie();
     [[nodiscard]] BBox getBox(std::size_t c) const {
@@ -87,7 +88,7 @@ private:
     void solveMove(const Density &density, std::vector<double> &dx, std::vector<double> &dy);
     [[nodiscard]] double getRestSpring(const SparseSystem &sys) const;
     [[nodiscard]] double moveCells(const std::vector<double> &dx, const std::vector<double> &dy);
-    void report(const Spreading &spreading, double seconds) const;
+    void report(const Spreading &spreading) const;
     [[nodiscard]] std::vector<double> getCover(std::vector<double> ofFixedCells,
                                                auto &&getDensityOf) const;
     [[nodiscard]] double getOverlap(const std::vector<double> &cover) const;
@@ -229,11 +230,24 @@ void Kraftwerk2Placer::clampToDie() {
     });
 }
 
+void Kraftwerk2Placer::buildSystems(bool withRhs) {
+    const ScopedTimer timer("build systems");
+    tbb::parallel_invoke(
+        [&] {
+            buildSystem(true, withRhs, sysX);
+        },
+        [&] {
+            buildSystem(false, withRhs, sysY);
+        });
+}
+
 void Kraftwerk2Placer::solveSystems(std::vector<double> &x, std::vector<double> &y) const {
+    const ScopedTimer timer("solve");
     solver::solveBothAxes(sysX, x, sysY, y, opts.cgTol, opts.cgMaxIter);
 }
 
 void Kraftwerk2Placer::placeInitially() {
+    const ScopedTimer timer("initial placement");
     const Point center = die.getCenter();
     for (const std::size_t c : cells) {
         solution.x[c] = center.x - graph.getCell(c).width / 2.0;
@@ -242,13 +256,7 @@ void Kraftwerk2Placer::placeInitially() {
     std::vector<double> x(cells.size());
     std::vector<double> y(cells.size());
     for (std::size_t it = 0; it < opts.initIters; ++it) {
-        tbb::parallel_invoke(
-            [&] {
-                buildSystem(true, true, sysX);
-            },
-            [&] {
-                buildSystem(false, true, sysY);
-            });
+        buildSystems(true);
         for (SparseSystem *sys : {&sysX, &sysY}) {
             for (double &value : sys->diag) {
                 value = std::max(value, 1e-12);
@@ -322,6 +330,7 @@ std::vector<double> Kraftwerk2Placer::getCover(std::vector<double> ofFixedCells,
 }
 
 Density Kraftwerk2Placer::getDensity() const {
+    const ScopedTimer timer("density");
     const std::vector<double> cover = getCover(fixedCover, [](std::size_t) {
         return 1.0;
     });
@@ -428,14 +437,11 @@ void Kraftwerk2Placer::setModuleDensities() {
 
 void Kraftwerk2Placer::solveMove(const Density &density, std::vector<double> &dx,
                                  std::vector<double> &dy) {
-    potential->solve(density.charge);
-    tbb::parallel_invoke(
-        [&] {
-            buildSystem(true, false, sysX);
-        },
-        [&] {
-            buildSystem(false, false, sysY);
-        });
+    {
+        const ScopedTimer timer("potential");
+        potential->solve(density.charge);
+    }
+    buildSystems(false);
     const double restX = getRestSpring(sysX);
     const double restY = getRestSpring(sysY);
     parallelFor(cells.size(), [&](std::size_t i) {
@@ -517,7 +523,7 @@ Spreading Kraftwerk2Placer::spread() {
     return result;
 }
 
-void Kraftwerk2Placer::report(const Spreading &spreading, double seconds) const {
+void Kraftwerk2Placer::report(const Spreading &spreading) const {
     ReportTable table("Kraftwerk2 convergence");
     table.setHeaders({"iteration", "HPWL", "overlap", "movement", "move weight x"});
     for (const Progress &row : spreading.progress) {
@@ -536,12 +542,10 @@ void Kraftwerk2Placer::report(const Spreading &spreading, double seconds) const 
     summary.addRow({"target movement", std::format("{:.3g}", targetMovement)});
     summary.addRow({"HPWL after initial placement", std::format("{:.6e}", hpwlInitial)});
     summary.addRow({"HPWL final", std::format("{:.6e}", db.getHpwl(solution))});
-    summary.addRow({"seconds", std::format("{:.3f}", seconds)});
     summary.emit();
 }
 
 void Kraftwerk2Placer::place(const Kraftwerk2Options &options) {
-    const ScopedTimer timer("kraftwerk2");
     opts = options;
     if (cells.empty() || !(die.getWidth() > 0.0) || !(die.getHeight() > 0.0)) {
         return;
@@ -555,7 +559,7 @@ void Kraftwerk2Placer::place(const Kraftwerk2Options &options) {
     setModuleDensities();
     const Spreading spreading = spread();
     hooks.showFrame(solution, {.note = "Spread placement", .overflow = spreading.overlap});
-    report(spreading, timer.getElapsedSeconds());
+    report(spreading);
 }
 
 Solution runKraftwerk2(const ktDM &db, const Kraftwerk2Options &options,

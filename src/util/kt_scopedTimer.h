@@ -4,22 +4,42 @@
 
 #include <chrono>
 #include <cstddef>
-#include <map>
 #include <mutex>
 #include <string>
-#include <utility>
 #include <vector>
 
 namespace ktplace {
 
-struct TimerStats {
+class Stopwatch {
+public:
+    using Clock = std::chrono::steady_clock;
+
+    [[nodiscard]] Clock::time_point getStart() const {
+        return start;
+    }
+    [[nodiscard]] double getElapsedSeconds() const;
+    [[nodiscard]] double getCpuElapsedSeconds() const;
+
+private:
+    Clock::time_point start = Clock::now();
+    double cpuStart = getCpuSeconds();
+};
+
+struct TimedRun {
+    std::string step;
+    std::size_t depth = 0;
+    Stopwatch::Clock::time_point start;
     double wallSeconds = 0.0;
     double cpuSeconds = 0.0;
-    std::size_t calls = 0;
+};
 
-    [[nodiscard]] double getParallelism() const {
-        return wallSeconds > 0.0 ? cpuSeconds / wallSeconds : 0.0;
-    }
+struct StepTime {
+    std::string step;
+    std::size_t depth = 0;
+    std::size_t numRuns = 0;
+    double wallSeconds = 0.0;
+    double cpuSeconds = 0.0;
+    double nestedSeconds = 0.0;
 };
 
 class TimerRegistry {
@@ -29,60 +49,33 @@ public:
     TimerRegistry(const TimerRegistry &) = delete;
     TimerRegistry &operator=(const TimerRegistry &) = delete;
 
-    void record(std::string name, double wallSeconds, double cpuSeconds);
-
-    void started(const std::string &name);
-    void stopped();
-
-    [[nodiscard]] const TimerStats *find(const std::string &name) const;
-
-    [[nodiscard]] std::vector<std::pair<std::string, TimerStats>> getSnapshot() const;
-
+    void add(TimedRun run);
     void reset();
 
+    [[nodiscard]] std::vector<TimedRun> getRuns() const;
+    [[nodiscard]] std::vector<StepTime> getSteps() const;
     void report() const;
 
 private:
     TimerRegistry() = default;
 
     mutable std::mutex mutex;
-    std::map<std::string, TimerStats> stats;
-    struct FirstRun {
-        std::size_t order = 0;
-        std::size_t depth = 0;
-    };
-    std::map<std::string, FirstRun> firstRun;
-    std::size_t depth = 0;
-};
-
-class Stopwatch {
-public:
-    [[nodiscard]] double getElapsedSeconds() const;
-
-    [[nodiscard]] double getCpuElapsedSeconds() const;
-
-private:
-    std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
-    double cpuStart = getCpuSeconds();
+    std::vector<TimedRun> runs;
 };
 
 class ScopedTimer {
 public:
-    explicit ScopedTimer(std::string name, bool announceOnExit = false);
+    explicit ScopedTimer(std::string stepName, bool announceOnExit = false);
+    ~ScopedTimer();
 
     ScopedTimer(const ScopedTimer &) = delete;
     ScopedTimer &operator=(const ScopedTimer &) = delete;
 
-    ~ScopedTimer();
-
-    [[nodiscard]] double getElapsedSeconds() const;
-
-    [[nodiscard]] double getCpuElapsedSeconds() const;
-
 private:
-    std::string timerName;
+    std::string step;
+    bool announce;
+    std::size_t depth;
     Stopwatch stopwatch;
-    bool announce = false;
 };
 
 }  // namespace ktplace

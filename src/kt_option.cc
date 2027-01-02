@@ -122,6 +122,7 @@ void kt_option::report() const {
     config.add("output path", getOutputPath());
     config.add("plot directory", getPlotDir());
     config.add("log file", getLogFile());
+    config.add("timer file", getTimerFile());
     if (verbose) {
         config.add("trace file", Logger::tracePathFor(getLogFile()));
     }
@@ -155,8 +156,10 @@ Options:
   -h, --help                Show this help message
   -V, --version             Show version information
 
-Everything a run writes goes under the work directory: placed.pl, plots/, and
-ktplace.log. Logging goes to that file and stderr; stdout is never written to.
+Everything a run writes goes under the work directory: placed.pl, plots/,
+ktplace.log and ktplace_timer.json, the time of every step, which
+scripts/profile_report.py shows. Logging goes to the log file and stderr;
+stdout is never written to.
 
 Everything a run is made of is chosen in that script, including the placer:
 `add_option flow algorithm simpl`, where eplace is the default. The picture

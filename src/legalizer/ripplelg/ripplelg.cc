@@ -16,7 +16,6 @@
 #include "util/kt_scopedTimer.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -43,13 +42,12 @@ struct StageResult {
     double displacement = 0.0;
     double maxDisplacement = 0.0;
     double hpwl = 0.0;
-    double seconds = 0.0;
 };
 
 struct Stats {
     std::size_t movable = 0;
     std::size_t multiRow = 0;
-    std::size_t tall = 0;
+    std::size_t macros = 0;
     std::size_t unplaced = 0;
     std::size_t windowGrowths = 0;
     std::size_t matched = 0;
@@ -67,19 +65,18 @@ double getPhi(double delta, double tolerated) {
 
 void report(const Stats &s) {
     ReportTable t("Legalization (RippleLG)");
-    t.setHeaders({"stage", "total displacement", "max displacement", "HPWL", "seconds"});
-    t.addRow({"global placement", "", "", std::format("{:.6e}", s.hpwlBefore), ""});
+    t.setHeaders({"stage", "total displacement", "max displacement", "HPWL"});
+    t.addRow({"global placement", "", "", std::format("{:.6e}", s.hpwlBefore)});
     for (const StageResult &stage : s.stages) {
         t.addRow({stage.name, std::format("{:.6e}", stage.displacement),
-                  std::format("{:.1f}", stage.maxDisplacement), std::format("{:.6e}", stage.hpwl),
-                  std::format("{:.3f}", stage.seconds)});
+                  std::format("{:.1f}", stage.maxDisplacement), std::format("{:.6e}", stage.hpwl)});
     }
     t.emit();
     ReportTable counts("RippleLG cells");
     counts.setHeaders({"metric", "value"});
     counts.addRow({"movable cells", std::format("{}", s.movable)});
     counts.addRow({"multi-row cells", std::format("{}", s.multiRow)});
-    counts.addRow({"taller than max_rows, placed first", std::format("{}", s.tall)});
+    counts.addRow({"macros (taller than max_rows), placed first", std::format("{}", s.macros)});
     counts.addRow({"window enlargements", std::format("{}", s.windowGrowths)});
     counts.addRow({"cells moved by matching", std::format("{}", s.matched)});
     counts.addRow({"cells unplaced", std::format("{}", s.unplaced)});
@@ -115,7 +112,7 @@ private:
     };
 
     [[nodiscard]] std::size_t getNearestRow(double y) const;
-    void placeTallCells(const std::vector<std::size_t> &tallCells);
+    void placeMacros(const std::vector<std::size_t> &macros);
     void buildPieces();
     void commit(std::uint32_t t, const Insertion &best);
     void legalizeCells(std::vector<std::uint32_t> cells, Stats &stats);
@@ -132,7 +129,7 @@ private:
     std::size_t matchDisplacement();
     bool refineFixedOrder();
     [[nodiscard]] std::size_t getSlot(std::size_t row, std::uint32_t cell) const;
-    void recordStage(const std::string &name, double seconds, Stats &stats) const;
+    void recordStage(const std::string &name, Stats &stats) const;
 
     const ktDM &db;
     const ProgressHooks &hooks;
@@ -169,9 +166,9 @@ std::size_t RippleLegalizer::getNearestRow(double y) const {
     return k;
 }
 
-void RippleLegalizer::placeTallCells(const std::vector<std::size_t> &tallCells) {
-    placement = multirow::placeTallCells(db, tallCells);
-    for (const std::size_t c : tallCells) {
+void RippleLegalizer::placeMacros(const std::vector<std::size_t> &macros) {
+    placement = multirow::placeMultiRowCells(db, macros);
+    for (const std::size_t c : macros) {
         blocked.push_back(BBox::of(xs[c], ys[c], graph.getCell(c).width, graph.getCell(c).height));
     }
 }
@@ -671,6 +668,7 @@ void RippleLegalizer::commit(std::uint32_t t, const Insertion &best) {
 }
 
 void RippleLegalizer::legalizeCells(std::vector<std::uint32_t> cells, Stats &stats) {
+    const ScopedTimer timer("global legalization");
     std::ranges::stable_sort(cells, [&](std::uint32_t a, std::uint32_t b) {
         return gx[a] < gx[b];
     });
@@ -832,6 +830,7 @@ void RippleLegalizer::permute(const std::vector<std::uint32_t> &group,
 }
 
 std::size_t RippleLegalizer::matchDisplacement() {
+    const ScopedTimer timer("matching");
     std::vector<std::vector<std::uint32_t>> groups;
     for (const std::vector<std::uint32_t> &cells : getCellsByType()) {
         std::ranges::move(getMatchingGroups(cells), std::back_inserter(groups));
@@ -856,6 +855,7 @@ std::size_t RippleLegalizer::matchDisplacement() {
 }
 
 bool RippleLegalizer::refineFixedOrder() {
+    const ScopedTimer timer("fixed order");
     std::vector<std::size_t> indexOf(graph.getNumCells(), 0);
     std::vector<std::uint32_t> cells;
     for (std::uint32_t c = 0; c < graph.getNumCells(); ++c) {
@@ -933,12 +933,9 @@ bool RippleLegalizer::refineFixedOrder() {
     return true;
 }
 
-void RippleLegalizer::recordStage(const std::string &name, double seconds, Stats &stats) const {
-    StageResult result{.name = name,
-                       .displacement = 0.0,
-                       .maxDisplacement = 0.0,
-                       .hpwl = db.getHpwl(placement),
-                       .seconds = seconds};
+void RippleLegalizer::recordStage(const std::string &name, Stats &stats) const {
+    StageResult result{
+        .name = name, .displacement = 0.0, .maxDisplacement = 0.0, .hpwl = db.getHpwl(placement)};
     for (std::uint32_t c = 0; c < graph.getNumCells(); ++c) {
         if (graph.getCell(c).isMovable()) {
             const double moved = std::abs(xs[c] - gx[c]) + std::abs(ys[c] - gy[c]);
@@ -950,7 +947,6 @@ void RippleLegalizer::recordStage(const std::string &name, double seconds, Stats
 }
 
 Stats RippleLegalizer::run(const RipplelgOptions &options) {
-    ScopedTimer timer("ripplelg");
     opts = options;
     Stats stats;
     const std::size_t n = graph.getNumCells();
@@ -977,32 +973,23 @@ Stats RippleLegalizer::run(const RipplelgOptions &options) {
             widest = std::max(widest, cell.width);
         }
     }
-    const std::vector<std::size_t> tallCells = db.getCellsTallerThan(opts.maxCellRows);
-    stats.tall = tallCells.size();
+    const std::vector<std::size_t> macros = db.getCellsTallerThan(opts.maxCellRows);
+    stats.macros = macros.size();
     hooks.showFrame(placement, {.note = "Input - global placement"});
-    const auto clock = [] {
-        return std::chrono::steady_clock::now();
-    };
-    auto start = clock();
-    placeTallCells(tallCells);
+    placeMacros(macros);
     buildPieces();
     rowCells.assign(rows.size(), {});
     legalizeCells(cells, stats);
-    recordStage("multi-row global legalization",
-                std::chrono::duration<double>(clock() - start).count(), stats);
+    recordStage("multi-row global legalization", stats);
     hooks.showFrame(placement, {.note = "After MGL"});
     if (opts.matching) {
-        start = clock();
         stats.matched = matchDisplacement();
-        recordStage("max displacement matching",
-                    std::chrono::duration<double>(clock() - start).count(), stats);
+        recordStage("max displacement matching", stats);
         hooks.showFrame(placement, {.note = "After matching"});
     }
     if (opts.fixedOrder) {
-        start = clock();
         refineFixedOrder();
-        recordStage("fixed row and order (min-cost flow)",
-                    std::chrono::duration<double>(clock() - start).count(), stats);
+        recordStage("fixed row and order (min-cost flow)", stats);
     }
     hooks.showFrame(placement, {.note = "Legal placement"});
     return stats;

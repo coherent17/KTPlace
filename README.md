@@ -56,8 +56,8 @@ source ktplace.sh            # puts ktplace on the PATH
 ktplace benchmark/bookshelf/ICCAD04/ibm01 -w output/ibm01
 ```
 
-`output/ibm01` then holds `placed.pl`, the pictures in `plots/` and the logs. Ready-made programs are
-under [Releases](#releases).
+`output/ibm01` then holds `placed.pl`, the pictures in `plots/`, the logs and the time of every step.
+Ready-made programs are under [Releases](#releases).
 
 ## Results
 
@@ -100,6 +100,18 @@ ktplace <input_dir> [options]
 
 A directory with a `.def` file is read as LEF/DEF, any other as Bookshelf; gzipped files are read directly.
 Messages go to stderr and the log files, never to stdout.
+
+### Where the time goes
+
+Every run writes the time of each step into `ktplace_timer.json`, and the profiler shows it:
+
+```sh
+scripts/profile_report.py output/ibm01                  # prints the steps, writes output/ibm01/profile.html
+scripts/profile_report.py output/ibm01 output/before    # the same next to an earlier run
+```
+
+`profile.html` opens in any browser. It draws the run over time, each step in a shade that says how many
+threads it kept busy; click a step to look inside it.
 
 ## Tcl
 

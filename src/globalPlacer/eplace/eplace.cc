@@ -236,7 +236,7 @@ private:
 EplacePlacer::EplacePlacer(const ktDM &database, const EplaceOptions &options,
                            const ProgressHooks &callbacks, const Solution &placement)
     : db(database), opts(options), hooks(callbacks) {
-    const ScopedTimer timer("eplace-setup");
+    const ScopedTimer timer("setup");
     int id = noRegion;
     for (const BBox &area : getRegionAreas(db)) {
         addRegion(id++, area, placement);
@@ -367,7 +367,7 @@ void EplacePlacer::setFirstWeights() {
 }
 
 void EplacePlacer::evaluate(std::span<const float> positions) {
-    const ScopedTimer timer("eplace-evaluate");
+    const ScopedTimer timer("evaluate");
     tbb::parallel_invoke(
         [&] {
             wirelength.update(positions, smoothing);
@@ -482,7 +482,10 @@ Solution EplacePlacer::run() {
     std::size_t iteration = 0;
     for (bool isDone = false; !isDone; ++iteration) {
         const double lastHpwl = wirelength.getHpwl();
-        descent.step();
+        {
+            const ScopedTimer timer("descent step");
+            descent.step();
+        }
         isDone = iteration + 1 >= opts.maxIters ||
                  std::ranges::all_of(regions, [this](const Region &region) {
                      return isSpread(region);
