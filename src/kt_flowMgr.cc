@@ -84,7 +84,8 @@ constexpr std::array globalPlacers{
                    .resume = run<simpl::resumeSimpl, SimplOptions>},
     AlgorithmEntry{.name = "ntuplace1",
                    .title = "NTUplace1",
-                   .run = run<ntuplace1::runNtuplace1, Ntuplace1Options>},
+                   .run = run<ntuplace1::runNtuplace1, Ntuplace1Options>,
+                   .resume = run<ntuplace1::runNtuplace1, Ntuplace1Options>},
     AlgorithmEntry{.name = "kraftwerk2",
                    .title = "Kraftwerk2",
                    .run = run<kraftwerk2::runKraftwerk2, Kraftwerk2Options>},
@@ -561,7 +562,9 @@ ProgressHooks FlowMgr::Impl::getHooks(const AlgorithmEntry &algorithm, std::stri
 }
 
 void FlowMgr::Impl::placeClusters(const ClusterOptions &clusterOptions) {
-    if (globalPlacer->resume == nullptr) {
+    const bool alwaysStartsAnew =
+        globalPlacer->resume == nullptr || globalPlacer->resume == globalPlacer->run;
+    if (alwaysStartsAnew) {
         ktlog.fatal("{} cannot place the cells from where the clusters are; use eplace or simpl",
                     globalPlacer->title);
     }

@@ -5,6 +5,7 @@
 
 #include "geometry/kt_geometry.h"
 #include "solver/assignment/kt_assignment.h"
+#include "solver/bipartition/kt_bipartition.h"
 #include "solver/community/kt_community.h"
 #include "solver/conjugateGradient/kt_conjugateGradient.h"
 #include "solver/conjugateGradient/kt_sparseSystem.h"
@@ -14,6 +15,7 @@
 #include "solver/poisson/kt_poissonSolver.h"
 
 #include <algorithm>
+#include <array>
 #include <boost/test/unit_test.hpp>
 #include <cmath>
 #include <cstddef>
@@ -62,6 +64,20 @@ std::vector<float> getBowlBottom(float upperLimit) {
         descent.step();
     }
     return {descent.getPoint().begin(), descent.getPoint().end()};
+}
+
+double getCutCost(const Hypergraph &graph, const std::vector<Side> &sides) {
+    double cost = 0.0;
+    for (std::size_t edge = 0; edge < graph.getNumEdges(); ++edge) {
+        const auto reaches = [&](Side side) {
+            return graph.getSideOfEdge(edge) == side ||
+                   std::ranges::any_of(graph.getNodes(edge), [&](std::uint32_t node) {
+                       return sides[node] == side;
+                   });
+        };
+        cost += reaches(Side::First) && reaches(Side::Second) ? graph.getCost(edge) : 0.0;
+    }
+    return cost;
 }
 
 }  // namespace
@@ -113,6 +129,58 @@ BOOST_AUTO_TEST_CASE(nesterov_finds_the_bottom_of_a_bowl_or_the_limit_before_it)
 BOOST_AUTO_TEST_CASE(assignment_picks_the_cheapest_matching) {
     const std::vector<double> cost{4.0, 1.0, 3.0, 2.0, 0.0, 5.0, 3.0, 2.0, 2.0};
     BOOST_TEST(solveAssignment(cost, 3) == (std::vector<std::size_t>{1, 0, 2}));
+}
+
+BOOST_AUTO_TEST_CASE(the_cheapest_bipartition_cuts_few_edges_of_a_mesh_and_is_balanced) {
+    constexpr std::uint32_t side = 32;
+    Hypergraph mesh;
+    for (std::uint32_t node = 0; node < side * side; ++node) {
+        mesh.addNode(1.0);
+    }
+    for (std::uint32_t node = 0; node < side * side; ++node) {
+        if (node % side + 1 < side) {
+            mesh.addEdge(std::array{node, node + 1}, 1.0);
+        }
+        if (node + side < side * side) {
+            mesh.addEdge(std::array{node, node + side}, 1.0);
+        }
+    }
+    const Interval halfOfTheNodes(500.0, 524.0);
+    const std::vector<Side> sides = getCheapestBipartition(mesh, halfOfTheNodes);
+    BOOST_TEST(getCutCost(mesh, sides) <= 1.1 * side);
+    BOOST_TEST(
+        halfOfTheNodes.contains(static_cast<double>(std::ranges::count(sides, Side::First))));
+}
+
+BOOST_AUTO_TEST_CASE(edges_between_the_same_nodes_are_one_edge) {
+    Hypergraph graph;
+    for (int node = 0; node < 3; ++node) {
+        graph.addNode(1.0);
+    }
+    graph.addEdge(std::array{0U, 2U, 1U}, 1.0);
+    graph.addEdge(std::array{0U, 1U}, 1.0);
+    graph.addEdge(std::array{2U, 1U, 0U}, 2.0);
+    graph.addEdge(std::array{1U, 0U}, 4.0, Side::First);
+    BOOST_TEST(graph.getNumEdges() == 3U);
+    BOOST_TEST(graph.getCost(0) == 3.0);
+}
+
+BOOST_AUTO_TEST_CASE(a_bipartition_respects_fixed_nodes_and_edges_that_pull_to_a_side) {
+    Hypergraph chain;
+    chain.addNode(1.0, Side::Second);
+    chain.addNode(1.0);
+    chain.addNode(1.0);
+    chain.addNode(1.0);
+    chain.addEdge(std::array{0U, 1U}, 3.0);
+    chain.addEdge(std::array{1U, 2U}, 1.0);
+    chain.addEdge(std::array{2U, 3U}, 3.0);
+    chain.addEdge(std::array{3U}, 2.0, Side::First);
+    const Interval halfOfTheNodes(2.0, 2.0);
+    const std::vector cheapest{Side::Second, Side::Second, Side::First, Side::First};
+    BOOST_TEST((getCheapestBipartition(chain, halfOfTheNodes) == cheapest));
+    BOOST_TEST(getCutCost(chain, cheapest) == 1.0);
+    const std::vector wrongWayRound{Side::First, Side::First, Side::Second, Side::Second};
+    BOOST_TEST((getCheapestBipartition(chain, halfOfTheNodes, wrongWayRound) == cheapest));
 }
 
 BOOST_AUTO_TEST_CASE(communities_are_the_tightly_connected_groups_within_the_size_limit) {

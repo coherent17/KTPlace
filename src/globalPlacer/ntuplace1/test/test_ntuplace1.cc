@@ -6,6 +6,7 @@
 #include "datamodel/kt_dm.h"
 #include "globalPlacer/ntuplace1/ntuplace1.h"
 
+#include <algorithm>
 #include <boost/test/unit_test.hpp>
 #include <string>
 #include <vector>
@@ -73,7 +74,7 @@ void expectInRows(const Placed &placed, const std::vector<std::size_t> &ids) {
 
 Ntuplace1Options getSmallLeaves() {
     Ntuplace1Options p;
-    p.targetLeafCells = 4;
+    p.leafCells = 4;
     return p;
 }
 
@@ -135,31 +136,23 @@ BOOST_AUTO_TEST_CASE(cells_follow_their_pads) {
     expectInRows(placed, b);
 }
 
-BOOST_AUTO_TEST_CASE(split_follows_free_area_and_stays_in_rows) {
+BOOST_AUTO_TEST_CASE(no_part_of_the_chip_gets_more_cells_than_fit_into_it) {
     ktDM db;
     addRows(db);
     addFixed(db, "macro", 0.0, 0.0, 25.0, rowCount * rowHeight);
-    const auto ids = addCells(db, "c", 300);
-    addFixed(db, "pad", 400.0, 400.0, 1.0, 1.0);
-
-    Ntuplace1Options p;
-    p.targetLeafCells = 16;
-    const Placed placed = place(db, p);
-
-    std::size_t left = 0;
+    addFixed(db, "pad", 30.0, 50.0, 1.0, 1.0);
+    const auto ids = addCells(db, "c", 600);
     for (const std::size_t id : ids) {
-        const auto [x, y] = placed.at(id);
-        BOOST_TEST(x >= 25.0 - 1e-9);
-        BOOST_TEST(x + 1.0 <= rowWidth + 1e-9);
-        BOOST_TEST(y >= 0.0);
-        BOOST_TEST(y + rowHeight <= rowCount * rowHeight + 1e-9);
-        if (x < 50.0) {
-            ++left;
-        }
+        addNet(db, "n" + std::to_string(id), {"pad", db.getGraph().getCell(id).name});
     }
-    const double share = static_cast<double>(left) / static_cast<double>(ids.size());
-    BOOST_TEST(share > 1.0 / 3.0 - 0.06);
-    BOOST_TEST(share < 1.0 / 3.0 + 0.06);
+    const Placed placed = place(db, getSmallLeaves());
+    expectInRows(placed, ids);
+    for (const double right : {37.5, 50.0, 75.0}) {
+        const auto cellsToTheLeft = std::ranges::count_if(ids, [&](std::size_t id) {
+            return placed.at(id).x + 0.5 < right;
+        });
+        BOOST_TEST(static_cast<double>(cellsToTheLeft) <= 1.1 * rowCount * (right - 25.0));
+    }
 }
 
 BOOST_AUTO_TEST_CASE(tiny_designs_do_not_fail) {
@@ -168,7 +161,7 @@ BOOST_AUTO_TEST_CASE(tiny_designs_do_not_fail) {
     const auto ids = addCells(db, "c", 3);
     addNet(db, "n", {"c0", "c1", "c2"});
     Ntuplace1Options p;
-    p.targetLeafCells = 1;
+    p.leafCells = 1;
     const Placed placed = place(db, p);
     expectInRows(placed, ids);
 }
