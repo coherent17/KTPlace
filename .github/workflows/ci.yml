@@ -176,7 +176,7 @@ jobs:
           grep -q "Loaded: 12752 cells (246 terminals), 14111 nets, 50566 pins, 144 rows" "$log"
           test "$(grep -c 'Placement completed successfully' "$log")" -eq 1
           test "$(wc -l < out/ibm01-a/placed.pl)" -eq 12752
-          test "$(grep -c "246 of 246 cell(s) taller than a row placed" "$log")" -eq 2
+          test "$(grep -c "246 of 246 multi-row cell(s) placed" "$log")" -eq 2
           test "$(awk -F'|' '/^\| cells placed/ {gsub(/ /,"",$3); print $3}' "$log")" -eq 12260
           test "$(awk -F'|' '/^\| cells unplaced/ {gsub(/ /,"",$3); print $3}' "$log")" -eq 0
           test "$(grep -c 'verdict *| *PASS' "$log")" -eq 2

@@ -1,0 +1,447 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KTPlace profile</title>
+<style>
+:root {
+    color-scheme: light dark;
+    --page: light-dark(#f4f5f8, #0b0c10);
+    --card: light-dark(#ffffff, #15171e);
+    --line: light-dark(#e6e8ee, #262933);
+    --text: light-dark(#191b22, #eceef4);
+    --muted: light-dark(#5f6678, #9aa1b2);
+    --accent: light-dark(#5158dd, #7c83ff);
+    --before: light-dark(#a9afbf, #626a7c);
+    --better: light-dark(#0b6e45, #4fd196);
+    --worse: light-dark(#b3261e, #ff8080);
+}
+* { box-sizing: border-box; }
+body {
+    margin: 0 auto;
+    max-width: 1240px;
+    padding: 32px 24px 48px;
+    background: var(--page);
+    color: var(--text);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+h1 { margin: 0; font-size: 26px; font-weight: 650; letter-spacing: -0.01em; }
+h2 { margin: 0; font-size: 16px; font-weight: 600; }
+p { margin: 2px 0 0; color: var(--muted); }
+.figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin: 20px 0 12px; }
+.figures > div, .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
+.figures > div { padding: 14px 18px 12px; }
+.figures b { display: block; font-size: 28px; font-weight: 650; line-height: 1.25; letter-spacing: -0.02em; }
+.figures span { color: var(--muted); }
+.card { margin-top: 12px; padding: 16px 18px 18px; }
+.head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-height: 32px; }
+.head .right { margin-left: auto; display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+.swatch { width: 22px; height: 10px; border-radius: 3px; }
+button {
+    padding: 5px 12px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+}
+button:hover, button[aria-pressed="true"] { color: var(--text); border-color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+canvas { display: block; width: 100%; margin-top: 10px; border-radius: 4px; cursor: pointer; touch-action: pan-y; }
+.scroll { overflow-x: auto; }
+table { width: 100%; margin-top: 8px; border-collapse: collapse; white-space: nowrap; }
+th, td { padding: 3px 10px; border-top: 1px solid var(--line); text-align: right; font-variant-numeric: tabular-nums; }
+th { border-top: 0; color: var(--muted); font-size: 13px; font-weight: 500; }
+th:first-child, td:first-child { padding-left: 0; text-align: left; }
+td:nth-child(2) { width: 32%; min-width: 120px; }
+tbody tr:hover td { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.bar { display: block; min-width: 2px; height: 8px; border-radius: 0 4px 4px 0; background: var(--accent); }
+.bar + .bar { margin-top: 2px; height: 4px; background: var(--before); }
+.muted { color: var(--muted); }
+.figures .better, .better { color: var(--better); }
+.figures .worse, .worse { color: var(--worse); }
+.hint { font-size: 13px; }
+#tip {
+    position: fixed;
+    top: 0;
+    left: 0;
+    padding: 9px 12px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--card);
+    box-shadow: 0 8px 28px rgb(0 0 0 / 0.28);
+    font-size: 13px;
+    pointer-events: none;
+}
+#tip b { display: block; font-size: 15px; }
+</style>
+</head>
+<body>
+<header></header>
+<section class="figures"></section>
+<section class="card" id="timeline">
+    <div class="head"><h2>Timeline</h2><button hidden>Whole run</button><div class="right"></div></div>
+</section>
+<section class="card" id="steps">
+    <div class="head"><h2>Steps</h2><div class="right"></div></div>
+    <div class="scroll"><table><thead></thead><tbody></tbody></table></div>
+</section>
+<div id="tip" hidden></div>
+<script type="application/json" id="content">{{content}}</script>
+<script type="module">
+const {steps, runs} = JSON.parse(document.querySelector("#content").textContent)
+const [run, before] = runs
+const longest = Math.max(...runs.map(each => each.wall))
+
+function add(parent, tag, text = "", className = "") {
+    const element = document.createElement(tag)
+    element.textContent = text
+    element.className = className
+    parent.append(element)
+    return element
+}
+
+const getPercent = share => `${(100 * share).toFixed(1)}%`
+
+function getDuration(seconds) {
+    if (seconds >= 1) return `${seconds.toFixed(seconds < 10 ? 2 : seconds < 100 ? 1 : 0)} s`
+    return seconds >= 1e-3 ? `${+(1e3 * seconds).toPrecision(3)} ms` : `${(1e6 * seconds).toFixed(0)} µs`
+}
+
+function addChange(parent, now, earlier, noise = 0) {
+    if (!now || !earlier) return add(parent, "span", now ? "new" : "gone", "muted")
+    const change = now / earlier - 1
+    const text = Math.abs(change) < 5e-4 ? "same" : `${change < 0 ? "▼" : "▲"} ${getPercent(Math.abs(change))}`
+    const matters = text !== "same" && Math.abs(now - earlier) > noise
+    return add(parent, "span", text, !matters ? "muted" : change < 0 ? "better" : "worse")
+}
+
+function showAbout() {
+    const header = document.querySelector("header")
+    document.title = `${run.design} · KTPlace profile`
+    add(header, "h1", run.design)
+    add(header, "p", `${run.program} · ${run.threads} threads · ${run.directory}`)
+    if (before) add(header, "p", `Before: ${before.program} · ${before.threads} threads · ${before.directory}`)
+}
+
+function showFigures() {
+    const getWirelength = each => each.stages.at(-1).hpwl
+    const costliest = steps.filter(step => !step.depth).reduce((a, b) => a.times[0].wall > b.times[0].wall ? a : b)
+    const figures = [
+        ["Time", getDuration(run.wall), `${getPercent(costliest.times[0].wall / run.wall)} in ${costliest.name}`, each => each.wall],
+        ["Threads busy", (run.cpu / run.wall).toFixed(1), `of ${run.threads} on average`],
+        ["On one thread only", getDuration(run.oneThread), `${getPercent(run.oneThread / run.wall)} of the time`],
+        ["Wirelength", `${(getWirelength(run) / 1e6).toPrecision(5)} M`, `after ${run.stages.at(-1).stage}`, getWirelength],
+    ]
+    for (const [label, value, note, getValue] of figures) {
+        const tile = add(document.querySelector(".figures"), "div")
+        add(tile, "span", label)
+        add(tile, "b", value)
+        if (before && getValue) {
+            addChange(tile, getValue(run), getValue(before))
+            add(tile, "span", getValue === getWirelength ? "" : `, was ${getDuration(getValue(before))}`)
+        } else {
+            add(tile, "span", note)
+        }
+    }
+}
+
+const probe = add(document.body, "i")
+function getColor(name) {
+    probe.style.color = `var(${name})`
+    return getComputedStyle(probe).color.match(/[\d.]+/g).slice(0, 3).map(Number)
+}
+const getMix = (from, to, share) => from.map((channel, i) => channel + share * (to[i] - channel))
+const toPaint = color => `rgb(${color.map(Math.round).join(" ")})`
+
+function getShade(threads) {
+    const share = Math.log(Math.max(threads, 1)) / Math.log(Math.max(run.threads, 2))
+    return getMix(getColor("--card"), getColor("--accent"), 0.3 + 0.7 * Math.min(share, 1))
+}
+
+function getInk(fill) {
+    const [red, green, blue] = fill
+    return 0.3 * red + 0.59 * green + 0.11 * blue > 128 ? "#14151b" : "#ffffff"
+}
+
+function getFitting(context, text, width) {
+    if (context.measureText(text).width <= width) return text
+    let length = text.length
+    while (length > 2 && context.measureText(`${text.slice(0, length)}…`).width > width) --length
+    return length > 2 ? `${text.slice(0, length).trimEnd()}…` : ""
+}
+
+const tip = document.querySelector("#tip")
+function showTip(event, lines) {
+    tip.hidden = !lines
+    if (!lines) return
+    tip.replaceChildren()
+    lines.forEach((line, i) => add(tip, i ? "div" : "b", line, i > 1 ? "muted" : ""))
+    const {width, height} = tip.getBoundingClientRect()
+    tip.style.left = `${Math.min(event.clientX + 14, innerWidth - width - 8)}px`
+    tip.style.top = `${Math.min(event.clientY + 16, innerHeight - height - 8)}px`
+}
+
+const timelines = []
+
+class Timeline {
+    static lane = 26
+    static axis = 24
+
+    constructor(each) {
+        this.run = each
+        this.lanes = []
+        for (const [step, start, wall, cpu] of each.steps) {
+            const lane = this.lanes[steps[step].depth] ??= []
+            lane.push({step, from: start, to: start + wall, wall, cpu, runs: 1})
+        }
+        this.blocks = []
+        this.from = 0
+        this.to = longest
+        const card = document.querySelector("#timeline")
+        if (before) add(card, "p", each === run ? "This run" : "Before")
+        this.canvas = add(card, "canvas")
+        this.canvas.tabIndex = 0
+        this.canvas.setAttribute("aria-label", "The steps of the run over time; the table below has the same numbers")
+        this.canvas.style.height = `${this.lanes.length * Timeline.lane + Timeline.axis}px`
+        this.listen()
+        new ResizeObserver(() => this.draw()).observe(this.canvas)
+    }
+
+    listen() {
+        const {canvas} = this
+        let drag = null
+        canvas.addEventListener("pointerdown", event => {
+            drag = {x: event.offsetX, from: this.from, to: this.to, moved: false}
+            canvas.setPointerCapture(event.pointerId)
+        })
+        canvas.addEventListener("pointermove", event => {
+            if (drag) {
+                drag.moved ||= Math.abs(event.offsetX - drag.x) > 4
+                const shift = (drag.x - event.offsetX) / canvas.clientWidth * (drag.to - drag.from)
+                if (drag.moved) this.show(drag.from + shift, drag.to + shift)
+            }
+            const block = this.getBlock(event)
+            showTip(event, block && [
+                steps[block.step].name,
+                `${getDuration(block.wall)}, ${getPercent(block.wall / this.run.wall)} of the run`,
+                `${(block.cpu / block.wall).toFixed(1)} threads busy`,
+                block.runs > 1 ? `${block.runs} runs, ${getDuration(block.wall / block.runs)} each`
+                               : `starts at ${getDuration(block.from)}`,
+            ])
+        })
+        canvas.addEventListener("pointerup", event => {
+            const block = drag?.moved ? null : this.getBlock(event)
+            if (block) this.moveTo(block.from, block.to)
+            drag = null
+        })
+        canvas.addEventListener("pointerleave", event => showTip(event))
+        canvas.addEventListener("wheel", event => {
+            if (!event.ctrlKey && !event.metaKey) return
+            event.preventDefault()
+            this.zoom(1.002 ** event.deltaY, event.offsetX / canvas.clientWidth)
+        }, {passive: false})
+        canvas.addEventListener("keydown", ({key}) => {
+            const step = (this.to - this.from) / 8
+            if (key === "ArrowLeft") this.show(this.from - step, this.to - step)
+            if (key === "ArrowRight") this.show(this.from + step, this.to + step)
+            if (key === "+" || key === "-") this.zoom(key === "+" ? 0.7 : 1.4, 0.5)
+            if (key === "Escape") this.moveTo(0, longest)
+        })
+    }
+
+    zoom(factor, at) {
+        const center = this.from + at * (this.to - this.from)
+        this.show(center - factor * (center - this.from), center + factor * (this.to - center))
+    }
+
+    moveTo(from, to) {
+        const start = performance.now()
+        const [oldFrom, oldTo] = [this.from, this.to]
+        const move = now => {
+            const done = Math.min((now - start) / 220, 1)
+            const share = 1 - (1 - done) ** 3
+            this.show(oldFrom + share * (from - oldFrom), oldTo + share * (to - oldTo))
+            if (done < 1) requestAnimationFrame(move)
+        }
+        requestAnimationFrame(move)
+    }
+
+    show(from, to) {
+        const length = Math.min(Math.max(to - from, 1e-5), longest)
+        this.from = Math.min(Math.max(from, 0), longest - length)
+        this.to = this.from + length
+        this.draw()
+        document.querySelector("#timeline button").hidden = timelines.every(each => each.isWhole())
+    }
+
+    isWhole() {
+        return this.to - this.from > 0.999 * longest
+    }
+
+    getX(time) {
+        return (time - this.from) / (this.to - this.from) * this.canvas.clientWidth
+    }
+
+    getBlocks(lane) {
+        const blocks = []
+        for (const event of lane) {
+            if (event.to < this.from || event.from > this.to) continue
+            const last = blocks.at(-1)
+            const isNarrow = this.getX(event.to) - this.getX(event.from) < 3
+            if (isNarrow && last?.isNarrow && last.step === event.step && this.getX(event.from) - this.getX(last.to) < 2) {
+                last.to = event.to
+                last.wall += event.wall
+                last.cpu += event.cpu
+                last.runs += event.runs
+            } else {
+                blocks.push({...event, isNarrow})
+            }
+        }
+        return blocks
+    }
+
+    getBlock({offsetX, offsetY}) {
+        const blocks = this.blocks[Math.floor(offsetY / Timeline.lane)] ?? []
+        return blocks.find(block => this.getX(block.from) - 1 <= offsetX && offsetX <= this.getX(block.to) + 1)
+    }
+
+    draw(marked = null) {
+        const {canvas} = this
+        const [width, height] = [canvas.clientWidth, canvas.clientHeight]
+        canvas.width = width * devicePixelRatio
+        canvas.height = height * devicePixelRatio
+        const context = canvas.getContext("2d")
+        context.scale(devicePixelRatio, devicePixelRatio)
+        context.font = `12px ${getComputedStyle(document.body).fontFamily}`
+        context.textBaseline = "middle"
+        this.drawAxis(context, width, height)
+        this.blocks = this.lanes.map(lane => this.getBlocks(lane))
+        this.blocks.forEach((blocks, depth) => blocks.forEach(block => {
+            const left = Math.max(this.getX(block.from), -8)
+            const right = Math.min(this.getX(block.to), width + 8)
+            const top = depth * Timeline.lane
+            const fade = marked === null || marked === block.step ? 0 : 0.8
+            const fill = getMix(getShade(block.cpu / block.wall), getColor("--card"), fade)
+            context.fillStyle = toPaint(fill)
+            context.beginPath()
+            context.roundRect(left, top, Math.max(right - left - 1.5, 1), Timeline.lane - 3, 4)
+            context.fill()
+            if (fade) return
+            const textLeft = Math.max(left, 0) + 7
+            const name = steps[block.step].name + (block.runs > 1 ? ` × ${block.runs}` : "")
+            context.fillStyle = getInk(fill)
+            context.fillText(getFitting(context, name, Math.min(right, width) - textLeft - 7), textLeft,
+                             top + Timeline.lane / 2 - 1)
+        }))
+    }
+
+    drawAxis(context, width, height) {
+        const about = (this.to - this.from) / Math.max(width / 110, 2)
+        const power = 10 ** Math.floor(Math.log10(about))
+        const step = [1, 2, 5, 10].find(each => each * power >= about) * power
+        const decimals = Math.max(0, -Math.floor(Math.log10(step) + 1e-9))
+        const bottom = height - Timeline.axis
+        for (let tick = Math.ceil(this.from / step); tick * step <= this.to; ++tick) {
+            const x = this.getX(tick * step)
+            context.fillStyle = toPaint(getColor("--line"))
+            context.fillRect(x, 0, 1, bottom + 4)
+            context.fillStyle = toPaint(getColor("--muted"))
+            context.fillText(`${(tick * step).toFixed(decimals)} s`, Math.min(x + 4, width - 40), height - 10)
+        }
+    }
+}
+
+function showTimeline() {
+    const legend = document.querySelector("#timeline .right")
+    const drawLegend = () => {
+        legend.replaceChildren()
+        add(legend, "span", "1")
+        for (let i = 0; i < 5; ++i) {
+            add(legend, "i", "", "swatch").style.background = toPaint(getShade(run.threads ** (i / 4)))
+        }
+        add(legend, "span", `${run.threads} threads busy`)
+    }
+    for (const each of runs) timelines.push(new Timeline(each))
+    add(document.querySelector("#timeline"), "p", "Click a step to see it closely, drag to move, Ctrl and scroll to zoom.", "hint")
+    document.querySelector("#timeline button").onclick = () => timelines.forEach(each => each.moveTo(0, longest))
+    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+        drawLegend()
+        timelines.forEach(each => each.draw())
+    })
+    drawLegend()
+}
+
+function getOuterNames(index) {
+    const names = []
+    for (let i = index, depth = steps[index].depth; i >= 0; --i) {
+        if (steps[i].depth < depth) {
+            names.unshift(steps[i].name)
+            depth = steps[i].depth
+        }
+    }
+    return names
+}
+
+function addRow(body, index, isRanked) {
+    const {name, depth, times: [now, earlier]} = steps[index]
+    const getTime = time => isRanked ? time.own : time.wall
+    const getBusy = ({threads}, time) => getTime(time)
+        ? Math.min((isRanked ? time.own_cpu : time.cpu) / getTime(time), threads).toFixed(1) : ""
+    const row = add(body, "tr")
+    const title = add(row, "td")
+    if (isRanked) add(title, "span", getOuterNames(index).map(outer => `${outer} › `).join(""), "muted")
+    else title.style.paddingLeft = `${20 * depth}px`
+    add(title, "span", name)
+    const bars = add(row, "td")
+    for (const time of before ? [now, earlier] : [now]) {
+        add(bars, "span", "", "bar").style.width = `${100 * getTime(time) / longest}%`
+    }
+    add(row, "td", getTime(now).toFixed(3))
+    if (before) {
+        add(row, "td", getTime(earlier).toFixed(3))
+        addChange(add(row, "td"), getTime(now), getTime(earlier), 0.005 * longest)
+    } else {
+        add(row, "td", getPercent(getTime(now) / run.wall))
+    }
+    add(row, "td", getBusy(run, now))
+    if (before) add(row, "td", getBusy(before, earlier))
+    add(row, "td", now.runs)
+    add(row, "td", now.runs > 1 ? getDuration(getTime(now) / now.runs) : "", "muted")
+    row.onpointerenter = () => timelines.forEach(each => each.draw(index))
+    row.onpointerleave = () => timelines.forEach(each => each.draw())
+}
+
+function showSteps(isRanked) {
+    const table = document.querySelector("#steps table")
+    table.tHead.replaceChildren()
+    table.tBodies[0].replaceChildren()
+    const titles = before ? ["Seconds", "Before", "Change", "Threads busy", "Before", "Runs", "Each"]
+                          : ["Seconds", "Share", "Threads busy", "Runs", "Each"]
+    const head = add(table.tHead, "tr")
+    for (const title of [isRanked ? "Step, without its nested steps" : "Step", "", ...titles]) add(head, "th", title)
+    const order = steps.map((_, index) => index)
+    if (isRanked) order.sort((a, b) => steps[b].times[0].own - steps[a].times[0].own)
+    for (const index of order) addRow(table.tBodies[0], index, isRanked)
+}
+
+function showOrders() {
+    const buttons = ["In run order", "Longest first"].map(text => add(document.querySelector("#steps .right"), "button", text))
+    const choose = chosen => {
+        buttons.forEach((button, i) => button.setAttribute("aria-pressed", i === chosen))
+        showSteps(chosen === 1)
+    }
+    buttons.forEach((button, i) => button.onclick = () => choose(i))
+    choose(0)
+}
+
+showAbout()
+showFigures()
+showTimeline()
+showOrders()
+</script>
+</body>
+</html>

@@ -307,9 +307,9 @@ struct Place {
     double x = 0.0;
 };
 
-class TallCellPlacer {
+class MultiRowCellPlacer {
 public:
-    TallCellPlacer(const ktDM &database, Solution wantedPositions);
+    MultiRowCellPlacer(const ktDM &database, Solution wantedPositions);
 
     [[nodiscard]] std::size_t place(const std::vector<std::size_t> &cells);
 
@@ -333,7 +333,7 @@ private:
     Solution solution = db.getSolution();
 };
 
-TallCellPlacer::TallCellPlacer(const ktDM &database, Solution wantedPositions)
+MultiRowCellPlacer::MultiRowCellPlacer(const ktDM &database, Solution wantedPositions)
     : db(database), wanted(std::move(wantedPositions)) {
     const std::vector<BBox> obstacles = db.getFixedCellAndIoPinBoxes();
     for (Row &row : rows) {
@@ -341,7 +341,7 @@ TallCellPlacer::TallCellPlacer(const ktDM &database, Solution wantedPositions)
     }
 }
 
-std::vector<Interval> TallCellPlacer::getFreeX(std::size_t cell, std::size_t bottomRow) const {
+std::vector<Interval> MultiRowCellPlacer::getFreeX(std::size_t cell, std::size_t bottomRow) const {
     const std::size_t span = getSpan(cell);
     if (!isStacked(rows, bottomRow, span)) {
         return {};
@@ -363,7 +363,7 @@ std::vector<Interval> TallCellPlacer::getFreeX(std::size_t cell, std::size_t bot
     return free;
 }
 
-Place TallCellPlacer::getNearestPlace(std::size_t cell) const {
+Place MultiRowCellPlacer::getNearestPlace(std::size_t cell) const {
     const Point target = wanted.getPosition(cell);
     Place best;
     const auto above = std::ranges::lower_bound(rows, target.y, {}, &Row::y);
@@ -390,7 +390,7 @@ Place TallCellPlacer::getNearestPlace(std::size_t cell) const {
     return best;
 }
 
-void TallCellPlacer::put(std::size_t cell, const Place &place) {
+void MultiRowCellPlacer::put(std::size_t cell, const Place &place) {
     solution.x[cell] = place.x;
     solution.y[cell] = rows[place.bottomRow].y;
     const std::vector<BBox> taken{BBox::of(solution.x[cell], solution.y[cell],
@@ -400,7 +400,7 @@ void TallCellPlacer::put(std::size_t cell, const Place &place) {
     }
 }
 
-std::size_t TallCellPlacer::place(const std::vector<std::size_t> &cells) {
+std::size_t MultiRowCellPlacer::place(const std::vector<std::size_t> &cells) {
     std::size_t placed = 0;
     for (const std::size_t cell : cells) {
         const Place nearest = getNearestPlace(cell);
@@ -416,13 +416,13 @@ Solution placeLargestFirst(const ktDM &db, std::vector<std::size_t> cells, Solut
     std::ranges::stable_sort(cells, std::ranges::greater{}, [&](std::size_t c) {
         return db.getGraph().getCell(c).getArea();
     });
-    TallCellPlacer placer(db, std::move(wanted));
+    MultiRowCellPlacer placer(db, std::move(wanted));
     const std::size_t placed = placer.place(cells);
     if (!cells.empty()) {
-        ktlog.echo("{} of {} cell(s) taller than a row placed", placed, cells.size());
+        ktlog.echo("{} of {} multi-row cell(s) placed", placed, cells.size());
     }
     if (placed < cells.size()) {
-        ktlog.warning("{} tall cell(s) found no free place and kept their position",
+        ktlog.warning("{} multi-row cell(s) found no free place and kept their position",
                       cells.size() - placed);
     }
     return placer.getSolution();
@@ -431,7 +431,6 @@ Solution placeLargestFirst(const ktDM &db, std::vector<std::size_t> cells, Solut
 }  // namespace
 
 Solution placeMacros(const ktDM &db, const std::vector<std::size_t> &macros) {
-    const ScopedTimer timer("macros");
     const std::vector<Row> rows = db.getFencedRows();
     const BBox room = getBoxAround(rows);
     MacroSeparator separator(
@@ -457,8 +456,8 @@ Solution placeMacros(const ktDM &db, const std::vector<std::size_t> &macros) {
     return placeLargestFirst(db, macros, std::move(wanted));
 }
 
-Solution placeTallCells(const ktDM &db, const std::vector<std::size_t> &cells) {
-    const ScopedTimer timer("multirow");
+Solution placeMultiRowCells(const ktDM &db, const std::vector<std::size_t> &cells) {
+    const ScopedTimer timer("multi-row cells");
     return placeLargestFirst(db, cells, db.getSolution());
 }
 

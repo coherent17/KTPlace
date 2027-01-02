@@ -8,7 +8,6 @@
 #include "legalizer/tetris/tetris_options.h"
 #include "util/kt_log.h"
 #include "util/kt_reportTable.h"
-#include "util/kt_scopedTimer.h"
 
 #include <algorithm>
 #include <cmath>
@@ -55,7 +54,6 @@ struct Stats {
     double maxDisplacement = 0.0;
     double hpwlBefore = 0.0;
     double hpwlAfter = 0.0;
-    double seconds = 0.0;
 };
 
 void report(const Stats &s) {
@@ -71,7 +69,6 @@ void report(const Stats &s) {
     t.addRow(
         {"HPWL change", std::format("{:+.2f}%", 100.0 * (s.hpwlAfter - s.hpwlBefore) /
                                                     (s.hpwlBefore > 0.0 ? s.hpwlBefore : 1.0))});
-    t.addRow({"seconds", std::format("{:.3f}", s.seconds)});
     t.emit();
 
     if (s.unplaced > 0) {
@@ -258,7 +255,6 @@ void TetrisLegalizer::occupy(const Candidate &site, double width) {
 }
 
 Stats TetrisLegalizer::run(const TetrisOptions &options) {
-    ScopedTimer timer("tetris");
     Stats stats;
     stats.cells = cells.size();
     stats.hpwlBefore = db.getHpwl(target);
@@ -303,7 +299,6 @@ Stats TetrisLegalizer::run(const TetrisOptions &options) {
     }
     stats.hpwlAfter = db.getHpwl(placed);
     hooks.showFrame(placed, {.note = "Legal placement"});
-    stats.seconds = timer.getElapsedSeconds();
     return stats;
 }
 

@@ -114,7 +114,7 @@ private:
 SimplPlacer::SimplPlacer(const ktDM &database, const SimplOptions &options,
                          const ProgressHooks &callbacks)
     : db(database), opts(options), hooks(callbacks) {
-    const ScopedTimer timer("simpl-setup");
+    const ScopedTimer timer("setup");
     measureAverageCell();
     buildLegalizers();
 }
@@ -184,7 +184,7 @@ Solution SimplPlacer::getInitialPlacement() {
     double bestHpwl = std::numeric_limits<double>::max();
     const auto improve = [&](auto buildSystems) {
         for (std::size_t round = 0; round < opts.initMaxIters; ++round) {
-            const ScopedTimer timer("simpl-init");
+            const ScopedTimer timer("start");
             Solution next = lower;
             buildSystems(next);
             solve(next, "initial", rounds, rounds == 0 ? opts.initCgEvery : 0);
@@ -237,7 +237,7 @@ Bounds SimplPlacer::place(Solution lower, std::size_t firstIteration, std::size_
     table.setHeaders({"iteration", "lower bound", "upper bound", "gap", "overflow"});
     for (std::size_t it = firstIteration;; ++it) {
         {
-            const ScopedTimer timer("simpl-legalize");
+            const ScopedTimer timer("look-ahead legalization");
             upper = lower;
             lookAheadLegalize(upper);
         }
@@ -270,12 +270,12 @@ Bounds SimplPlacer::place(Solution lower, std::size_t firstIteration, std::size_
         }
 
         {
-            const ScopedTimer timer("simpl-build");
+            const ScopedTimer timer("build systems");
             getLinearSystems(opts.springFloor)
                 .buildB2B(lower, opts.alphaBase * static_cast<double>(it + 1), upper);
         }
         {
-            const ScopedTimer timer("simpl-solve");
+            const ScopedTimer timer("solve");
             solve(lower, "global", it, opts.cgEvery);
         }
     }

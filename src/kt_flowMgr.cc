@@ -30,12 +30,17 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <functional>
+#include <iomanip>
+#include <ios>
 #include <memory>
+#include <oneapi/tbb/global_control.h>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -59,6 +64,7 @@ Solution run(const ktDM &db, const ProgressHooks &hooks) {
         db.getChecksum(), db.getNumCells(), movable, db.getNumCells() - movable, db.getNumNets(),
         db.getNumPins(), db.getNumRows());
     reportOptions(options);
+    const ScopedTimer timer(std::string(toString(Options::component)));
     return place(db, options, hooks);
 }
 
@@ -70,7 +76,7 @@ struct AlgorithmEntry {
     Placer run = nullptr;
     Placer resume = nullptr;
     Placer placeClusters = nullptr;
-    bool placesTallCells = false;
+    bool placesMultiRowCells = false;
 };
 
 constexpr std::array globalPlacers{
@@ -101,7 +107,7 @@ constexpr std::array legalizers{
     AlgorithmEntry{.name = "ripplelg",
                    .title = "RippleLG",
                    .run = run<ripplelg::runRipplelg, RipplelgOptions>,
-                   .placesTallCells = true},
+                   .placesMultiRowCells = true},
 };
 
 constexpr std::array detailedPlacers{
@@ -156,12 +162,14 @@ private:
 struct CommittedStage {
     std::string stage;
     std::string step;
+    double wallSeconds = 0.0;
+    double cpuSeconds = 0.0;
     double hpwl = 0.0;
     std::uint32_t checksum = 0;
 };
 
-std::string getSeconds(const TimerStats *time, double TimerStats::*field) {
-    return time != nullptr ? std::format("{:.3f}s", time->*field) : std::string();
+std::string getDesignName(const std::string &directory) {
+    return (std::filesystem::path(directory) / "").parent_path().filename().string();
 }
 
 std::string getChange(double before, double after) {
@@ -173,16 +181,46 @@ void reportSummary(std::span<const CommittedStage> stages) {
     table.setHeaders({"stage", "HPWL", "change", "wall", "cpu", "ktDM"});
     double before = 0.0;
     for (const CommittedStage &entry : stages) {
-        const TimerStats *time = TimerRegistry::getInstance().find(entry.stage);
         table.addRow({entry.step == entry.stage ? entry.stage
                                                 : std::format("{} ({})", entry.stage, entry.step),
                       std::format("{:.6e}", entry.hpwl), getChange(before, entry.hpwl),
-                      getSeconds(time, &TimerStats::wallSeconds),
-                      getSeconds(time, &TimerStats::cpuSeconds),
+                      std::format("{:.3f}s", entry.wallSeconds),
+                      std::format("{:.3f}s", entry.cpuSeconds),
                       std::format("{:08x}", entry.checksum)});
         before = entry.hpwl;
     }
     table.emit();
+}
+
+void writeTimerFile(const std::string &path, const std::string &design,
+                    std::span<const CommittedStage> stages) {
+    const std::vector<TimedRun> runs = TimerRegistry::getInstance().getRuns();
+    std::ofstream file(path, std::ios::binary);
+    file << std::format(
+                R"({{"program":"KTPlace {}","threads":{},"design":)", version,
+                tbb::global_control::active_value(tbb::global_control::max_allowed_parallelism))
+         << std::quoted(design) << R"(,"stages":[)";
+    std::string_view separator = "\n";
+    for (const CommittedStage &entry : stages) {
+        file << separator
+             << std::format(R"({{"stage":"{}","algorithm":"{}","hpwl":{:.1f},"ktDM":"{:08x}"}})",
+                            entry.stage, entry.step, entry.hpwl, entry.checksum);
+        separator = ",\n";
+    }
+    file << "\n],\"steps\":[";
+    separator = "\n";
+    for (const TimedRun &run : runs) {
+        const std::chrono::duration<double> start = run.start - runs.front().start;
+        file << separator
+             << std::format(
+                    R"({{"step":"{}","depth":{},"start":{:.6f},"wall":{:.6f},"cpu":{:.6f}}})",
+                    run.step, run.depth, start.count(), run.wallSeconds, run.cpuSeconds);
+        separator = ",\n";
+    }
+    file << "\n]}\n";
+    if (!file.flush()) {
+        ktlog.warning("cannot write '{}'", path);
+    }
 }
 
 }  // namespace
@@ -240,7 +278,7 @@ private:
                            std::function<Solution(const Solution &)> getCells = std::identity());
     void savePlacement(const std::string &outputPath) const;
     void drawPictures();
-    void commit(std::string_view stageName);
+    void commit(std::string_view stageName, const Stopwatch &stopwatch);
 };
 
 FlowMgr::FlowMgr() : pImpl(std::make_unique<Impl>()) {
@@ -383,6 +421,7 @@ void FlowMgr::Impl::finish() {
     if (!committed.empty()) {
         ktlog.beginStep("summary");
         TimerRegistry::getInstance().report();
+        writeTimerFile(options.getTimerFile(), getDesignName(loadedDesign), committed);
         reportSummary(committed);
     }
 }
@@ -396,7 +435,10 @@ void FlowMgr::Impl::readDesign(const std::string &dirPath) {
     loadedDesign = dirPath;
     plots.discard();
     committed.clear();
-    loadDesign(dirPath);
+    hasNewFences = false;
+    runStage("load", [&] {
+        loadDesign(dirPath);
+    });
 }
 
 void FlowMgr::Impl::createFence(const std::string &name, std::vector<BBox> boxes) {
@@ -495,8 +537,6 @@ void FlowMgr::Impl::startStep() {
 
 void FlowMgr::Impl::loadDesign(const std::string &dirPath) {
     ktlog.beginStep("load");
-    ScopedTimer timer("load", true);
-
     std::error_code ec;
     if (!std::filesystem::is_directory(dirPath, ec)) {
         ktlog.fatal("cannot read input directory: {}", dirPath);
@@ -513,7 +553,6 @@ void FlowMgr::Impl::loadDesign(const std::string &dirPath) {
         ktlog.fatal("cannot read the {} design in {}: {}", format->name, dirPath, error.what());
     }
     reportDesign();
-    commit("load");
 }
 
 void FlowMgr::Impl::runScript() {
@@ -583,11 +622,12 @@ void FlowMgr::Impl::placeClusters(const ClusterOptions &clusterOptions) {
 void FlowMgr::Impl::runStage(std::string_view name, const std::function<void()> &work) {
     showNewFences();
     runningStage = name;
+    const Stopwatch stopwatch;
     {
         const ScopedTimer timer(std::string(name), true);
         work();
     }
-    commit(name);
+    commit(name, stopwatch);
 }
 
 void FlowMgr::Impl::runGlobalPlacement() {
@@ -609,7 +649,7 @@ void FlowMgr::Impl::runGlobalPlacement() {
         return;
     }
     runStage("macro legalization", [&] {
-        ktlog.beginStep("macros");
+        ktlog.beginStep("macro legalization");
         db->setSolution(multirow::placeMacros(*db, macros));
     });
     if (globalPlacer->resume != nullptr) {
@@ -623,13 +663,15 @@ void FlowMgr::Impl::runGlobalPlacement() {
 void FlowMgr::Impl::runLegalization() {
     plots.prepare(options.getPlotDir());
     runStage("legalization", [this] {
-        const std::vector<std::size_t> tallCells =
-            legalizer->placesTallCells ? std::vector<std::size_t>{} : db->getCellsTallerThan(1);
-        if (!tallCells.empty()) {
-            ktlog.beginStep("tall cells");
-            db->setSolution(multirow::placeTallCells(*db, tallCells));
+        const std::vector<std::size_t> multiRowCells =
+            legalizer->placesMultiRowCells ? std::vector<std::size_t>{} : db->getCellsTallerThan(1);
+        if (!multiRowCells.empty()) {
+            ktlog.beginStep("legalization");
+            ktlog.echo("{} places cells of one row only, so the multi-row cells go first",
+                       legalizer->title);
+            db->setSolution(multirow::placeMultiRowCells(*db, multiRowCells));
         }
-        const CellsHeldFixed held(*db, tallCells);
+        const CellsHeldFixed held(*db, multiRowCells);
         run(*legalizer, "Legalization", legalizer->run);
     });
     db->checkPlacement();
@@ -655,9 +697,11 @@ void FlowMgr::Impl::drawPictures() {
     }
 }
 
-void FlowMgr::Impl::commit(std::string_view stageName) {
+void FlowMgr::Impl::commit(std::string_view stageName, const Stopwatch &stopwatch) {
     const CommittedStage entry{.stage = std::string(stageName),
                                .step = ktlog.getCurrentStep(),
+                               .wallSeconds = stopwatch.getElapsedSeconds(),
+                               .cpuSeconds = stopwatch.getCpuElapsedSeconds(),
                                .hpwl = db->getHpwl(),
                                .checksum = db->getChecksum()};
     ktlog.echo("committed to ktDM: HPWL {:.6e}, checksum {:08x}", entry.hpwl, entry.checksum);

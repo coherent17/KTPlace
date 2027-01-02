@@ -6,6 +6,7 @@
 #include "geometry/kt_geometry.h"
 #include "io/kt_inputReader.h"
 #include "util/kt_log.h"
+#include "util/kt_scopedTimer.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -394,7 +395,11 @@ std::unique_ptr<ktDM> readLefDef(const fs::path &directory) {
             readLef(file, library);
         }
     };
-    tbb::parallel_invoke(readDef, readLibrary);
+    {
+        const ScopedTimer timer("library");
+        tbb::parallel_invoke(readDef, readLibrary);
+    }
+    const ScopedTimer timer("design");
     auto db = std::make_unique<ktDM>();
     DefReader(*db, library).read(def);
     return db;

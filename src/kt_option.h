@@ -28,6 +28,9 @@ public:
     [[nodiscard]] std::string getLogFile() const {
         return getInWorkDir("ktplace.log");
     }
+    [[nodiscard]] std::string getTimerFile() const {
+        return getInWorkDir("ktplace_timer.json");
+    }
 
     bool parse(int argc, char *argv[]);
     void report() const;

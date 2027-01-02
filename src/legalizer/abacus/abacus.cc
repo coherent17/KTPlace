@@ -8,7 +8,6 @@
 #include "legalizer/abacus/abacus_options.h"
 #include "util/kt_log.h"
 #include "util/kt_reportTable.h"
-#include "util/kt_scopedTimer.h"
 
 #include <algorithm>
 #include <cmath>
@@ -89,7 +88,6 @@ struct Stats {
     double maxDisplacement = 0.0;
     double hpwlBefore = 0.0;
     double hpwlAfter = 0.0;
-    double seconds = 0.0;
 };
 
 double getSquared(double value) {
@@ -108,7 +106,6 @@ void report(const Stats &r) {
     t.addRow(
         {"HPWL change", std::format("{:+.2f}%", 100.0 * (r.hpwlAfter - r.hpwlBefore) /
                                                     (r.hpwlBefore > 0.0 ? r.hpwlBefore : 1.0))});
-    t.addRow({"seconds", std::format("{:.3f}", r.seconds)});
     t.emit();
     if (r.unplaced > 0) {
         ktlog.warning(
@@ -379,7 +376,6 @@ Pass AbacusLegalizer::getBetterPass() const {
 }
 
 Stats AbacusLegalizer::run(const AbacusOptions &params) {
-    const ScopedTimer timer("abacus");
     opts = params;
     Stats res;
     if (cells.empty()) {
@@ -395,7 +391,6 @@ Stats AbacusLegalizer::run(const AbacusOptions &params) {
     res.unplaced = cells.size() - best.placed;
     res.hpwlAfter = db.getHpwl(placed);
     measureDisplacement(res);
-    res.seconds = timer.getElapsedSeconds();
     return res;
 }
 

@@ -251,7 +251,7 @@ void AbcdPlacer::report() const {
 }
 
 std::size_t AbcdPlacer::reorderCells() {
-    const ScopedTimer timer("abcdplace-reorder");
+    const ScopedTimer timer("reorder");
     std::vector<std::size_t> numChanges(segments.size());
     for (const std::vector<std::uint32_t> &group : getIndependentSegments()) {
         parallelFor(
@@ -377,7 +377,7 @@ std::vector<NetInWindow> AbcdPlacer::getNetsIn(std::span<const std::uint32_t> wi
 }
 
 std::size_t AbcdPlacer::matchCells() {
-    const ScopedTimer timer("abcdplace-match");
+    const ScopedTimer timer("match");
     const std::vector<std::vector<std::uint32_t>> sets = getSets(getIndependentCells());
     std::vector<std::vector<Arrival>> arrivals(sets.size());
     parallelFor(
@@ -512,7 +512,7 @@ std::vector<Arrival> AbcdPlacer::getArrivals(std::span<const std::uint32_t> set)
 }
 
 std::size_t AbcdPlacer::swapCells() {
-    const ScopedTimer timer("abcdplace-swap");
+    const ScopedTimer timer("swap");
     const std::vector<std::uint32_t> cells = getCellsInRandomOrder();
     std::vector<Exchange> exchanges(opts.batchSize);
     std::vector<std::uint32_t> lastBatchOfNet(graph.getNumNets(), none);
@@ -745,7 +745,6 @@ Interval AbcdPlacer::getSpace(const RowSegment &segment, std::size_t first,
 }
 
 Solution runAbcdplace(const ktDM &db, const AbcdplaceOptions &options, const ProgressHooks &hooks) {
-    const ScopedTimer timer("abcdplace");
     return AbcdPlacer(db, options, hooks).place();
 }
 

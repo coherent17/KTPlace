@@ -213,6 +213,23 @@ BOOST_AUTO_TEST_CASE(flow_places_a_bookshelf_design_and_writes_pl) {
     BOOST_TEST(c0x >= 1.0);
 }
 
+BOOST_AUTO_TEST_CASE(the_timer_file_has_every_stage_and_every_step) {
+    const ScratchDir dir("timer");
+    writeBookshelfDesign(dir);
+    const kt_option options = getOptionsFor(dir, getDesignDir(dir).string());
+    FlowMgr flow;
+    flow.run(options);
+
+    std::ostringstream times;
+    times << std::ifstream(options.getTimerFile()).rdbuf();
+    for (const char *part :
+         {R"("design":"tiny")", R"({"stage":"load","algorithm":"load","hpwl":)",
+          R"({"stage":"detailed placement","algorithm":"fastdp","hpwl":)",
+          R"({"step":"global placement","depth":0,"start":)", R"({"step":"eplace","depth":1,)"}) {
+        BOOST_TEST(times.view().contains(part), part);
+    }
+}
+
 BOOST_AUTO_TEST_CASE(a_run_draws_every_stage_and_removes_its_snapshots) {
     const ScratchDir dir("plots");
     writeBookshelfDesign(dir);

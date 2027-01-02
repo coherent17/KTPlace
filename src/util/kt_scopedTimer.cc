@@ -4,123 +4,139 @@
 #include "util/kt_reportTable.h"
 
 #include <algorithm>
+#include <chrono>
+#include <cstddef>
 #include <format>
-#include <map>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace ktplace {
 
-TimerRegistry &TimerRegistry::getInstance() {
-    static TimerRegistry registry;
-    return registry;
-}
+namespace {
 
-void TimerRegistry::record(std::string name, double wallSeconds, double cpuSeconds) {
-    if (wallSeconds < 0.0) {
-        return;
-    }
-    std::lock_guard<std::mutex> lock(mutex);
-    TimerStats &entry = stats[name];
-    entry.wallSeconds += wallSeconds;
-    entry.cpuSeconds += cpuSeconds > 0.0 ? cpuSeconds : 0.0;
-    ++entry.calls;
-}
+thread_local std::size_t numOpenTimers = 0;
 
-void TimerRegistry::started(const std::string &name) {
-    std::lock_guard<std::mutex> lock(mutex);
-    firstRun.try_emplace(name, FirstRun{.order = firstRun.size(), .depth = depth});
-    ++depth;
-}
+struct StepNode {
+    StepTime time;
+    std::vector<std::size_t> nested;
+};
 
-void TimerRegistry::stopped() {
-    std::lock_guard<std::mutex> lock(mutex);
-    depth -= depth > 0 ? 1 : 0;
-}
-
-const TimerStats *TimerRegistry::find(const std::string &name) const {
-    std::lock_guard<std::mutex> lock(mutex);
-    const auto it = stats.find(name);
-    return it == stats.end() ? nullptr : &it->second;
-}
-
-std::vector<std::pair<std::string, TimerStats>> TimerRegistry::getSnapshot() const {
-    std::lock_guard<std::mutex> lock(mutex);
-    std::vector<std::pair<std::string, TimerStats>> out;
-    out.reserve(stats.size());
-    for (const auto &[name, entry] : stats) {
-        out.emplace_back(name, entry);
-    }
-    return out;
-}
-
-void TimerRegistry::reset() {
-    std::lock_guard<std::mutex> lock(mutex);
-    stats.clear();
-    firstRun.clear();
-    depth = 0;
-}
-
-void TimerRegistry::report() const {
-    const auto all = getSnapshot();
-    if (all.empty()) {
-        return;
-    }
-    std::vector<std::pair<std::size_t, std::string>> ordered;
-    std::map<std::string, std::size_t> indent;
-    {
-        std::lock_guard<std::mutex> lock(mutex);
-        for (const auto &[name, entry] : all) {
-            const auto it = firstRun.find(name);
-            const bool known = it != firstRun.end();
-            ordered.emplace_back(known ? it->second.order : firstRun.size(), name);
-            indent[name] = known ? it->second.depth : 0;
+std::size_t getNestedStep(std::vector<StepNode> &nodes, std::size_t outer, const TimedRun &run) {
+    for (const std::size_t node : nodes[outer].nested) {
+        if (nodes[node].time.step == run.step) {
+            return node;
         }
     }
-    std::ranges::stable_sort(ordered);
-    const std::map<std::string, TimerStats> byName(all.begin(), all.end());
-
-    ReportTable table("Timings, in run order; a nested phase is part of the one above it");
-    table.setHeaders({"phase", "wall", "cpu", "calls", "cpu/wall"});
-    for (const auto &[order, name] : ordered) {
-        const TimerStats &entry = byName.at(name);
-        table.addRow({std::string(2 * indent[name], ' ') + name,
-                      std::format("{:.3f}s", entry.wallSeconds),
-                      std::format("{:.3f}s", entry.cpuSeconds), std::to_string(entry.calls),
-                      std::format("{:.2f}x", entry.getParallelism())});
-    }
-    table.emit();
+    nodes[outer].nested.push_back(nodes.size());
+    nodes.push_back({.time = {.step = run.step, .depth = run.depth}, .nested = {}});
+    return nodes.size() - 1;
 }
 
-ScopedTimer::ScopedTimer(std::string name, bool announceOnExit)
-    : timerName(std::move(name)), announce(announceOnExit) {
-    TimerRegistry::getInstance().started(timerName);
-}
-
-ScopedTimer::~ScopedTimer() {
-    const double wall = getElapsedSeconds();
-    const double cpu = getCpuElapsedSeconds();
-    TimerRegistry::getInstance().stopped();
-    TimerRegistry::getInstance().record(timerName, wall, cpu);
-    if (announce) {
-        ktlog.echo("finished in {:.3f}s wall, {:.3f}s cpu", wall, cpu);
+void addNestedSteps(const std::vector<StepNode> &nodes, std::size_t outer,
+                    std::vector<StepTime> &steps) {
+    for (const std::size_t node : nodes[outer].nested) {
+        steps.push_back(nodes[node].time);
+        addNestedSteps(nodes, node, steps);
     }
 }
+
+}  // namespace
 
 double Stopwatch::getElapsedSeconds() const {
-    using clock = std::chrono::steady_clock;
-    return std::chrono::duration<double>(clock::now() - start).count();
+    return std::chrono::duration<double>(Clock::now() - start).count();
 }
 
 double Stopwatch::getCpuElapsedSeconds() const {
     return getCpuSeconds() - cpuStart;
 }
 
-double ScopedTimer::getElapsedSeconds() const {
-    return stopwatch.getElapsedSeconds();
+TimerRegistry &TimerRegistry::getInstance() {
+    static TimerRegistry registry;
+    return registry;
 }
 
-double ScopedTimer::getCpuElapsedSeconds() const {
-    return stopwatch.getCpuElapsedSeconds();
+void TimerRegistry::add(TimedRun run) {
+    const std::scoped_lock lock(mutex);
+    runs.push_back(std::move(run));
+}
+
+void TimerRegistry::reset() {
+    const std::scoped_lock lock(mutex);
+    runs.clear();
+}
+
+std::vector<TimedRun> TimerRegistry::getRuns() const {
+    std::vector<TimedRun> ordered;
+    {
+        const std::scoped_lock lock(mutex);
+        ordered = runs;
+    }
+    std::ranges::stable_sort(ordered, {}, [](const TimedRun &run) {
+        return std::pair(run.start, run.depth);
+    });
+    return ordered;
+}
+
+std::vector<StepTime> TimerRegistry::getSteps() const {
+    constexpr std::size_t wholeRun = 0;
+    std::vector<StepNode> nodes(1);
+    std::vector<std::size_t> outerSteps;
+    for (const TimedRun &run : getRuns()) {
+        outerSteps.resize(run.depth, wholeRun);
+        const std::size_t outer = outerSteps.empty() ? wholeRun : outerSteps.back();
+        const std::size_t step = getNestedStep(nodes, outer, run);
+        nodes[step].time.wallSeconds += run.wallSeconds;
+        nodes[step].time.cpuSeconds += run.cpuSeconds;
+        ++nodes[step].time.numRuns;
+        nodes[outer].time.nestedSeconds += run.wallSeconds;
+        outerSteps.push_back(step);
+    }
+    std::vector<StepTime> steps;
+    addNestedSteps(nodes, wholeRun, steps);
+    return steps;
+}
+
+void TimerRegistry::report() const {
+    const std::vector<StepTime> steps = getSteps();
+    if (steps.empty()) {
+        return;
+    }
+    double total = 0.0;
+    for (const StepTime &step : steps) {
+        total += step.depth == 0 ? step.wallSeconds : 0.0;
+    }
+    ReportTable table("Time per step, in run order; own: the part outside its nested steps");
+    table.setHeaders({"step", "wall", "share", "own", "cpu", "cpu/wall", "runs"});
+    for (const StepTime &step : steps) {
+        const double wall = std::max(step.wallSeconds, 1e-9);
+        table.addRow(
+            {std::string(2 * step.depth, ' ') + step.step, std::format("{:.3f}s", step.wallSeconds),
+             std::format("{:.1f}%", 100.0 * step.wallSeconds / std::max(total, 1e-9)),
+             step.nestedSeconds > 0.0
+                 ? std::format("{:.3f}s", step.wallSeconds - step.nestedSeconds)
+                 : std::string(),
+             std::format("{:.3f}s", step.cpuSeconds),
+             std::format("{:.2f}x", step.cpuSeconds / wall), std::to_string(step.numRuns)});
+    }
+    table.emit();
+}
+
+ScopedTimer::ScopedTimer(std::string stepName, bool announceOnExit)
+    : step(std::move(stepName)), announce(announceOnExit), depth(numOpenTimers++) {}
+
+ScopedTimer::~ScopedTimer() {
+    --numOpenTimers;
+    const double wall = stopwatch.getElapsedSeconds();
+    const double cpu = stopwatch.getCpuElapsedSeconds();
+    TimerRegistry::getInstance().add({.step = std::move(step),
+                                      .depth = depth,
+                                      .start = stopwatch.getStart(),
+                                      .wallSeconds = wall,
+                                      .cpuSeconds = cpu});
+    if (announce) {
+        ktlog.echo("finished in {:.3f}s wall, {:.3f}s cpu", wall, cpu);
+    }
 }
 
 }  // namespace ktplace

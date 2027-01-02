@@ -308,7 +308,7 @@ std::vector<RowSegment> FastDetailedPlacer::getSegmentsIn(const BBox &box,
 }
 
 void FastDetailedPlacer::run(Pass pass, double allowedLoss) {
-    const ScopedTimer timer("fastdp passes");
+    const ScopedTimer timer("pass");
     const auto rowsPerStripe = static_cast<double>(std::max<std::size_t>(opts.stripeRows, 1));
     const std::vector<BBox> stripes =
         getStripes(area, rowsPerStripe * db.getRowHeight(), numPasses++);
@@ -416,7 +416,6 @@ void FastDetailedPlacer::report() const {
 }
 
 Solution runFastdp(const ktDM &db, const FastdpOptions &options, const ProgressHooks &hooks) {
-    const ScopedTimer timer("fastdp");
     return FastDetailedPlacer(db, options, hooks).place();
 }
 

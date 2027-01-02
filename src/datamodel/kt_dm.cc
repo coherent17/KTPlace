@@ -685,7 +685,7 @@ std::vector<BBox> ktDM::getFixedCellAndIoPinBoxes() const {
 }
 
 void ktDM::checkPlacement() const {
-    const ScopedTimer checkTimer("place-check");
+    const ScopedTimer timer("placement check");
     const std::vector<Defect> counts = getLegalityCounts();
     const bool isLegal = std::ranges::all_of(counts, [](const Defect &defect) {
         return defect.count == 0;

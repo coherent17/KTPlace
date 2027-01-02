@@ -121,6 +121,7 @@ BOOST_AUTO_TEST_CASE(every_artifact_is_derived_from_the_work_dir) {
     BOOST_TEST(opt.getOutputPath() == (work / "placed.pl").string());
     BOOST_TEST(opt.getPlotDir() == (work / "plots").string());
     BOOST_TEST(opt.getLogFile() == (work / "ktplace.log").string());
+    BOOST_TEST(opt.getTimerFile() == (work / "ktplace_timer.json").string());
 }
 
 BOOST_AUTO_TEST_CASE(the_work_dir_defaults_to_the_current_directory) {
