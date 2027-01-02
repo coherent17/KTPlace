@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -17,6 +18,7 @@ public:
     std::string tclFile;
     std::string command;
     Mode mode = Mode::Batch;
+    std::size_t threads = 0;
     bool verbose = false;
 
     [[nodiscard]] std::string getOutputPath() const {

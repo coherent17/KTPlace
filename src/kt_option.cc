@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
+#include <cstddef>
 #include <filesystem>
 #include <format>
 #include <numeric>
@@ -30,6 +32,16 @@ bool isAnyOf(std::string_view arg, std::string_view shortName, std::string_view 
     ktlog.echo("");
     kt_option::printUsage();
     ktlog.fatal(message);
+}
+
+std::size_t getThreadCount(std::string_view text) {
+    std::size_t threads = 0;
+    const char *end = text.data() + text.size();
+    const auto [stop, error] = std::from_chars(text.data(), end, threads);
+    if (error != std::errc() || stop != end || threads == 0) {
+        throw std::runtime_error(std::format("'{}' is not a number of threads", text));
+    }
+    return threads;
 }
 
 }  // namespace
@@ -89,6 +101,10 @@ bool kt_option::parse(int argc, char *argv[]) {
             verbose = true;
         } else if (isAnyOf(arg, "-tcl", "--tcl")) {
             tclFile = value();
+        } else if (isAnyOf(arg, "-j", "--threads")) {
+            threads = getThreadCount(value());
+        } else if (arg.starts_with("-j")) {
+            threads = getThreadCount(arg.substr(2));
         } else {
             usageError(std::format("Unknown command-line option: {}", arg));
         }
@@ -123,6 +139,7 @@ void kt_option::report() const {
     config.add("plot directory", getPlotDir());
     config.add("log file", getLogFile());
     config.add("timer file", getTimerFile());
+    config.add("threads", threads > 0 ? std::to_string(threads) : "automatic");
     if (verbose) {
         config.add("trace file", Logger::tracePathFor(getLogFile()));
     }
@@ -147,6 +164,8 @@ Options:
                             the default flow; read_design, gplace_design,
                             legalize_placement, detail_place, write_placement
                             ... make the script the flow itself
+  -j, --threads <n>         How many threads to use (default: all this machine
+                            has); the placement is the same with any number
   --shell                   Interactive Tcl console (prompt on stderr)
   -v, --verbose             Also send trace diagnostics to the console.
                             <log>_trace.log is always written either way

@@ -230,6 +230,7 @@ struct FlowOptions {
     std::string legalizer = "abacus";
     std::string detailedPlacer = "fastdp";
     std::size_t macroRows = 3;
+    std::size_t threads = 0;
 
     static constexpr auto getConfigurableOptions() {
         return std::tuple{
@@ -240,6 +241,9 @@ struct FlowOptions {
             option("macro_rows", &FlowOptions::macroRows,
                    "movable cells of more rows are macros: they are legalized first, and the "
                    "other cells are placed again around them"),
+            option("threads", &FlowOptions::threads,
+                   "how many threads to use from the next step on, unless -j on the command line "
+                   "says it; 0 is all this machine has"),
         };
     }
 };

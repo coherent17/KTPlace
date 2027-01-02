@@ -13,10 +13,13 @@
 
 #include <algorithm>
 #include <boost/test/unit_test.hpp>
+#include <cstddef>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <oneapi/tbb/global_control.h>
+#include <oneapi/tbb/info.h>
 #include <random>
 #include <set>
 #include <sstream>
@@ -228,6 +231,28 @@ BOOST_AUTO_TEST_CASE(the_timer_file_has_every_stage_and_every_step) {
           R"({"step":"global placement","depth":0,"start":)", R"({"step":"eplace","depth":1,)"}) {
         BOOST_TEST(times.view().contains(part), part);
     }
+}
+
+BOOST_AUTO_TEST_CASE(the_number_of_threads_on_the_command_line_goes_before_the_option) {
+    const ScratchDir dir("threads");
+    writeBookshelfDesign(dir);
+    kt_option options = getOptionsFor(dir, getDesignDir(dir).string());
+    const auto getThreadsOfRun = [&options] {
+        std::size_t threads = 0;
+        FlowMgr flow;
+        flow.setCommitHook([&threads](std::string_view, const ktDM &) {
+            threads =
+                tbb::global_control::active_value(tbb::global_control::max_allowed_parallelism);
+        });
+        flow.run(options);
+        return threads;
+    };
+    const auto usable = static_cast<std::size_t>(tbb::info::default_concurrency());
+    BOOST_TEST(getThreadsOfRun() == usable);
+    ConfigMgr::getInstance().set(Component::Flow, "threads", 1);
+    BOOST_TEST(getThreadsOfRun() == 1U);
+    options.threads = 2;
+    BOOST_TEST(getThreadsOfRun() == std::min<std::size_t>(2, usable));
 }
 
 BOOST_AUTO_TEST_CASE(a_run_draws_every_stage_and_removes_its_snapshots) {
