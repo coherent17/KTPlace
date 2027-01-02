@@ -349,7 +349,8 @@ BOOST_AUTO_TEST_CASE(flow_exits_on_an_unknown_algorithm) {
     expectFatal(
         [&] {
             FlowMgr flow;
-            ConfigMgr::getInstance().set(Component::Flow, "algorithm", std::string("no_such_algo"));
+            ConfigMgr::getInstance().set(Component::GlobalPlacer, "algorithm",
+                                         std::string("no_such_algo"));
             const kt_option opt = getOptionsFor(dir, getDesignDir(dir).string());
             flow.run(opt);
         },
@@ -366,7 +367,8 @@ BOOST_AUTO_TEST_CASE(an_unknown_legalizer_stops_the_run_before_global_placement)
             flow.setCommitHook([&](std::string_view stage, const ktDM &) {
                 stages.emplace_back(stage);
             });
-            ConfigMgr::getInstance().set(Component::Flow, "legalizer", std::string("no_such_algo"));
+            ConfigMgr::getInstance().set(Component::Legalizer, "algorithm",
+                                         std::string("no_such_algo"));
             flow.run(getOptionsFor(dir, getDesignDir(dir).string()));
         },
         "unknown legalizer 'no_such_algo'");
@@ -377,7 +379,7 @@ BOOST_AUTO_TEST_CASE(flow_reads_the_placer_from_its_tcl_script) {
     const ScratchDir dir("tclalgo");
     writeBookshelfDesign(dir);
     const fs::path script = fs::path(dir.getStr()) / "run.tcl";
-    std::ofstream(script) << "add_option flow algorithm no_such_algo\n";
+    std::ofstream(script) << "add_option global_placer algorithm no_such_algo\n";
     expectFatal(
         [&] {
             FlowMgr flow;
@@ -438,7 +440,7 @@ BOOST_AUTO_TEST_CASE(clusters_need_a_placer_that_can_go_on_from_them) {
                 FlowMgr flow;
                 ConfigMgr::getInstance().set(Component::Cluster, "algorithm",
                                              std::string("louvain"));
-                ConfigMgr::getInstance().set(Component::Flow, "algorithm", placer);
+                ConfigMgr::getInstance().set(Component::GlobalPlacer, "algorithm", placer);
                 flow.run(getOptionsFor(dir, getDesignDir(dir).string()));
             },
             "use eplace or simpl");

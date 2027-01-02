@@ -183,7 +183,7 @@ The console also has `layout_*` commands that select cells, move the view and sa
 ## Options
 
 ```tcl
-add_option flow algorithm simpl
+add_option global_placer algorithm simpl
 add_option visualizer plot 0
 ```
 
@@ -192,16 +192,16 @@ useful ones:
 
 | component | key | effect (default) |
 | --- | --- | --- |
-| `flow` | `algorithm` | global placer: `eplace`, `simpl`, `ntuplace1`, `kraftwerk2` (`eplace`) |
-| `flow` | `legalizer` | `abacus`, `tetris`, `ripplelg` (`abacus`) |
-| `flow` | `detailed_placer` | `fastdp`, `abcdplace` (`fastdp`) |
-| `flow` | `macro_rows` | movable cells of more rows than this are macros (`3`) |
-| `flow` | `threads` | how many threads to use from the next step on, unless `-j` says it; `0` is all the machine has (`0`) |
+| `global_placer` | `algorithm` | `eplace`, `simpl`, `ntuplace1`, `kraftwerk2` (`eplace`) |
+| `global_placer` | `macros_first` | give movable macros (cells of more than 3 rows) their legal places first, then place the other cells again around them (`1`) |
+| `legalizer` | `algorithm` | `abacus`, `tetris`, `ripplelg` (`abacus`) |
+| `detailed_placer` | `algorithm` | `fastdp`, `abcdplace` (`fastdp`) |
 | `cluster` | `algorithm` | `louvain` or `leiden` places clusters of connected cells first (`none`) |
 | `eplace` | `overflow` | stop when this share of the cell area is in overfull bins; less is slower (`0.07`) |
 | `eplace` | `density` | how full a bin may be (`0.97`) |
 | `eplace` | `growth` | how fast the spreading force grows; closer to `1` is slower and a little better (`1.015`) |
 | `fastdp` | `loss_passes` | passes in which a swap may lose wirelength; more are slower and a little better (`20`) |
+| `flow` | `threads` | how many threads to use from the next step on, unless `-j` says it; `0` is all the machine has (`0`) |
 | `visualizer` | `plot` | `0` draws no pictures, which saves time on large designs (`1`) |
 | `visualizer` | `anim_max_frames` | most frames in a GIF (`360`) |
 

@@ -570,10 +570,11 @@ void FlowMgr::Impl::runScript() {
 }
 
 void FlowMgr::Impl::chooseAlgorithms() {
-    const auto chosen = loadOptions<FlowOptions>();
-    globalPlacer = &getChosen(globalPlacers, chosen.algorithm, "placer");
-    legalizer = &getChosen(legalizers, chosen.legalizer, "legalizer");
-    detailedPlacer = &getChosen(detailedPlacers, chosen.detailedPlacer, "detailed placer");
+    globalPlacer =
+        &getChosen(globalPlacers, loadOptions<GlobalPlacerOptions>().algorithm, "placer");
+    legalizer = &getChosen(legalizers, loadOptions<LegalizerOptions>().algorithm, "legalizer");
+    detailedPlacer = &getChosen(detailedPlacers, loadOptions<DetailedPlacerOptions>().algorithm,
+                                "detailed placer");
 }
 
 void FlowMgr::Impl::run(const AlgorithmEntry &algorithm, std::string_view heading, Placer place) {
@@ -659,9 +660,9 @@ void FlowMgr::Impl::runGlobalPlacement() {
         run(*globalPlacer, "Global placement",
             usesClusters ? globalPlacer->resume : globalPlacer->run);
     });
-    const std::vector<std::size_t> macros =
-        db->getCellsTallerThan(loadOptions<FlowOptions>().macroRows);
-    if (macros.empty()) {
+    constexpr std::size_t mostRowsOfACell = 3;
+    const std::vector<std::size_t> macros = db->getCellsTallerThan(mostRowsOfACell);
+    if (macros.empty() || !loadOptions<GlobalPlacerOptions>().macrosFirst) {
         return;
     }
     runStage("macro legalization", [&] {

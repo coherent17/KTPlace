@@ -289,7 +289,7 @@ BOOST_AUTO_TEST_CASE(the_types_example_keeps_each_type) {
     BOOST_TEST(getStored<int>(Component::Simpl, "grid") == 64);
     BOOST_TEST(getStored<double>(Component::Simpl, "alpha_base") == 1.5e-3);
     BOOST_TEST(getOptionsOf(Component::Simpl).get<bool>("fences").value_or(true) == false);
-    BOOST_TEST(getStored<std::string>(Component::Flow, "algorithm") == "kraftwerk2");
+    BOOST_TEST(getStored<std::string>(Component::GlobalPlacer, "algorithm") == "kraftwerk2");
 }
 
 BOOST_AUTO_TEST_CASE(the_computed_example_runs_ordinary_tcl) {
@@ -366,8 +366,8 @@ BOOST_AUTO_TEST_CASE(an_option_value_is_taken_from_a_variable) {
 
 BOOST_AUTO_TEST_CASE(a_braced_value_stays_a_string) {
     const OptionsFixture fixture;
-    (void)getTclInterpreter().eval("add_option flow algorithm {64}\n");
-    BOOST_TEST(getStored<std::string>(Component::Flow, "algorithm") == "64");
+    (void)getTclInterpreter().eval("add_option global_placer algorithm {64}\n");
+    BOOST_TEST(getStored<std::string>(Component::GlobalPlacer, "algorithm") == "64");
 }
 
 BOOST_AUTO_TEST_CASE(a_component_reads_its_own_options) {
