@@ -234,6 +234,9 @@ BOOST_AUTO_TEST_CASE(row_segments_hold_the_cells_between_the_obstacles) {
     const std::uint32_t right = add("right", 20.0, 0.0);
     const std::uint32_t left = add("left", 14.0, 0.0);
     (void)add("offRow", 4.0, 5.0);
+    Vertex &ioPin = db.getGraph().getCell(add("ioPin", 20.0, 10.0));
+    ioPin.isTerminal = true;
+    ioPin.isIoPin = true;
     const std::vector<RowSegment> segments = db.getRowSegments();
     BOOST_REQUIRE(segments.size() == 5);
     BOOST_TEST((segments[1].x == Interval(6.0, 10.0)));

@@ -33,9 +33,12 @@ struct SiteGrid {
         return getSiteAtOrBefore(gap.end) - getSiteAtOrAfter(gap.start);
     }
     [[nodiscard]] double getClampedSite(double x, double width, const Interval &gap) const {
+        const double nearest = getNearestSite(x);
+        if (nearest >= gap.start && nearest + width <= gap.end) {
+            return nearest;
+        }
         const double first = getSiteAtOrAfter(gap.start);
-        return std::clamp(getNearestSite(x), first,
-                          std::max(first, getSiteAtOrBefore(gap.end - width)));
+        return std::clamp(nearest, first, std::max(first, getSiteAtOrBefore(gap.end - width)));
     }
     [[nodiscard]] std::optional<double> getFittingSite(double x, double width,
                                                        const Interval &gap) const {
