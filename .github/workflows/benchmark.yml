@@ -1,0 +1,146 @@
+name: Benchmark
+
+# Started by hand: places designs with a branch and with the version it is compared with,
+# one after the other on the same machine, and writes a table of wirelengths and times.
+#   gh workflow run benchmark.yml --ref <branch> -f designs="ISPD_2005 ICCAD04/ibm01" \
+#     -f options="add_option flow algorithm simpl"
+on:
+  workflow_dispatch:
+    inputs:
+      designs:
+        description: Suites or single designs
+        default: ISPD_2005 ICCAD04 ISPD_2015
+      options:
+        description: Tcl commands that set options for this branch
+      before:
+        description: Branch, tag or commit to compare with
+        default: main
+      optionsBefore:
+        description: Tcl commands that set options for the version before
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build both versions
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+    outputs:
+      designs: ${{ steps.designs.outputs.list }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: now
+
+      - uses: actions/checkout@v4
+        with:
+          path: before
+          ref: ${{ inputs.before }}
+
+      - name: List the designs
+        id: designs
+        env:
+          designs: ${{ inputs.designs }}
+        run: |
+          cd now/benchmark
+          list=$(for name in $designs; do
+            find {bookshelf,lefdef}/"$name" \( -name '*.nodes*' -o -name '*.def*' \) -printf '%h\n' \
+              2> /dev/null || true
+          done | sort -u | jq -Rnc '[inputs]')
+          echo "list=$list" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Restore what earlier runs compiled
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-linux-${{ github.sha }}
+          restore-keys: ccache-linux-
+
+      - name: Build
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install --no-install-recommends ccache
+          for version in now before; do
+            git -C $version submodule --quiet update --init --depth 1 --jobs 8
+            make -C $version -j"$(nproc)" DEBUG_INFO=
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: programs
+          path: '*/build/bin/ktplace'
+          retention-days: 1
+
+  place:
+    name: ${{ matrix.design }}
+    needs: build
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        design: ${{ fromJson(needs.build.outputs.designs) }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: benchmark/${{ matrix.design }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: programs
+
+      - name: Place it with both versions
+        id: place
+        env:
+          design: benchmark/${{ matrix.design }}
+          now: ${{ inputs.options }}
+          before: ${{ inputs.optionsBefore }}
+        run: |
+          name=$(basename "$design")
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          for version in now before; do
+            printf 'add_option visualizer plot 0\n%s\n' "${!version}" > $version.tcl
+            chmod +x $version/build/bin/ktplace
+            $version/build/bin/ktplace "$design" -w "runs/$version/$name" -tcl $version.tcl
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: run-${{ steps.place.outputs.name }}
+          path: runs/*/*/ktplace_timer.json
+
+  compare:
+    name: Compare
+    needs: place
+    if: always()
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: run-*
+          path: runs
+          merge-multiple: true
+
+      - run: scripts/compare_results.py runs/now runs/before | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runs
+          path: runs/

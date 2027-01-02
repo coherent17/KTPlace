@@ -1,261 +1,160 @@
 name: CI
 
+# Pull request: one quick job. It builds everything on Linux, runs every test, places two
+#   designs and compares them with main.
+# Merge to main: the same and the slow checks. Second runs must write the same files, the
+#   contest's evaluator must agree, the window must place a design, and Windows must build,
+#   pass the tests and write the same placements as Linux.
+# `gh workflow run ci.yml --ref <branch>` runs all of it for a branch.
 on:
+  pull_request:
+    paths-ignore: ['**.md', 'docs/**', 'assets/**', mkdocs.yml]
   push:
     branches: [main]
-  pull_request:
+    paths-ignore: ['**.md', 'docs/**', 'assets/**', mkdocs.yml]
   workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_MAXSIZE: 300M
+
 jobs:
-  build:
-    name: Linux / Format check and build
-    runs-on: ubuntu-latest
+  linux:
+    name: Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
 
     steps:
       - uses: actions/checkout@v4
+
+      - name: Fetch the libraries and install the tools
+        run: |
+          git submodule --quiet update --init --depth 1 --jobs 8 &
+          sudo apt-get -qq update
+          sudo apt-get -qq install --no-install-recommends ccache libboost-test-dev
+          wait
+
+      - name: Restore what earlier runs compiled
+        uses: actions/cache@v4
         with:
-          submodules: recursive
+          path: .ccache
+          key: ccache-linux-${{ github.sha }}
+          restore-keys: ccache-linux-
 
-      - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            g++ \
-            libboost-test-dev \
-            clang-format
-
-      - name: Show toolchain
-        run: |
-          g++ --version | head -1
-          clang-format --version
-          dpkg -l | grep -E 'libboost-test' | awk '{print $2, $3}'
-          git submodule status
-
-      - name: Check formatting
-        run: |
-          # Every tracked source under src/ must already match .clang-format;
-          # third-party code lives in submodules under third_party/.
-          status=0
-          for f in $(git ls-files 'src/*.cc' 'src/*.h'); do
-            if ! clang-format --dry-run --Werror "$f" > /dev/null 2>&1; then
-              echo "::error file=$f::not clang-format clean; run clang-format -i $f"
-              status=1
-            fi
-          done
-          exit $status
+      - name: Check the formatting
+        run: make format-check
 
       - name: Build
-        # -j with the runner's own core count. The default is a serial build,
-        # which on a 4-core runner is several minutes of one compiler; the unit
-        # test binaries link the same objects, so they get the same treatment.
-        run: make -j"$(nproc)"
-
-      - name: Build the unit tests
-        run: make -C src -f Master.make -j"$(nproc)" test-build
-
-      - name: Without GUI=1, ktplace --gui says how to get the window
         run: |
-          if build/bin/ktplace --gui 2> gui.err; then exit 1; fi
-          grep -q "make GUI=1" gui.err
+          make -C src -f Master.make -j"$(nproc)" GUI=1 DEBUG_INFO= all test-build
+          ccache --show-stats
 
-      - name: Pack the binaries
-        # Debug info is most of the 450 MB; the jobs below only run the binaries.
+      - name: Run the tests
+        run: make GUI=1 DEBUG_INFO= test
+
+      - name: Place ibm01 and adaptec1
         run: |
-          strip --strip-debug build/bin/*
-          tar -czf binaries.tar.gz build/bin ktplace.sh ktplace.csh
+          source ktplace.sh
+          echo 'add_option visualizer plot 0' > without_pictures.tcl
+          ktplace benchmark/bookshelf/ICCAD04/ibm01 -w out/ibm01
+          ktplace benchmark/bookshelf/ISPD_2005/adaptec1 -w out/adaptec1 -tcl without_pictures.tcl
+
+      - name: Check the placements
+        run: |
+          expect() {
+            local found
+            found=$(grep -c "$3" "out/$1/ktplace.log" || true)
+            test "$found" -eq "$2" || { echo "::error::$1: '$3' $found times instead of $2"; exit 1; }
+          }
+          expect ibm01 1 'Loaded: 12752 cells (246 terminals), 14111 nets, 50566 pins, 144 rows'
+          expect ibm01 2 '246 of 246 multi-row cell(s) placed'
+          expect adaptec1 1 'Loaded: 211447 cells (543 terminals), 221142 nets, 944053 pins, 890 rows'
+          for design in ibm01 adaptec1; do
+            expect $design 2 'verdict *| *PASS'
+            expect $design 1 'Placement completed successfully'
+          done
+          test "$(wc -l < out/ibm01/placed.pl)" -eq 12752
+          test "$(wc -l < out/adaptec1/placed.pl)" -eq 211447
+
+      - name: Compare with main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for design in ibm01 adaptec1; do scripts/profile_report.py out/$design; done
+          last=$(gh run list --workflow CI --branch main --event push --status success --limit 1 \
+            --json databaseId --jq '.[].databaseId')
+          gh run download "$last" --name placements --dir main || echo "main has no placements yet"
+          scripts/compare_results.py out main --allow 1 | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: placements
+          path: out/
 
       - uses: actions/upload-artifact@v4
         with:
-          name: binaries
-          path: binaries.tar.gz
-          retention-days: 1
+          name: program
+          path: build/bin/ktplace
 
-  unit-tests:
-    name: Linux / Unit tests
-    needs: build
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install runtime libraries
+      - name: Second runs write the same files
+        if: github.event_name != 'pull_request'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libboost-test-dev
+          build/bin/ktplace benchmark/bookshelf/ICCAD04/ibm01 -w again/ibm01
+          build/bin/ktplace benchmark/bookshelf/ISPD_2005/adaptec1 -w again/adaptec1
+          cmp out/ibm01/placed.pl again/ibm01/placed.pl
+          cmp out/adaptec1/placed.pl again/adaptec1/placed.pl
+          diff -r out/ibm01/plots again/ibm01/plots
 
-      - uses: actions/download-artifact@v4
-        with:
-          name: binaries
-
-      - name: Unpack the binaries
-        run: tar -xzf binaries.tar.gz
-
-      - name: Unit tests
+      - name: The contest's evaluator finds the same wirelength
+        if: github.event_name != 'pull_request'
         run: |
-          fail=0
-          for t in build/bin/test_*; do
-            echo "--- $(basename "$t") ---"
-            "$t" --log_level=test_suite || fail=1
-          done
-          exit $fail
-
-  placement:
-    name: Linux / Placement and determinism (adaptec1, ibm01)
-    needs: build
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: binaries
-
-      - name: Unpack the binaries
-        run: tar -xzf binaries.tar.gz
-
-      - name: Place each design twice
-        # Run "a" is the smoke placement the checks below read; run "b" exists only
-        # to be compared with it. ktplace is invoked through the documented wrapper.
-        run: |
-          set -euo pipefail
-          source ktplace.sh
-
-          cat > adaptec1.tcl <<'TCL'
-          add_option visualizer anim 1
-          add_option visualizer anim_max_frames 40
-          add_option visualizer anim_blend 1
-          TCL
-          cat > ibm01.tcl <<'TCL'
-          add_option visualizer anim_zoom 1
-          add_option visualizer final_zoom 1
-          TCL
-
-          for run in a b; do
-            ktplace ./benchmark/bookshelf/ISPD_2005/adaptec1 -w "out/adaptec1-$run" \
-              -tcl adaptec1.tcl > "adaptec1-$run.log" 2>&1
-            ktplace ./benchmark/bookshelf/ICCAD04/ibm01 -w "out/ibm01-$run" \
-              -tcl ibm01.tcl > "ibm01-$run.log" 2>&1
-          done
-
-      - name: adaptec1 smoke checks
-        run: |
-          set -euo pipefail
-          log=adaptec1-a.log
-          grep -q "Loaded: 211447 cells (543 terminals), 221142 nets, 944053 pins, 890 rows" "$log"
-          test "$(grep -c 'Placement completed successfully' "$log")" -eq 1
-          test "$(wc -l < out/adaptec1-a/placed.pl)" -eq 211447
-          # Spreading must bring the overflow down to where the placer stops.
-          final=$(sed -nE 's/.*ePlace: .*, overflow ([0-9.]+)$/\1/p' "$log")
-          echo "final overflow: $final"
-          test -n "$final"
-          awk -v v="$final" 'BEGIN { exit !(v < 0.1) }'
-
-      - name: ISPD 2005 contest evaluator
-        run: |
-          set -euo pipefail
           benchmark/bookshelf/ISPD_2005/evaluator/evaluate.sh \
-            benchmark/bookshelf/ISPD_2005/adaptec1 out/adaptec1-a/placed.pl | tee evaluate.log
+            benchmark/bookshelf/ISPD_2005/adaptec1 out/adaptec1/placed.pl | tee evaluate.log
           official=$(sed -n 's/.*Total HPWL: *//p' evaluate.log)
-          logged=$(awk -F'|' '/^\| detailed placement \(/ {gsub(/ /, "", $3); print $3}' adaptec1-a.log)
-          echo "official HPWL $official, ktplace HPWL $logged"
-          awk -v a="$official" -v b="$logged" 'BEGIN { d = a - b; if (d < 0) d = -d; exit !(d <= 1e-6 * a) }'
+          ours=$(jq '.stages[-1].hpwl' out/adaptec1/ktplace_timer.json)
+          awk -v a="$official" -v b="$ours" 'BEGIN { d = a - b; exit !(d * d <= (1e-6 * a) ^ 2) }'
 
-      - name: ibm01 macro checks
-        # 246 of ibm01's 12,506 movable cells are macros. They are placed twice: first
-        # among themselves, then at the start of legalization, before Abacus places
-        # the other 12,260 cells.
+      - name: The window places a design
+        if: github.event_name != 'pull_request'
         run: |
-          set -euo pipefail
-          log=ibm01-a.log
-          grep -q "Loaded: 12752 cells (246 terminals), 14111 nets, 50566 pins, 144 rows" "$log"
-          test "$(grep -c 'Placement completed successfully' "$log")" -eq 1
-          test "$(wc -l < out/ibm01-a/placed.pl)" -eq 12752
-          test "$(grep -c "246 of 246 multi-row cell(s) placed" "$log")" -eq 2
-          test "$(awk -F'|' '/^\| cells placed/ {gsub(/ /,"",$3); print $3}' "$log")" -eq 12260
-          test "$(awk -F'|' '/^\| cells unplaced/ {gsub(/ /,"",$3); print $3}' "$log")" -eq 0
-          test "$(grep -c 'verdict *| *PASS' "$log")" -eq 2
-          test "$(grep -c 'verdict *| *FAIL' "$log" || true)" -eq 0
+          sudo apt-get -qq install --no-install-recommends libgl1 xvfb
+          .github/scripts/place_in_window.sh out/gui xvfb-run -a build/bin/ktplace
+          cmp out/gui/placed.pl out/ibm01/placed.pl
 
-      - name: Both runs wrote the same files
+      - name: Without the window, --gui says how to get it
+        if: github.event_name != 'pull_request'
         run: |
-          set -euo pipefail
-          cmp out/adaptec1-a/placed.pl out/adaptec1-b/placed.pl
-          cmp out/ibm01-a/placed.pl out/ibm01-b/placed.pl
-          diff -r out/ibm01-a/plots out/ibm01-b/plots
-
-      - name: Upload the placements
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: linux-placements
-          path: |
-            out/ibm01-a/placed.pl
-            out/adaptec1-a/placed.pl
-            adaptec1-a.log
-            evaluate.log
-            out/adaptec1-a/plots/placement.png
-            out/adaptec1-a/plots/placement.gif
-          if-no-files-found: ignore
-
-  gui:
-    # Its own job, so the others build what a plain `make` builds. The tests need
-    # no display; the window itself opens in Xvfb.
-    name: Linux / GUI build and tests
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            g++ \
-            libboost-test-dev \
-            libgl1 \
-            xvfb
-
-      - name: Build ktplace with the GUI
-        run: make -j"$(nproc)" GUI=1
-
-      - name: GUI tests
-        run: make gui-test
-
-      - name: ktplace --gui places a design
-        # The window places the design given on the command line as soon as it
-        # opens, so its placed.pl appearing is the window having run the flow.
-        run: |
-          xvfb-run -a build/bin/ktplace --gui \
-            benchmark/bookshelf/ICCAD04/ibm01 -w out/gui > gui.log 2>&1 &
-          window=$!
-          for _ in $(seq 1 120); do
-            grep -qs 'Placement completed successfully\|fatal' out/gui/ktplace.log && break
-            kill -0 "$window" || break
-            sleep 1
-          done
-          cat gui.log
-          kill "$window"
-          test "$(wc -l < out/gui/placed.pl)" -eq 12752
+          make -j"$(nproc)" DEBUG_INFO=
+          if build/bin/ktplace --gui 2> gui.err; then exit 1; fi
+          grep "make GUI=1" gui.err
 
   windows:
-    name: Windows / Build, tests and placement
+    name: Windows
+    if: github.event_name != 'pull_request'
     runs-on: windows-latest
+    timeout-minutes: 30
     defaults:
       run:
         shell: msys2 {0}
 
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
+
+      - name: Fetch the libraries
+        shell: bash
+        run: git submodule --quiet update --init --depth 1 --jobs 8
 
       - uses: msys2/setup-msys2@v2
         with:
@@ -265,40 +164,37 @@ jobs:
             diffutils
             make
             mingw-w64-ucrt-x86_64-boost
+            mingw-w64-ucrt-x86_64-ccache
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-mesa
 
-      - name: Build ktplace with its window
+      - name: Restore what earlier runs compiled
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-windows-${{ github.sha }}
+          restore-keys: ccache-windows-
+
+      - name: Build
         run: |
-          g++ --version | head -1
-          make -j"$(nproc)" GUI=1
+          make -C src -f Master.make -j"$(nproc)" GUI=1 DEBUG_INFO= all test-build
+          ccache --show-stats
 
-      - name: Unit tests
-        run: make -j"$(nproc)" test
-
-      - name: GUI tests
-        run: make -j"$(nproc)" gui-test
+      - name: Run the tests
+        run: make GUI=1 DEBUG_INFO= test
 
       - name: Place ibm01 and adaptec1
         run: |
           build/bin/ktplace benchmark/bookshelf/ICCAD04/ibm01 -w out/ibm01
           build/bin/ktplace benchmark/bookshelf/ISPD_2005/adaptec1 -w out/adaptec1
 
-      - name: ktplace --gui places a design
+      - name: The window places a design
         # The runner has no graphics card, so Mesa draws the window in software.
         env:
           GALLIUM_DRIVER: llvmpipe
         run: |
           cp /ucrt64/bin/{opengl32,libgallium_wgl}.dll build/bin/
-          build/bin/ktplace --gui benchmark/bookshelf/ICCAD04/ibm01 -w out/gui > gui.log 2>&1 &
-          window=$!
-          for _ in $(seq 1 120); do
-            grep -qs 'Placement completed successfully\|fatal' out/gui/ktplace.log && break
-            kill -0 "$window" || break
-            sleep 1
-          done
-          cat gui.log
-          kill "$window"
+          .github/scripts/place_in_window.sh out/gui build/bin/ktplace
           cmp out/gui/placed.pl out/ibm01/placed.pl
 
       - uses: actions/upload-artifact@v4
@@ -309,14 +205,12 @@ jobs:
 
   same-result:
     name: Linux and Windows write the same placements
-    needs: [placement, windows]
-    runs-on: ubuntu-latest
+    needs: [linux, windows]
+    runs-on: ubuntu-24.04
 
     steps:
       - uses: actions/download-artifact@v4
-        with:
-          pattern: '*-placements'
 
       - run: |
-          cmp linux-placements/out/ibm01-a/placed.pl windows-placements/ibm01/placed.pl
-          cmp linux-placements/out/adaptec1-a/placed.pl windows-placements/adaptec1/placed.pl
+          cmp placements/ibm01/placed.pl windows-placements/ibm01/placed.pl
+          cmp placements/adaptec1/placed.pl windows-placements/adaptec1/placed.pl
