@@ -1,16 +1,14 @@
 name: Release
 
-# `make release` builds and packs the files; this workflow tries every one of them
-# and, for a v* tag, publishes them.
+# Release (a v* tag): `make release` builds and packs the files, every one of them places
+# designs, and they are published. A pull request that changes how they are packed gets
+# the same without the publishing.
 on:
   push:
     tags: ['v*']
   pull_request:
     paths:
       - .github/workflows/release.yml
-      - src/Master.make
-      - .gitmodules
-      - third_party/**
       - scripts/release.sh
       - scripts/ktplace.sh
       - scripts/ktplace.csh
@@ -83,16 +81,9 @@ jobs:
       - name: The windows place a design
         run: |
           for program in ktplace-*-x86_64/bin/ktplace release/*.AppImage; do
-            rm -rf out/gui
-            xvfb-run -a "$program" --gui benchmark/bookshelf/ICCAD04/ibm01 -w out/gui > gui.log 2>&1 &
-            for _ in $(seq 1 120); do
-              grep -qs 'Placement completed successfully' out/gui/ktplace.log && break
-              grep -qs 'fatal' out/gui/ktplace.log gui.log && break
-              sleep 1
-            done
-            pkill -x ktplace || true
-            cat gui.log
-            cmp out/gui/placed.pl out/ibm01/placed.pl
+            work=out/$(basename "$program")_window
+            .github/scripts/place_in_window.sh "$work" xvfb-run -a "$program"
+            cmp "$work/placed.pl" out/ibm01/placed.pl
           done
 
       - uses: actions/upload-artifact@v4

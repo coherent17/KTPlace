@@ -13,6 +13,13 @@ endif
 MACHINE := $(shell $(CXX) -dumpmachine)
 SYSTEM := $(if $(findstring mingw,$(MACHINE))$(findstring windows,$(MACHINE)),Windows,Linux)
 
+# Where ccache is installed, a file that was compiled before is taken from its cache.
+CCACHE := $(shell command -v ccache)
+
+# `make DEBUG_INFO=` leaves the debug information out: a third less time to compile, and
+# object files a twentieth the size.
+DEBUG_INFO := -g
+
 # `make coverage COVERAGE=1` swaps this object tree for an instrumented one, so a
 # coverage run cannot leave .gcno/.gcda files next to the normal build's objects
 # and then report the ordinary binary as instrumented. -O0 because gcov maps
@@ -22,7 +29,7 @@ ifeq ($(COVERAGE),1)
   CXXFLAGS := -std=c++2b -Wall -Wextra -Wpedantic -Wshadow -O0 -g -pthread -ffp-contract=off --coverage
   COVERAGE_LDFLAGS := --coverage
 else
-  CXXFLAGS := -std=c++2b -Wall -Wextra -Wpedantic -Wshadow -O2 -g -pthread -ffp-contract=off
+  CXXFLAGS := -std=c++2b -Wall -Wextra -Wpedantic -Wshadow -O2 $(DEBUG_INFO) -pthread -ffp-contract=off
 endif
 ifeq ($(SYSTEM),Windows)
   CXXFLAGS += -DNOMINMAX -Wa,-mbig-obj
@@ -174,9 +181,7 @@ $(ENV_SCRIPTS): $(TOP_DIR)/%: $(TOP_DIR)/scripts/% | $(TARGET)
 
 # Static library
 $(STATIC_LIB): $(LIB_OBJS) | dirs
-	@echo "Creating static library $@..."
-	@$(AR) rcs $@ $(LIB_OBJS)
-	@echo "Library created: $@"
+	@$(AR) rcs $@.new $^ && mv $@.new $@
 
 # Compile local source files
 # Object trees are nested (a module may live in a subdirectory, e.g.
@@ -185,7 +190,7 @@ $(STATIC_LIB): $(LIB_OBJS) | dirs
 $(OBJ_DIR)/%.o: %.cc
 	@mkdir -p $(dir $@)
 	@echo "Compiling $<..."
-	@$(CXX) $(CXXFLAGS) $(INCLUDES) -MMD -MP -c $< -o $@
+	@$(CCACHE) $(CXX) $(CXXFLAGS) $(INCLUDES) -MMD -MP -c $< -o $@
 
 # The program's icon on Windows, and the manifest that makes file names UTF-8.
 WINDRES ?= windres
@@ -202,7 +207,7 @@ $(LIB_DIR)/lib$(1).a: $(5:%=$(OBJ_DIR)/third_party/$(1)/%.o)
 $(OBJ_DIR)/third_party/$(1)/%.o: $(2)/%$(3)
 	@mkdir -p $$(@D)
 	@echo "Compiling $(1) $$(<F)..."
-	@$(4) -MMD -MP -c $$< -o $$@
+	@$(CCACHE) $(4) -MMD -MP -c $$< -o $$@
 
 -include $(5:%=$(OBJ_DIR)/third_party/$(1)/%.d)
 endef
@@ -213,11 +218,8 @@ $(eval $(call bundledLibrary,z,$(ZLIB_DIR),.c,$(CC) $(ZLIB_FLAGS),$(ZLIB_SRCS)))
 -include $(DEPS)
 
 # ============================================================================
-# Unit tests (Boost.Test)
-#
-# One binary per component; each is a single translation unit that pulls in the
-# Boost.Test runner, linked against the engine objects. Run with `make test`
-# (alias: `make check`) from the repository root.
+# Unit tests (Boost.Test): one program per component, linked against the engine.
+# Run them with `make test` (alias: `make check`) from the repository root.
 # ============================================================================
 
 TEST_LIBS := -lboost_unit_test_framework$(if $(EXE),-mt)
@@ -231,40 +233,41 @@ TEST_SRCS := datamodel/test/test_datamodel.cc datamodel/test/test_constraint.cc 
              legalizer/abacus/test/test_abacus.cc legalizer/tetris/test/test_tetris.cc \
              legalizer/ripplelg/test/test_ripplelg.cc legalizer/multirow/test/test_multirow.cc
 TEST_BINS := $(patsubst %.cc,$(BIN_DIR)/%,$(notdir $(TEST_SRCS)))
+GUI_TEST := $(BIN_DIR)/test_gui
+ALL_TEST_BINS := $(TEST_BINS) $(if $(filter 1,$(GUI)),$(GUI_TEST))
 
-# Builds the test binaries without running them. `make coverage` needs this:
-# the coverage driver wants to run the binaries itself, once, under the
-# instrumented build, rather than have make run them before gcov is ready.
+# Builds the tests without running them, for `make coverage` and CI.
 .PHONY: test-build
-test-build: $(TEST_BINS)
+test-build: $(ALL_TEST_BINS)
 
 .PHONY: test check
-test check: $(TEST_BINS)
+test check: $(ALL_TEST_BINS)
 	@fail=0; \
-	for t in $(TEST_BINS); do \
+	for t in $(ALL_TEST_BINS); do \
 	    echo "--- $$(basename $$t) ---"; \
 	    $$t --log_level=test_suite || fail=1; \
 	done; \
 	if [ $$fail -ne 0 ]; then echo "TESTS FAILED"; exit 1; fi; \
 	echo "All unit tests passed."
 
-# Each test binary: its own source plus the engine objects (no main()). The Tcl
-# tests read the example scripts next to them, so they get the source tree's path.
+# The Tcl tests read the example scripts next to them, so they get the source tree's path.
 SOURCE_ROOT := $(if $(EXE),$(shell cygpath -m $(CURDIR)),$(CURDIR))
-$(BIN_DIR)/test_tcl: TEST_DEFINES := -DKTPLACE_SOURCE_ROOT='"$(SOURCE_ROOT)"'
+$(OBJ_DIR)/tcl/test/test_tcl.o: CXXFLAGS += -DKTPLACE_SOURCE_ROOT='"$(SOURCE_ROOT)"'
 
 define testBinary
-$(BIN_DIR)/$(basename $(notdir $(1))): $(1) $$(LIB_OBJS) $$(BUNDLED_LIBS) | dirs
-	@echo "  Building $$(@F)..."
-	@$$(CXX) $$(CXXFLAGS) $$(INCLUDES) $$(TEST_DEFINES) -o $$@ $$< $$(LIB_OBJS) \
-		$$(LIBS) $$(COVERAGE_LDFLAGS) $$(TEST_LIBS)
+$(BIN_DIR)/$(basename $(notdir $(1))): $(OBJ_DIR)/$(1:.cc=.o) $$(STATIC_LIB) $$(BUNDLED_LIBS) | dirs
+	@echo "Linking $$@..."
+	@$$(CXX) $$(CXXFLAGS) -o $$@ $$< $$(STATIC_LIB) $$(LIBS) $$(COVERAGE_LDFLAGS) $$(TEST_LIBS)
 endef
 $(foreach src,$(TEST_SRCS),$(eval $(call testBinary,$(src))))
+
+-include $(TEST_SRCS:%.cc=$(OBJ_DIR)/%.d)
 
 # ============================================================================
 # GUI: `make GUI=1` links the window into ktplace for `ktplace --gui`; without it
 # gui/kt_noGui.cc is linked instead, and --gui says how to get the window.
-# `make gui-test` runs the GUI suite, which needs no display.
+# `make gui-test` runs the GUI suite alone and `make GUI=1 test` all suites; neither
+# needs a display.
 #
 # The window is drawn with Dear ImGui in a GLFW window, both compiled here from
 # third_party/. X11 and OpenGL themselves are loaded when the window opens. The
@@ -321,26 +324,27 @@ endif
 $(eval $(call bundledLibrary,glfw,$(GLFW_DIR)/src,.c,$(CC) $(GLFW_FLAGS),$(GLFW_SRCS)))
 $(eval $(call bundledLibrary,imgui,$(IMGUI_DIR),.cpp,$(CXX) $(GUI_LIB_FLAGS),$(IMGUI_SRCS)))
 
-$(GUI_OBJS): INCLUDES += $(GUI_INCLUDES)
-$(filter-out %/fonts.o,$(GUI_OBJS)): $(IMGUI_DIR)/imgui.h
+GUI_TEST_OBJ := $(OBJ_DIR)/gui/test/test_gui.o
+$(GUI_OBJS) $(GUI_TEST_OBJ): INCLUDES += $(GUI_INCLUDES)
+$(filter-out %/fonts.o,$(GUI_OBJS)) $(GUI_TEST_OBJ): $(IMGUI_DIR)/imgui.h
 
 $(OBJ_DIR)/gui/fonts.o: $(wildcard gui/fonts/*.ttf)
 	@mkdir -p $(@D)
 	@cd $(<D) && $(LD) -r -b binary $(if $(EXE),,-z noexecstack) -o $(abspath $@) $(^F)
 
 .PHONY: gui-test
-gui-test: $(BIN_DIR)/test_gui
-	@$(BIN_DIR)/test_gui --log_level=test_suite
+gui-test: $(GUI_TEST)
+	@$< --log_level=test_suite
 
 # scripts/gui_demo.sh records the README's GUI demo with gui_demo.
-$(BIN_DIR)/test_gui: gui/test/test_gui.cc
+$(GUI_TEST): $(GUI_TEST_OBJ)
 $(BIN_DIR)/gui_demo: ../scripts/gui_demo.cc
-$(BIN_DIR)/test_gui $(BIN_DIR)/gui_demo: $(GUI_OBJS) $(LIB_OBJS) $(GUI_LIBS) $(BUNDLED_LIBS) | dirs
-	@echo "  Building $(@F)..."
-	@$(CXX) $(CXXFLAGS) $(INCLUDES) $(GUI_INCLUDES) -o $@ $(filter %.cc,$^) $(GUI_OBJS) $(LIB_OBJS) \
-		$(GUI_LIBS) $(LIBS) $(if $(filter test_gui,$(@F)),$(TEST_LIBS))
+$(GUI_TEST) $(BIN_DIR)/gui_demo: $(GUI_OBJS) $(STATIC_LIB) $(GUI_LIBS) $(BUNDLED_LIBS) | dirs
+	@echo "Linking $@..."
+	@$(CXX) $(CXXFLAGS) $(INCLUDES) $(GUI_INCLUDES) -o $@ $(filter %.cc %.o,$^) $(STATIC_LIB) \
+		$(GUI_LIBS) $(LIBS) $(if $(filter $(GUI_TEST),$@),$(TEST_LIBS))
 
--include $(GUI_OBJS:.o=.d) $(NO_GUI_OBJ:.o=.d)
+-include $(GUI_OBJS:.o=.d) $(GUI_TEST_OBJ:.o=.d) $(NO_GUI_OBJ:.o=.d)
 
 # ============================================================================
 # Line coverage
