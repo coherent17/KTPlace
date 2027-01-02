@@ -25,6 +25,7 @@
 #include <oneapi/tbb/parallel_invoke.h>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ktplace::kraftwerk2 {
@@ -78,7 +79,7 @@ private:
     }
     void solveSystems(std::vector<double> &x, std::vector<double> &y) const;
     void measureCells();
-    void buildGrids();
+    void buildGrid();
     [[nodiscard]] double getModuleDensity(double area) const;
     [[nodiscard]] double getTotalDemand() const;
     void setModuleDensities();
@@ -87,8 +88,11 @@ private:
     [[nodiscard]] double getRestSpring(const SparseSystem &sys) const;
     [[nodiscard]] double moveCells(const std::vector<double> &dx, const std::vector<double> &dy);
     void report(const Spreading &spreading, double seconds) const;
-    [[nodiscard]] double getOverlap() const;
-    [[nodiscard]] std::vector<double> getSupply(const std::vector<double> &demand) const;
+    [[nodiscard]] std::vector<double> getCover(std::vector<double> ofFixedCells,
+                                               auto &&getDensityOf) const;
+    [[nodiscard]] double getOverlap(const std::vector<double> &cover) const;
+    [[nodiscard]] std::vector<double> getSupply(const std::vector<double> &cover,
+                                                double demand) const;
     [[nodiscard]] Density getDensity() const;
 
     const ktDM &db;
@@ -102,8 +106,7 @@ private:
     Solution solution = db.getSolution();
     Kraftwerk2Options opts;
     std::unique_ptr<PoissonSolver> potential;
-    std::unique_ptr<BinGrid> densityGrid;
-    std::unique_ptr<BinGrid> overlapGrid;
+    std::unique_ptr<BinGrid> grid;
     std::vector<double> moduleDensity;
     std::vector<double> fixedDemand;
     std::vector<double> fixedCover;
@@ -264,102 +267,82 @@ void Kraftwerk2Placer::placeInitially() {
     }
 }
 
-std::vector<double> Kraftwerk2Placer::getSupply(const std::vector<double> &demand) const {
-    const std::size_t n = potential->getBins();
-    const double binArea = potential->getBinWidth() * potential->getBinHeight();
-    const double total = std::accumulate(demand.begin(), demand.end(), 0.0);
-    const double chipArea = static_cast<double>(n * n) * binArea;
-    const double density = opts.targetDensity;
-    if (!(density > 0.0) || density * chipArea <= total) {
-        return std::vector<double>(n * n, total / static_cast<double>(n * n));
+std::vector<double> Kraftwerk2Placer::getSupply(const std::vector<double> &cover,
+                                                double demand) const {
+    const double binArea = grid->getBinArea();
+    const double fullBin = opts.targetDensity * binArea;
+    if (fullBin * static_cast<double>(cover.size()) <= demand) {
+        return std::vector<double>(cover.size(), demand / static_cast<double>(cover.size()));
     }
-
-    constexpr std::size_t unreached = std::numeric_limits<std::size_t>::max();
-    std::vector<std::size_t> ring(n * n, unreached);
-    std::vector<std::size_t> queue;
-    for (std::size_t b = 0; b < demand.size(); ++b) {
-        if (demand[b] > 0.0) {
-            ring[b] = 0;
-            queue.push_back(b);
+    std::vector<double> supply(cover.size(), 0.0);
+    std::vector<bool> isReached(cover.size(), false);
+    std::vector<std::size_t> ring;
+    const auto reach = [&](std::size_t b) {
+        if (!isReached[b]) {
+            isReached[b] = true;
+            ring.push_back(b);
         }
-    }
-    for (std::size_t head = 0; head < queue.size(); ++head) {
-        const std::size_t b = queue[head];
-        const std::size_t i = b % n;
-        const std::size_t j = b / n;
-        for (std::size_t nj = j == 0 ? 0 : j - 1; nj <= std::min(n - 1, j + 1); ++nj) {
-            for (std::size_t ni = i == 0 ? 0 : i - 1; ni <= std::min(n - 1, i + 1); ++ni) {
-                const std::size_t next = nj * n + ni;
-                if (ring[next] == unreached) {
-                    ring[next] = ring[b] + 1;
-                    queue.push_back(next);
-                }
+    };
+    double missing = demand;
+    for (std::size_t b = 0; b < cover.size(); ++b) {
+        if (cover[b] > 0.0) {
+            supply[b] = opts.targetDensity * std::min(cover[b], binArea);
+            missing -= supply[b];
+            if (opts.spaceAroundFixed || cover[b] > fixedCover[b]) {
+                reach(b);
             }
         }
     }
-    std::vector<double> capacity;
-    for (const std::size_t r : ring) {
-        if (r >= capacity.size()) {
-            capacity.resize(r + 1, 0.0);
+    while (missing > 0.0 && !ring.empty()) {
+        double room = 0.0;
+        for (const std::size_t b : ring) {
+            room += fullBin - supply[b];
         }
-        capacity[r] += density * binArea;
-    }
-    double filled = 0.0;
-    std::size_t last = 0;
-    while (filled + capacity[last] < total) {
-        filled += capacity[last];
-        ++last;
-    }
-    const double fraction = (total - filled) / capacity[last];
-    std::vector<double> supply(n * n, 0.0);
-    for (std::size_t b = 0; b < supply.size(); ++b) {
-        if (ring[b] < last) {
-            supply[b] = density * binArea;
-        } else if (ring[b] == last) {
-            supply[b] = fraction * density * binArea;
+        const double share = std::min(1.0, missing / room);
+        for (const std::size_t b : ring) {
+            supply[b] += share * (fullBin - supply[b]);
+        }
+        missing = share < 1.0 ? 0.0 : missing - room;
+        for (const std::size_t b : std::exchange(ring, {})) {
+            grid->visitNeighbours(b, reach);
         }
     }
     return supply;
 }
 
-Density Kraftwerk2Placer::getDensity() const {
-    const std::size_t n = potential->getBins();
-    const double binArea = potential->getBinWidth() * potential->getBinHeight();
-    std::vector<double> demand = fixedDemand;
-    densityGrid->accumulate(
+std::vector<double> Kraftwerk2Placer::getCover(std::vector<double> ofFixedCells,
+                                               auto &&getDensityOf) const {
+    grid->accumulate(
         cells.size(),
         [&](std::size_t i) {
             return getBox(cells[i]);
         },
-        [&](std::size_t i) {
-            return moduleDensity[i];
-        },
-        demand);
-    const std::vector<double> supply = getSupply(demand);
-    Density out;
-    out.charge.resize(n * n);
-    for (std::size_t b = 0; b < out.charge.size(); ++b) {
-        out.charge[b] = static_cast<float>((demand[b] - supply[b]) / binArea);
-    }
-    out.overlap = getOverlap();
-    return out;
+        getDensityOf, ofFixedCells);
+    return ofFixedCells;
 }
 
-double Kraftwerk2Placer::getOverlap() const {
-    std::vector<double> covered = fixedCover;
-    overlapGrid->accumulate(
-        cells.size(),
-        [&](std::size_t i) {
-            return getBox(cells[i]);
-        },
-        [](std::size_t) {
-            return 1.0;
-        },
-        covered);
-    const double binArea = overlapGrid->getBinArea();
+Density Kraftwerk2Placer::getDensity() const {
+    const std::vector<double> cover = getCover(fixedCover, [](std::size_t) {
+        return 1.0;
+    });
+    const std::vector<double> demand =
+        supplyDensity == 1.0 ? cover : getCover(fixedDemand, [&](std::size_t i) {
+            return moduleDensity[i];
+        });
+    const std::vector<double> supply =
+        getSupply(cover, std::accumulate(demand.begin(), demand.end(), 0.0));
+    Density density{.charge = std::vector<float>(demand.size()), .overlap = getOverlap(cover)};
+    for (std::size_t b = 0; b < demand.size(); ++b) {
+        density.charge[b] = static_cast<float>((demand[b] - supply[b]) / grid->getBinArea());
+    }
+    return density;
+}
+
+double Kraftwerk2Placer::getOverlap(const std::vector<double> &cover) const {
+    const double binArea = grid->getBinArea();
     double excess = 0.0;
-    for (std::size_t b = 0; b < covered.size(); ++b) {
-        excess += std::max(0.0, covered[b] - binArea) - std::max(0.0, fixedCover[b] - binArea);
+    for (std::size_t b = 0; b < cover.size(); ++b) {
+        excess += std::max(0.0, cover[b] - binArea) - std::max(0.0, fixedCover[b] - binArea);
     }
     return excess / (averageArea * static_cast<double>(cells.size()));
 }
@@ -376,27 +359,22 @@ void Kraftwerk2Placer::measureCells() {
     }
     const auto count = static_cast<double>(cells.size());
     averageArea = areaSum / count;
-    floorX = std::max(1e-9, widthSum / count);
-    floorY = std::max(1e-9, heightSum / count);
-    averageSize = (floorX + floorY) / 2.0;
+    averageSize = std::max(1e-9, (widthSum + heightSum) / (2.0 * count));
+    floorX = std::max(1e-9, opts.shortestSpring * widthSum / count);
+    floorY = std::max(1e-9, opts.shortestSpring * heightSum / count);
     targetMovement = opts.targetMovement * averageSize;
 }
 
-void Kraftwerk2Placer::buildGrids() {
-    const auto autoBins =
-        static_cast<std::size_t>(std::sqrt(static_cast<double>(cells.size())) / 2.0);
+void Kraftwerk2Placer::buildGrid() {
+    const double bins = std::max(die.getWidth(), die.getHeight()) / averageSize;
     potential = std::make_unique<PoissonSolver>(
-        die, opts.binsPerAxis > 0 ? opts.binsPerAxis : std::clamp<std::size_t>(autoBins, 16, 512));
-    densityGrid = std::make_unique<BinGrid>(die, potential->getBins(), potential->getBins());
-    const auto getOverlapBins = [this](double length) {
-        return std::clamp<std::size_t>(static_cast<std::size_t>(length / averageSize), 1, 2048);
-    };
-    overlapGrid = std::make_unique<BinGrid>(die, getOverlapBins(die.getWidth()),
-                                            getOverlapBins(die.getHeight()));
+        die, opts.binsPerAxis > 0 ? opts.binsPerAxis
+                                  : static_cast<std::size_t>(std::clamp(bins, 16.0, 4096.0)));
+    grid = std::make_unique<BinGrid>(die, potential->getBins(), potential->getBins());
     fixedInside.assign(fixedBoxes.size(), 0.0);
-    fixedCover.assign(overlapGrid->size(), 0.0);
+    fixedCover.assign(grid->size(), 0.0);
     for (std::size_t f = 0; f < fixedBoxes.size(); ++f) {
-        overlapGrid->rasterize(fixedBoxes[f], [&](std::size_t b, double area) {
+        grid->rasterize(fixedBoxes[f], [&](std::size_t b, double area) {
             fixedCover[b] += area;
             fixedInside[f] += area;
         });
@@ -439,10 +417,10 @@ void Kraftwerk2Placer::setModuleDensities() {
         moduleDensity[i] = getModuleDensity(area);
         moveWeight[i] = area / (averageArea * averageSize * static_cast<double>(cells.size()));
     }
-    fixedDemand.assign(densityGrid->size(), 0.0);
+    fixedDemand.assign(grid->size(), 0.0);
     for (const BBox &box : fixedBoxes) {
         const double density = getModuleDensity(box.getArea());
-        densityGrid->rasterize(box, [&](std::size_t b, double area) {
+        grid->rasterize(box, [&](std::size_t b, double area) {
             fixedDemand[b] += density * area;
         });
     }
@@ -511,7 +489,7 @@ Spreading Kraftwerk2Placer::spread() {
         }
         stalledFor = density.overlap < leastOverlap ? 0 : stalledFor + 1;
         leastOverlap = std::min(leastOverlap, density.overlap);
-        if (stalledFor == opts.stallIters) {
+        if (opts.stallIters > 0 && stalledFor == opts.stallIters) {
             result.stopReason = "overlap no longer falls";
             break;
         }
@@ -573,7 +551,7 @@ void Kraftwerk2Placer::place(const Kraftwerk2Options &options) {
     hpwlInitial = db.getHpwl(solution);
     hooks.showFrame(solution, {.note = "Initial placement", .overflow = 1.0});
 
-    buildGrids();
+    buildGrid();
     setModuleDensities();
     const Spreading spreading = spread();
     hooks.showFrame(solution, {.note = "Spread placement", .overflow = spreading.overlap});
