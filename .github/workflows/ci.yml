@@ -38,11 +38,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Restore the packages of earlier runs
+        uses: actions/cache@v4
+        with:
+          path: .packages
+          key: packages-ubuntu-24.04
+
       - name: Fetch the libraries and install the tools
+        # From the cache, because Ubuntu's servers sometimes take minutes.
         run: |
           git submodule --quiet update --init --depth 1 --jobs 8 &
-          sudo apt-get -qq update
-          sudo apt-get -qq install --no-install-recommends ccache libboost-test-dev
+          if [ ! -d .packages ]; then
+            mkdir -p .packages/partial
+            sudo apt-get -qq update
+            sudo apt-get -qq install --no-install-recommends --download-only \
+              -o Dir::Cache::archives="$PWD/.packages" ccache libboost-test-dev
+            sudo chown -R "$USER" .packages
+          fi
+          sudo dpkg --install .packages/*.deb
           wait
 
       - name: Restore what earlier runs compiled

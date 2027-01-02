@@ -3,7 +3,7 @@ name: Benchmark
 # Started by hand: places designs with a branch and with the version it is compared with,
 # one after the other on the same machine, and writes a table of wirelengths and times.
 #   gh workflow run benchmark.yml --ref <branch> -f designs="ISPD_2005 ICCAD04/ibm01" \
-#     -f options="add_option flow algorithm simpl"
+#     -f options="add_option global_placer algorithm simpl"
 on:
   workflow_dispatch:
     inputs:

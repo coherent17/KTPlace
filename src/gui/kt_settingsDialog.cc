@@ -33,19 +33,23 @@ struct Group {
 
 const std::array groups{
     Group{.title = "Flow",
-          .members = {{Component::Flow, "Algorithms"}, {Component::Visualizer, "Pictures"}}},
+          .members = {{Component::Flow, "Run"}, {Component::Visualizer, "Pictures"}}},
     Group{.title = "Global placement",
-          .members = {{Component::Eplace, "ePlace"},
+          .members = {{Component::GlobalPlacer, "Algorithm"},
+                      {Component::Eplace, "ePlace"},
                       {Component::Simpl, "SimPL"},
                       {Component::NtuPlace1, "NTUplace1"},
                       {Component::Kraftwerk2, "Kraftwerk2"},
                       {Component::Cluster, "Clusters"}}},
     Group{.title = "Legalization",
-          .members = {{Component::Abacus, "Abacus"},
+          .members = {{Component::Legalizer, "Algorithm"},
+                      {Component::Abacus, "Abacus"},
                       {Component::Tetris, "Tetris"},
                       {Component::RippleLg, "RippleLG"}}},
     Group{.title = "Detailed placement",
-          .members = {{Component::FastDp, "FastDP"}, {Component::Abcdplace, "ABCDPlace"}}},
+          .members = {{Component::DetailedPlacer, "Algorithm"},
+                      {Component::FastDp, "FastDP"},
+                      {Component::Abcdplace, "ABCDPlace"}}},
 };
 
 bool isChanged(const OptionRow &row) {

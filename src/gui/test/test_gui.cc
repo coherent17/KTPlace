@@ -689,15 +689,15 @@ BOOST_AUTO_TEST_CASE(the_settings_set_options_that_stay_for_the_next_run) {
     session.type("7");
     session.press(ImGuiKey_Enter);
     session.wait();
-    const auto getMacroRows = [] {
-        return loadOptions<FlowOptions>().macroRows;
+    const auto getThreads = [] {
+        return loadOptions<FlowOptions>().threads;
     };
-    BOOST_TEST(getMacroRows() == 7U);
+    BOOST_TEST(getThreads() == 7U);
     session.press(ImGuiKey_Escape);
     session.press(ImGuiMod_Ctrl | ImGuiKey_R);
     session.wait();
     BOOST_TEST(session.window->getStatus().starts_with("Placed in "));
-    BOOST_TEST(getMacroRows() == 7U);
+    BOOST_TEST(getThreads() == 7U);
 }
 
 BOOST_AUTO_TEST_CASE(locate_finds_cells_and_nets_by_pattern) {

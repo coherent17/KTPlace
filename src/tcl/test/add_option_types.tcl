@@ -9,4 +9,4 @@
 add_option simpl grid 64
 add_option simpl alpha_base 1.5e-3
 add_option simpl fences 0
-add_option flow algorithm {kraftwerk2}
+add_option global_placer algorithm {kraftwerk2}

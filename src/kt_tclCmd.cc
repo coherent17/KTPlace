@@ -139,9 +139,9 @@ std::string getFirstOr(Arguments args, std::string fallback) {
     return args.empty() ? std::move(fallback) : args.front().asString();
 }
 
-void chooseAlgorithm(const std::string &key, Arguments args) {
+void chooseAlgorithm(Component stage, Arguments args) {
     if (!args.empty()) {
-        ConfigMgr::getInstance().set(Component::Flow, key, OptionValue{args.front().asString()});
+        ConfigMgr::getInstance().set(stage, "algorithm", args.front().asString());
     }
 }
 
@@ -290,33 +290,34 @@ void registerCommands(tcl::Interpreter &interpreter) {
     registerStep(interpreter,
                  {.name = "gplace_design",
                   .usage = "gplace_design [eplace|simpl|ntuplace1|kraftwerk2]",
-                  .summary = "global placement (default: the flow algorithm option)",
+                  .summary = "global placement (default: the algorithm option of global_placer)",
                   .arity = {.min = 0, .max = 1}},
                  Needs::Design, [](FlowMgr &flow, Arguments args) {
-                     chooseAlgorithm("algorithm", args);
+                     chooseAlgorithm(Component::GlobalPlacer, args);
                      flow.globalPlace();
                      return Value();
                  });
     registerStep(interpreter,
                  {.name = "legalize_placement",
                   .usage = "legalize_placement [abacus|tetris|ripplelg]",
-                  .summary = "legalize (default: the flow legalizer option)",
+                  .summary = "legalize (default: the algorithm option of legalizer)",
                   .arity = {.min = 0, .max = 1}},
                  Needs::Design, [](FlowMgr &flow, Arguments args) {
-                     chooseAlgorithm("legalizer", args);
+                     chooseAlgorithm(Component::Legalizer, args);
                      flow.legalize();
                      return Value();
                  });
-    registerStep(interpreter,
-                 {.name = "detail_place",
-                  .usage = "detail_place [fastdp|abcdplace]",
-                  .summary = "detailed placement (default: the flow detailed_placer option)",
-                  .arity = {.min = 0, .max = 1}},
-                 Needs::Design, [](FlowMgr &flow, Arguments args) {
-                     chooseAlgorithm("detailed_placer", args);
-                     flow.detailPlace();
-                     return Value();
-                 });
+    registerStep(
+        interpreter,
+        {.name = "detail_place",
+         .usage = "detail_place [fastdp|abcdplace]",
+         .summary = "detailed placement (default: the algorithm option of detailed_placer)",
+         .arity = {.min = 0, .max = 1}},
+        Needs::Design, [](FlowMgr &flow, Arguments args) {
+            chooseAlgorithm(Component::DetailedPlacer, args);
+            flow.detailPlace();
+            return Value();
+        });
     registerStep(interpreter,
                  {.name = "place_design",
                   .usage = "place_design",
@@ -371,30 +372,36 @@ void registerCommands(tcl::Interpreter &interpreter) {
 
 std::vector<OptionRow> getOptionRowsOf(Component component) {
     switch (component) {
+        case Component::Flow:
+            return getOptionRows(loadOptions<FlowOptions>());
         case Component::Cluster:
             return getOptionRows(loadOptions<ClusterOptions>());
+        case Component::GlobalPlacer:
+            return getOptionRows(loadOptions<GlobalPlacerOptions>());
+        case Component::Eplace:
+            return getOptionRows(loadOptions<EplaceOptions>());
         case Component::Simpl:
             return getOptionRows(loadOptions<SimplOptions>());
         case Component::NtuPlace1:
             return getOptionRows(loadOptions<Ntuplace1Options>());
         case Component::Kraftwerk2:
             return getOptionRows(loadOptions<Kraftwerk2Options>());
-        case Component::Eplace:
-            return getOptionRows(loadOptions<EplaceOptions>());
+        case Component::Legalizer:
+            return getOptionRows(loadOptions<LegalizerOptions>());
         case Component::Abacus:
             return getOptionRows(loadOptions<AbacusOptions>());
         case Component::Tetris:
             return getOptionRows(loadOptions<TetrisOptions>());
         case Component::RippleLg:
             return getOptionRows(loadOptions<RipplelgOptions>());
+        case Component::DetailedPlacer:
+            return getOptionRows(loadOptions<DetailedPlacerOptions>());
         case Component::FastDp:
             return getOptionRows(loadOptions<FastdpOptions>());
         case Component::Abcdplace:
             return getOptionRows(loadOptions<AbcdplaceOptions>());
         case Component::Visualizer:
             return getOptionRows(loadOptions<VisualizerOptions>());
-        case Component::Flow:
-            return getOptionRows(loadOptions<FlowOptions>());
     }
     return {};
 }

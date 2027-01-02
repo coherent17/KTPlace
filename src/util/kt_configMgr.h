@@ -19,25 +19,29 @@
 namespace ktplace {
 
 enum class Component : std::uint8_t {
+    Flow,
     Cluster,
+    GlobalPlacer,
+    Eplace,
     Simpl,
     NtuPlace1,
     Kraftwerk2,
-    Eplace,
+    Legalizer,
     Abacus,
     Tetris,
     RippleLg,
+    DetailedPlacer,
     FastDp,
     Abcdplace,
-    Visualizer,
-    Flow
+    Visualizer
 };
 
-inline constexpr std::array<std::string_view, 12> componentNames{
-    "cluster", "simpl",    "ntuplace1", "kraftwerk2", "eplace",     "abacus",
-    "tetris",  "ripplelg", "fastdp",    "abcdplace",  "visualizer", "flow"};
+inline constexpr std::array<std::string_view, 15> componentNames{
+    "flow",      "cluster",         "global_placer", "eplace",    "simpl",
+    "ntuplace1", "kraftwerk2",      "legalizer",     "abacus",    "tetris",
+    "ripplelg",  "detailed_placer", "fastdp",        "abcdplace", "visualizer"};
 
-static_assert(componentNames.size() == std::to_underlying(Component::Flow) + 1);
+static_assert(componentNames.size() == std::to_underlying(Component::Visualizer) + 1);
 
 [[nodiscard]] constexpr std::string_view toString(Component component) noexcept {
     return componentNames[std::to_underlying(component)];
@@ -220,31 +224,58 @@ void reportOptions(const Options &options) {
 
 struct FlowOptions {
     static constexpr Component component = Component::Flow;
-    static constexpr std::array<std::string_view, 4> globalPlacers{"eplace", "simpl", "ntuplace1",
-                                                                   "kraftwerk2"};
-    static constexpr std::array<std::string_view, 3> legalizers{"abacus", "tetris", "ripplelg"};
 
-    static constexpr std::array<std::string_view, 2> detailedPlacers{"fastdp", "abcdplace"};
-
-    std::string algorithm = "eplace";
-    std::string legalizer = "abacus";
-    std::string detailedPlacer = "fastdp";
-    std::size_t macroRows = 3;
     std::size_t threads = 0;
 
     static constexpr auto getConfigurableOptions() {
         return std::tuple{
-            option("algorithm", &FlowOptions::algorithm, "the global placer", globalPlacers),
-            option("legalizer", &FlowOptions::legalizer, "the legalizer", legalizers),
-            option("detailed_placer", &FlowOptions::detailedPlacer, "the detailed placer",
-                   detailedPlacers),
-            option("macro_rows", &FlowOptions::macroRows,
-                   "movable cells of more rows are macros: they are legalized first, and the "
-                   "other cells are placed again around them"),
             option("threads", &FlowOptions::threads,
                    "how many threads to use from the next step on, unless -j on the command line "
                    "says it; 0 is all this machine has"),
         };
+    }
+};
+
+struct GlobalPlacerOptions {
+    static constexpr Component component = Component::GlobalPlacer;
+    static constexpr std::array<std::string_view, 4> algorithms{"eplace", "simpl", "ntuplace1",
+                                                                "kraftwerk2"};
+
+    std::string algorithm = "eplace";
+    bool macrosFirst = true;
+
+    static constexpr auto getConfigurableOptions() {
+        return std::tuple{
+            option("algorithm", &GlobalPlacerOptions::algorithm, "the global placer that runs",
+                   algorithms),
+            option("macros_first", &GlobalPlacerOptions::macrosFirst,
+                   "give the movable macros (cells of more than 3 rows) their legal places first "
+                   "and then place the other cells again around them"),
+        };
+    }
+};
+
+struct LegalizerOptions {
+    static constexpr Component component = Component::Legalizer;
+    static constexpr std::array<std::string_view, 3> algorithms{"abacus", "tetris", "ripplelg"};
+
+    std::string algorithm = "abacus";
+
+    static constexpr auto getConfigurableOptions() {
+        return std::tuple{option("algorithm", &LegalizerOptions::algorithm,
+                                 "the legalizer that runs", algorithms)};
+    }
+};
+
+struct DetailedPlacerOptions {
+    static constexpr Component component = Component::DetailedPlacer;
+    static constexpr std::array<std::string_view, 2> algorithms{"fastdp", "abcdplace"};
+
+    std::string algorithm = "fastdp";
+
+    static constexpr auto getConfigurableOptions() {
+        return std::tuple{option("algorithm", &DetailedPlacerOptions::algorithm,
+                                 "the detailed placer that runs", algorithms)};
     }
 };
 
