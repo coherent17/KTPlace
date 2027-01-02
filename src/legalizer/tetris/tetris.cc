@@ -119,8 +119,7 @@ std::vector<RowTrack> TetrisLegalizer::buildRows() const {
     std::vector<RowTrack> out;
     const std::vector<BBox> fixedBoxes = db.getFixedCellBoxes();
     for (const Row &info : db.getFencedRows()) {
-        RowTrack track{
-            .y = info.coordinate, .height = info.height, .sites = info.sites, .segments = {}};
+        RowTrack track{.y = info.y, .height = info.height, .sites = info.sites, .segments = {}};
         for (const Subrow &open : getFreeSubrows(info, fixedBoxes, eps)) {
             track.segments.push_back({.x = open.x, .region = open.region, .gaps = {open.x}});
         }

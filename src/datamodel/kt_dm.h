@@ -1,7 +1,6 @@
 #pragma once
 
 #include "datamodel/kt_constraintMgr.h"
-#include "datamodel/kt_die.h"
 #include "datamodel/kt_graph.h"
 #include "datamodel/kt_rows.h"
 #include "datamodel/kt_solution.h"
@@ -71,21 +70,15 @@ public:
     void setCellFixed(std::size_t cellId, bool fixed);
     void setCellFixed(std::string_view cellName, bool fixed);
 
-    std::size_t addRow(double coordinate, double height, double sitewidth, double sitespacing);
-    std::size_t addSubrow(std::size_t rowId, double originX, double numSites);
+    void addRow(const BBox &box, double sitePitch = 1.0);
     [[nodiscard]] std::size_t getNumRows() const;
-    [[nodiscard]] const std::vector<RowInfo> &getRows() const;
+    [[nodiscard]] const std::vector<Row> &getRows() const;
 
-    [[nodiscard]] const DieInfo &getDie() const {
-        return dieInfo;
-    }
-
-    void setDieArea(const BBox &box);
-
-    [[nodiscard]] BBox getPlacementDieBox() const;
+    void setDieArea(const BBox &area);
+    [[nodiscard]] BBox getDie() const;
 
     [[nodiscard]] double getRowHeight() const;
-    [[nodiscard]] std::vector<std::size_t> getCellsTallerThan(std::size_t rows) const;
+    [[nodiscard]] std::vector<std::size_t> getCellsTallerThan(std::size_t numRows) const;
     [[nodiscard]] std::vector<Row> getFencedRows() const;
     [[nodiscard]] std::vector<RowSegment> getRowSegments() const;
     [[nodiscard]] double getFreeRowArea() const;
@@ -110,7 +103,8 @@ private:
     [[nodiscard]] std::vector<Defect> getLegalityCounts() const;
 
     Graph graph;
-    DieInfo dieInfo;
+    std::vector<Row> rows;
+    BBox dieArea = BBox::getEmpty();
     ConstraintMgr fences;
 };
 

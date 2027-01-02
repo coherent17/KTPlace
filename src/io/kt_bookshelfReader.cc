@@ -1,6 +1,5 @@
 #include "io/kt_bookshelfReader.h"
 
-#include "datamodel/kt_die.h"
 #include "datamodel/kt_dm.h"
 #include "datamodel/kt_graph.h"
 #include "geometry/kt_geometry.h"
@@ -120,39 +119,28 @@ void setPositions(ktDM &db, std::string_view text) {
     }
 }
 
-void addRow(ktDM &db, const RowInfo &row) {
-    std::optional<std::size_t> id;
-    for (const SubrowInfo &subrow : row.subrows) {
-        if (subrow.numSites > 0.0) {
-            id = id ? id : db.addRow(row.coordinate, row.height, row.sitewidth, row.sitespacing);
-            db.addSubrow(*id, subrow.originX, subrow.numSites);
-        }
-    }
-}
-
 void addRows(ktDM &db, std::string text) {
     std::ranges::transform(text, text.begin(), [](unsigned char c) {
         return static_cast<char>(std::tolower(c));
     });
-    RowInfo row;
+    Point origin;
+    double height = 0.0;
+    double sitePitch = 1.0;
     forEachEntry(text, '\n', [&](std::string_view line) {
         for (std::string_view key = takeWord(line); !key.empty(); key = takeWord(line)) {
             if (key == "corerow") {
-                row = RowInfo{.sitewidth = 1.0, .sitespacing = 1.0, .subrows = {}};
+                sitePitch = 1.0;
             } else if (key == "coordinate") {
-                row.coordinate = getNumber(takeValue(line));
+                origin.y = getNumber(takeValue(line));
             } else if (key == "height") {
-                row.height = getNumber(takeValue(line));
-            } else if (key == "sitewidth") {
-                row.sitewidth = getNumber(takeValue(line));
+                height = getNumber(takeValue(line));
             } else if (key == "sitespacing") {
-                row.sitespacing = getNumber(takeValue(line));
+                sitePitch = getNumber(takeValue(line));
             } else if (key == "subroworigin") {
-                row.subrows.push_back({.originX = getNumber(takeValue(line))});
+                origin.x = getNumber(takeValue(line));
             } else if (key == "numsites") {
-                row.subrows.back().numSites = getNumber(takeValue(line));
-            } else if (key == "end") {
-                addRow(db, row);
+                const double width = getNumber(takeValue(line)) * sitePitch;
+                db.addRow(BBox::of(origin.x, origin.y, width, height), sitePitch);
             }
         }
     });

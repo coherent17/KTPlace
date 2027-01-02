@@ -1,9 +1,9 @@
 #include "gui/kt_layout.h"
 
 #include "datamodel/kt_constraintMgr.h"
-#include "datamodel/kt_die.h"
 #include "datamodel/kt_dm.h"
 #include "datamodel/kt_graph.h"
+#include "datamodel/kt_rows.h"
 #include "geometry/kt_geometry.h"
 #include "util/kt_parallel.h"
 
@@ -79,16 +79,6 @@ void addNets(LayoutGeometry &geometry, const Graph &graph) {
         }
         geometry.cellNetStart.push_back(static_cast<std::uint32_t>(geometry.cellNet.size()));
     }
-}
-
-void addRows(LayoutGeometry &geometry, const std::vector<RowInfo> &rows) {
-    for (const RowInfo &row : rows) {
-        geometry.rows.emplace_back(Point(row.getXlo(), row.coordinate),
-                                   Point(row.getXhi(), row.coordinate + row.height));
-    }
-    std::ranges::stable_sort(geometry.rows, {}, [](const BBox &row) {
-        return row.lowerLeft.y;
-    });
 }
 
 HeatMap getEmptyMap(const LayoutGeometry &geometry) {
@@ -180,8 +170,11 @@ std::shared_ptr<const LayoutGeometry> LayoutGeometry::of(const ktDM &db) {
     auto geometry = std::make_shared<LayoutGeometry>();
     addCells(*geometry, db.getGraph());
     addNets(*geometry, db.getGraph());
-    addRows(*geometry, db.getRows());
-    geometry->die = db.getPlacementDieBox();
+    for (const Row &row : db.getRows()) {
+        geometry->rows.push_back(
+            row.getBox(Interval(row.subrows.front().x.start, row.subrows.back().x.end)));
+    }
+    geometry->die = db.getDie();
     const double freeArea = db.getFreeRowArea();
     geometry->utilisation = freeArea > 0.0 ? db.getMovableArea() / freeArea : 0.0;
     return geometry;

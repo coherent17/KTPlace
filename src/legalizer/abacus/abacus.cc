@@ -174,8 +174,7 @@ private:
 std::vector<RowTrack> AbacusLegalizer::buildTracks(bool mirrored) const {
     std::vector<RowTrack> tracks;
     for (const Row &row : db.getFencedRows()) {
-        RowTrack track{
-            .y = row.coordinate, .height = row.height, .sites = row.sites, .subrows = {}};
+        RowTrack track{.y = row.y, .height = row.height, .sites = row.sites, .subrows = {}};
         const double narrowest = row.sites.pitch * static_cast<double>(opts.minSubrowSites);
         for (const Subrow &open : getFreeSubrows(row, fixedBoxes, 1e-9)) {
             if (open.x.getLength() >= narrowest) {

@@ -33,8 +33,7 @@ void connect(ktDM &db, const std::string &net, const std::string &a, const std::
 
 void makeMesh(ktDM &db) {
     for (int r = 0; r < static_cast<int>(side / rowHeight); ++r) {
-        const std::size_t row = db.addRow(r * rowHeight, rowHeight, 1.0, 1.0);
-        db.addSubrow(row, 0.0, side);
+        db.addRow(BBox::of(0.0, r * rowHeight, side, rowHeight));
     }
     const Point corners[4] = {Point(40.0, 40.0), Point(60.0, 40.0), Point(40.0, 60.0),
                               Point(60.0, 60.0)};

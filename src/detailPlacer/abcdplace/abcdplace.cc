@@ -435,7 +435,7 @@ void AbcdPlacer::addSets(std::span<const std::uint32_t> cells,
                          std::vector<std::vector<std::uint32_t>> &sets) const {
     constexpr double cellsPerBin = 4.0;
     constexpr std::int64_t reach = 8;
-    const BBox die = db.getPlacementDieBox();
+    const BBox die = db.getDie();
     const auto numBins = static_cast<std::int64_t>(
         std::ceil(std::sqrt(static_cast<double>(cells.size()) / cellsPerBin)));
     const auto getBin = [numBins](double position, const Interval &range) {

@@ -366,17 +366,17 @@ std::vector<Interval> TallCellPlacer::getFreeX(std::size_t cell, std::size_t bot
 Place TallCellPlacer::getNearestPlace(std::size_t cell) const {
     const Point target = wanted.getPosition(cell);
     Place best;
-    const auto above = std::ranges::lower_bound(rows, target.y, {}, &Row::coordinate);
+    const auto above = std::ranges::lower_bound(rows, target.y, {}, &Row::y);
     visitNearestRows(
         rows.size(), static_cast<std::size_t>(above - rows.begin()), TieBreak::Below,
         [&](std::size_t r) {
-            return std::abs(rows[r].coordinate - target.y);
+            return std::abs(rows[r].y - target.y);
         },
         [&](double dy) {
             return dy * dy < best.cost;
         },
         [&](std::size_t r) {
-            const double dy = rows[r].coordinate - target.y;
+            const double dy = rows[r].y - target.y;
             for (const Interval &gap : getFreeX(cell, r)) {
                 if (const std::optional<double> x =
                         rows[r].sites.getFittingSite(target.x, graph.getCell(cell).width, gap)) {
@@ -392,7 +392,7 @@ Place TallCellPlacer::getNearestPlace(std::size_t cell) const {
 
 void TallCellPlacer::put(std::size_t cell, const Place &place) {
     solution.x[cell] = place.x;
-    solution.y[cell] = rows[place.bottomRow].coordinate;
+    solution.y[cell] = rows[place.bottomRow].y;
     const std::vector<BBox> taken{BBox::of(solution.x[cell], solution.y[cell],
                                            graph.getCell(cell).width, graph.getCell(cell).height)};
     for (std::size_t r = place.bottomRow; r < place.bottomRow + getSpan(cell); ++r) {
@@ -428,22 +428,12 @@ Solution placeLargestFirst(const ktDM &db, std::vector<std::size_t> cells, Solut
     return placer.getSolution();
 }
 
-BBox getRowsBox(std::span<const Row> rows) {
-    BBox box = BBox::getEmpty();
-    for (const Row &row : rows) {
-        for (const Subrow &subrow : row.subrows) {
-            box.extend(BBox::of(subrow.x.start, row.coordinate, subrow.x.getLength(), row.height));
-        }
-    }
-    return box;
-}
-
 }  // namespace
 
 Solution placeMacros(const ktDM &db, const std::vector<std::size_t> &macros) {
     const ScopedTimer timer("macros");
     const std::vector<Row> rows = db.getFencedRows();
-    const BBox room = getRowsBox(rows);
+    const BBox room = getBoxAround(rows);
     MacroSeparator separator(
         rows.front().sites, SiteGrid{.origin = room.lowerLeft.y, .pitch = db.getRowHeight()}, room);
     for (const std::size_t macro : macros) {

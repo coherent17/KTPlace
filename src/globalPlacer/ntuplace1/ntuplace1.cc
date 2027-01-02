@@ -172,12 +172,11 @@ RatioPlacer::RatioPlacer(const ktDM &database, const Ntuplace1Options &options,
     const std::vector<BBox> obstacles = db.getFixedCellAndIoPinBoxes();
     const std::vector<Row> rows = db.getFencedRows();
     if (!rows.empty()) {
-        rowGrid = {.origin = rows.front().coordinate, .pitch = db.getRowHeight()};
+        rowGrid = {.origin = rows.front().y, .pitch = db.getRowHeight()};
     }
     for (const Row &row : rows) {
         for (const Subrow &piece : getFreeSubrows(row, obstacles, eps)) {
-            freePieces.push_back(
-                BBox::of(piece.x.start, row.coordinate, piece.x.getLength(), row.height));
+            freePieces.push_back(row.getBox(piece.x));
         }
     }
 }

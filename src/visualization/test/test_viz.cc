@@ -87,7 +87,7 @@ void addCells(ktDM &db, const std::vector<BBox> &boxes, bool isFixed = false) {
 
 void addRows(ktDM &db, int numRows, double height, double width) {
     for (int row = 0; row < numRows; ++row) {
-        (void)db.addSubrow(db.addRow(row * height, height, 1.0, 1.0), 0.0, width);
+        db.addRow(BBox::of(0.0, row * height, width, height));
     }
 }
 

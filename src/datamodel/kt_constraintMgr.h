@@ -9,6 +9,8 @@
 
 namespace ktplace {
 
+inline constexpr int noRegion = -1;
+
 struct Region {
     std::string name;
     std::vector<BBox> rects;

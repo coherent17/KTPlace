@@ -168,33 +168,14 @@ FenceDefects getFenceDefects(const Graph &graph, const ConstraintMgr &fences) {
     return defects;
 }
 
-std::vector<Row> getMergedRows(std::vector<Row> sortedRows) {
-    std::vector<Row> merged;
-    for (Row &row : sortedRows) {
-        if (merged.empty() || merged.back().coordinate != row.coordinate) {
-            merged.push_back(std::move(row));
-            continue;
-        }
-        std::vector<Subrow> &subrows = merged.back().subrows;
-        std::ranges::move(row.subrows, std::back_inserter(subrows));
-        std::ranges::stable_sort(subrows, {}, [](const Subrow &subrow) {
-            return subrow.x.start;
-        });
-    }
-    return merged;
-}
-
 std::vector<RowSegment> getOpenSegments(std::span<const Row> rows,
                                         std::span<const BBox> obstacles) {
     constexpr double tolerance = 1e-6;
     std::vector<RowSegment> segments;
     for (const Row &row : rows) {
         for (const Subrow &open : getFreeSubrows(row, obstacles, tolerance)) {
-            segments.push_back({.x = open.x,
-                                .y = row.coordinate,
-                                .sites = row.sites,
-                                .region = open.region,
-                                .cells = {}});
+            segments.push_back(
+                {.x = open.x, .y = row.y, .sites = row.sites, .region = open.region, .cells = {}});
         }
     }
     return segments;
@@ -246,9 +227,9 @@ RowDefects getRowDefects(const ktDM &db) {
         const BBox box = db.getGraph().getCell(c).getBox();
         const std::size_t span = getRowSpan(box.getHeight(), rowHeight);
         const auto bottom =
-            std::ranges::lower_bound(rows, box.lowerLeft.y - tolerance, {}, &Row::coordinate);
+            std::ranges::lower_bound(rows, box.lowerLeft.y - tolerance, {}, &Row::y);
         const auto first = static_cast<std::size_t>(bottom - rows.begin());
-        if (first == rows.size() || bottom->coordinate > box.lowerLeft.y + tolerance ||
+        if (first == rows.size() || bottom->y > box.lowerLeft.y + tolerance ||
             !isStacked(rows, first, span) ||
             !isInsideRows(std::span(rows).subspan(first, span), box.getX())) {
             ++defects.offRow;
@@ -393,32 +374,51 @@ void ktDM::setCellFixed(std::string_view cellName, bool fixed) {
     setCellFixed(getCellId(cellName), fixed);
 }
 
-std::size_t ktDM::addRow(double coordinate, double height, double sitewidth, double sitespacing) {
-    return dieInfo.addRow(coordinate, height, sitewidth, sitespacing);
-}
-
-std::size_t ktDM::addSubrow(std::size_t rowId, double originX, double numSites) {
-    return dieInfo.addSubrow(rowId, originX, numSites);
+void ktDM::addRow(const BBox &box, double sitePitch) {
+    if (!(box.getArea() > 0.0)) {
+        return;
+    }
+    const auto place = std::ranges::lower_bound(rows, box.lowerLeft.y, {}, &Row::y);
+    if (place == rows.end() || place->y != box.lowerLeft.y) {
+        rows.insert(place, Row{.y = box.lowerLeft.y,
+                               .height = box.getHeight(),
+                               .sites = {.origin = box.lowerLeft.x, .pitch = sitePitch},
+                               .subrows = {Subrow{.x = box.getX()}}});
+        return;
+    }
+    const auto next =
+        std::ranges::upper_bound(place->subrows, box.lowerLeft.x, {}, [](const Subrow &subrow) {
+            return subrow.x.start;
+        });
+    place->subrows.insert(next, Subrow{.x = box.getX()});
 }
 
 std::size_t ktDM::getNumRows() const {
-    return dieInfo.getNumRows();
+    return rows.size();
 }
 
-const std::vector<RowInfo> &ktDM::getRows() const {
-    return dieInfo.getRows();
+const std::vector<Row> &ktDM::getRows() const {
+    return rows;
 }
 
-void ktDM::setDieArea(const BBox &box) {
-    dieInfo.setDieArea(box);
+void ktDM::setDieArea(const BBox &area) {
+    dieArea = area;
+}
+
+BBox ktDM::getDie() const {
+    BBox die = dieArea;
+    die.extend(getBoxAround(rows));
+    for (const Vertex &cell : graph.getCells()) {
+        if (!cell.isMovable()) {
+            die.extend(BBox::of(cell.position.x, cell.position.y, std::max(cell.width, 1.0),
+                                std::max(cell.height, 1.0)));
+        }
+    }
+    return die;
 }
 
 const ConstraintMgr &ktDM::getConstraints() const {
     return fences;
-}
-
-BBox ktDM::getPlacementDieBox() const {
-    return ktplace::getPlacementDieBox(dieInfo, graph);
 }
 
 int ktDM::addFence(std::string name, std::vector<BBox> boxes) {
@@ -502,7 +502,7 @@ void ktDM::report() const {
 }
 
 std::vector<ktDM::Defect> ktDM::getLegalityCounts() const {
-    const BBox die = getPlacementDieBox();
+    const BBox die = getDie();
     const RowDefects row = getRowDefects(*this);
     std::vector<Defect> counts{
         {.what = "cells outside the die", .count = getCellsOutside(graph, die)},
@@ -561,52 +561,27 @@ double ktDM::getHpwl(const Solution &solution) const {
 
 double ktDM::getRowHeight() const {
     double smallest = std::numeric_limits<double>::infinity();
-    for (const RowInfo &row : getRows()) {
-        if (row.height > 0.0 && !row.subrows.empty()) {
-            smallest = std::min(smallest, row.height);
-        }
+    for (const Row &row : rows) {
+        smallest = std::min(smallest, row.height);
     }
     return smallest;
 }
 
-std::vector<std::size_t> ktDM::getCellsTallerThan(std::size_t rows) const {
+std::vector<std::size_t> ktDM::getCellsTallerThan(std::size_t numRows) const {
     const double rowHeight = getRowHeight();
     std::vector<std::size_t> cells = getMovableCells();
     std::erase_if(cells, [&](std::size_t c) {
-        return getRowSpan(graph.getCell(c).height, rowHeight) <= rows;
+        return getRowSpan(graph.getCell(c).height, rowHeight) <= numRows;
     });
     return cells;
 }
 
 std::vector<Row> ktDM::getFencedRows() const {
-    std::vector<FenceRect> rects;
-    int id = 0;
-    for (const Region &region : fences.getRegions()) {
-        for (const BBox &box : region.rects) {
-            rects.push_back(FenceRect{.box = box, .region = id});
-        }
-        ++id;
+    std::vector<Row> fencedRows = rows;
+    for (Row &row : fencedRows) {
+        row.subrows = getFencedSubrows(row, fences.getRegions());
     }
-    std::vector<Row> out;
-    out.reserve(getRows().size());
-    for (const RowInfo &source : getRows()) {
-        const SiteGrid sites{.origin = source.getXlo(),
-                             .pitch = source.getPitch() > 0.0 ? source.getPitch() : 1.0};
-        const Interval band(source.coordinate, source.coordinate + source.height);
-        Row &row = out.emplace_back(Row{.coordinate = source.coordinate,
-                                        .height = source.height,
-                                        .sites = sites,
-                                        .subrows = {}});
-        for (const SubrowInfo &s : source.subrows) {
-            const Interval x(s.getXlo(), s.getXhi(source.getPitch()));
-            if (x.end > x.start) {
-                std::ranges::copy(splitRowByFences(x, band, sites, rects),
-                                  std::back_inserter(row.subrows));
-            }
-        }
-    }
-    std::ranges::stable_sort(out, {}, &Row::coordinate);
-    return getMergedRows(std::move(out));
+    return fencedRows;
 }
 
 std::vector<RowSegment> ktDM::getRowSegments() const {
@@ -624,8 +599,8 @@ std::vector<RowSegment> ktDM::getRowSegments() const {
     std::erase_if(cells, [this](std::uint32_t c) {
         return graph.getCell(c).getArea() == 0.0;
     });
-    const std::vector<Row> rows = getFencedRows();
-    std::vector<RowSegment> segments = getOpenSegments(rows, obstacles);
+    const std::vector<Row> fencedRows = getFencedRows();
+    std::vector<RowSegment> segments = getOpenSegments(fencedRows, obstacles);
     for (std::vector<std::uint32_t> offRow = addToSegments(segments, cells, *this); !offRow.empty();
          offRow = addToSegments(segments, cells, *this)) {
         ktlog.warning("{} cell(s) are on no row and stay where they are", offRow.size());
@@ -635,7 +610,7 @@ std::vector<RowSegment> ktDM::getRowSegments() const {
         std::erase_if(cells, [&offRow](std::uint32_t c) {
             return std::ranges::binary_search(offRow, c);
         });
-        segments = getOpenSegments(rows, obstacles);
+        segments = getOpenSegments(fencedRows, obstacles);
     }
     for (RowSegment &segment : segments) {
         std::ranges::stable_sort(segment.cells, {}, [this](std::uint32_t c) {
@@ -753,7 +728,7 @@ std::uint32_t ktDM::getChecksum() const {
 }
 
 void ktDM::reportStatistics() const {
-    const double rowHeight = getRows().empty() ? 0.0 : getRows().front().height;
+    const double rowHeight = rows.empty() ? 0.0 : rows.front().height;
     std::size_t movable = 0;
     std::size_t fixed = 0;
     std::size_t macros = 0;
@@ -787,13 +762,13 @@ void ktDM::reportStatistics() const {
 
     std::size_t sites = 0;
     double siteWidth = 0.0;
-    for (const RowInfo &row : getRows()) {
-        siteWidth = std::max(siteWidth, row.getPitch());
-        for (const SubrowInfo &sub : row.subrows) {
-            sites += static_cast<std::size_t>(sub.numSites);
+    for (const Row &row : rows) {
+        siteWidth = std::max(siteWidth, row.sites.pitch);
+        for (const Subrow &subrow : row.subrows) {
+            sites += static_cast<std::size_t>(std::round(subrow.x.getLength() / row.sites.pitch));
         }
     }
-    const BBox box = getPlacementDieBox();
+    const BBox box = getDie();
     const double nets = static_cast<double>(std::max<std::size_t>(getNumNets(), 1));
 
     ReportTable t("Design statistics");

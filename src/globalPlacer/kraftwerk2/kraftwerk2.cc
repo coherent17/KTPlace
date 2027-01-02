@@ -102,7 +102,7 @@ private:
     const std::vector<std::size_t> cells = db.getMovableCells();
     std::vector<std::size_t> indexOfCell;
     const std::vector<BBox> fixedBoxes = db.getFixedCellBoxes();
-    const BBox die = db.getPlacementDieBox();
+    const BBox die = db.getDie();
     Solution solution = db.getSolution();
     Kraftwerk2Options opts;
     std::unique_ptr<PoissonSolver> potential;

@@ -1,9 +1,9 @@
 #include "visualization/kt_frame.h"
 
 #include "datamodel/kt_constraintMgr.h"
-#include "datamodel/kt_die.h"
 #include "datamodel/kt_dm.h"
 #include "datamodel/kt_graph.h"
+#include "datamodel/kt_rows.h"
 #include "geometry/kt_geometry.h"
 
 #include <algorithm>
@@ -12,13 +12,10 @@
 namespace ktplace {
 
 FrameScene::FrameScene(const ktDM &db)
-    : die(db.getPlacementDieBox()), fences(db.getConstraints().getRegions()) {
-    for (const RowInfo &row : db.getRows()) {
-        rows.push_back(row.coordinate);
+    : die(db.getDie()), fences(db.getConstraints().getRegions()) {
+    for (const Row &row : db.getRows()) {
+        rows.push_back(row.y);
     }
-    std::ranges::stable_sort(rows);
-    const auto repeated = std::ranges::unique(rows);
-    rows.erase(repeated.begin(), repeated.end());
 
     std::uint32_t id = 0;
     for (const Vertex &cell : db.getGraph().getCells()) {

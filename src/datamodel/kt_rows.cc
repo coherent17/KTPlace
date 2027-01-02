@@ -1,74 +1,89 @@
 #include "datamodel/kt_rows.h"
 
+#include "datamodel/kt_constraintMgr.h"
+#include "geometry/kt_geometry.h"
+
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <ranges>
+#include <span>
+#include <vector>
 
 namespace ktplace {
 
-std::vector<Subrow> splitRowByFences(const Interval &row, const Interval &band,
-                                     const SiteGrid &sites, const std::vector<FenceRect> &rects) {
-    constexpr double eps = 1e-9;
-    constexpr int blocked = -2;
-    struct Span {
-        Interval x;
-        int region;
+namespace {
+
+constexpr int partlyFenced = noRegion - 1;
+
+int getRegionAround(const BBox &piece, std::span<const Region> fences) {
+    int region = noRegion;
+    for (std::size_t id = 0; id < fences.size(); ++id) {
+        for (const BBox &box : fences[id].rects) {
+            if (box.contains(piece.lowerLeft) && box.contains(piece.upperRight)) {
+                return static_cast<int>(id);
+            }
+            region = box.isOverlapping(piece) ? partlyFenced : region;
+        }
+    }
+    return region;
+}
+
+std::vector<Subrow> cutAtFences(const BBox &subrow, std::span<const Region> fences) {
+    std::vector<double> cuts{subrow.lowerLeft.x, subrow.upperRight.x};
+    for (const Region &fence : fences) {
+        for (const BBox &box : fence.rects) {
+            if (box.isOverlapping(subrow)) {
+                const Interval x = box.getIntersection(subrow).getX();
+                cuts.insert(cuts.end(), {x.start, x.end});
+            }
+        }
+    }
+    std::ranges::sort(cuts);
+    std::vector<Subrow> pieces;
+    for (std::size_t i = 1; i < cuts.size(); ++i) {
+        if (cuts[i] > cuts[i - 1]) {
+            const BBox piece(Point(cuts[i - 1], subrow.lowerLeft.y),
+                             Point(cuts[i], subrow.upperRight.y));
+            pieces.push_back({.x = piece.getX(), .region = getRegionAround(piece, fences)});
+        }
+    }
+    return pieces;
+}
+
+}  // namespace
+
+std::vector<Subrow> getFencedSubrows(const Row &row, std::span<const Region> fences) {
+    constexpr double tolerance = 1e-9;
+    const Interval y(row.getY().start + tolerance, row.getY().end - tolerance);
+    const auto isSameRegion = [](const Subrow &a, const Subrow &b) {
+        return a.region == b.region;
     };
-    std::vector<Span> spans;
-    for (const FenceRect &rc : rects) {
-        const Interval x = rc.box.getX();
-        const Interval y = rc.box.getY();
-        if (!(y.end > band.start + eps && y.start < band.end - eps) ||
-            !(x.end > row.start && x.start < row.end)) {
-            continue;
-        }
-        const bool covers = y.start <= band.start + eps && y.end >= band.end - eps;
-        spans.push_back(Span{.x = x, .region = covers ? rc.region : blocked});
-    }
-    if (spans.empty()) {
-        return {Subrow{.x = row, .region = noRegion}};
-    }
-    std::vector<double> cuts{row.start, row.end};
-    for (const Span &sp : spans) {
-        if (sp.x.start > row.start && sp.x.start < row.end) {
-            cuts.push_back(sp.x.start);
-        }
-        if (sp.x.end > row.start && sp.x.end < row.end) {
-            cuts.push_back(sp.x.end);
-        }
-    }
-    std::sort(cuts.begin(), cuts.end());
-    cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
-    const auto labelOf = [&](double mid) {
-        int label = noRegion;
-        for (const Span &sp : spans) {
-            if (mid <= sp.x.start || mid >= sp.x.end) {
-                continue;
-            }
-            if (sp.region != blocked) {
-                return sp.region;
-            }
-            label = blocked;
-        }
-        return label;
-    };
-    std::vector<Subrow> out;
-    std::size_t k = 0;
-    while (k + 1 < cuts.size()) {
-        const int label = labelOf(0.5 * (cuts[k] + cuts[k + 1]));
-        std::size_t e = k + 1;
-        while (e + 1 < cuts.size() && labelOf(0.5 * (cuts[e] + cuts[e + 1])) == label) {
-            ++e;
-        }
-        if (label != blocked) {
-            const Interval piece(cuts[k] == row.start ? row.start : sites.getSiteAtOrAfter(cuts[k]),
-                                 cuts[e] == row.end ? row.end : sites.getSiteAtOrBefore(cuts[e]));
-            if (piece.end > piece.start + eps) {
-                out.push_back(Subrow{.x = piece, .region = label});
+    std::vector<Subrow> fenced;
+    for (const Subrow &subrow : row.subrows) {
+        const std::vector<Subrow> pieces =
+            cutAtFences(BBox(Point(subrow.x.start, y.start), Point(subrow.x.end, y.end)), fences);
+        for (const auto joined : pieces | std::views::chunk_by(isSameRegion)) {
+            const Interval cut(joined.front().x.start, joined.back().x.end);
+            const Interval x(
+                cut.start == subrow.x.start ? cut.start : row.sites.getSiteAtOrAfter(cut.start),
+                cut.end == subrow.x.end ? cut.end : row.sites.getSiteAtOrBefore(cut.end));
+            if (joined.front().region != partlyFenced && x.getLength() > tolerance) {
+                fenced.push_back({.x = x, .region = joined.front().region});
             }
         }
-        k = e;
     }
-    return out;
+    return fenced;
+}
+
+BBox getBoxAround(std::span<const Row> rows) {
+    BBox box = BBox::getEmpty();
+    for (const Row &row : rows) {
+        for (const Subrow &subrow : row.subrows) {
+            box.extend(row.getBox(subrow.x));
+        }
+    }
+    return box;
 }
 
 std::size_t getRowSpan(double cellHeight, double rowHeight) {
@@ -81,8 +96,7 @@ bool isStacked(std::span<const Row> rows, std::size_t bottom, std::size_t count)
         return false;
     }
     for (std::size_t k = bottom + 1; k < bottom + count; ++k) {
-        const double top = rows[k - 1].coordinate + rows[k - 1].height;
-        if (std::abs(rows[k].coordinate - top) > tolerance) {
+        if (std::abs(rows[k].y - rows[k - 1].getY().end) > tolerance) {
             return false;
         }
     }
@@ -104,11 +118,10 @@ std::vector<Interval> getBlockedX(const Interval &band, std::span<const BBox> bo
 
 std::vector<Subrow> getFreeSubrows(const Row &row, std::span<const BBox> blockages,
                                    double tolerance) {
-    const Interval band(row.coordinate, row.coordinate + row.height);
-    const std::vector<Interval> blocked = getBlockedX(band, blockages, tolerance);
+    const std::vector<Interval> taken = getBlockedX(row.getY(), blockages, tolerance);
     std::vector<Subrow> open;
     for (const Subrow &subrow : row.subrows) {
-        for (const Interval &x : getUncovered(subrow.x, blocked)) {
+        for (const Interval &x : getUncovered(subrow.x, taken)) {
             if (x.getLength() > tolerance) {
                 open.push_back({.x = x, .region = subrow.region});
             }

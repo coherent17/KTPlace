@@ -1,7 +1,6 @@
 #include "globalPlacer/cluster/cluster.h"
 
 #include "datamodel/kt_constraintMgr.h"
-#include "datamodel/kt_die.h"
 #include "datamodel/kt_dm.h"
 #include "datamodel/kt_graph.h"
 #include "datamodel/kt_rows.h"
@@ -108,12 +107,10 @@ std::vector<std::vector<std::uint32_t>> ClusteredDesign::getClusters(
 }
 
 void ClusteredDesign::addRows() {
-    design.setDieArea(db.getDie().getDieArea());
-    for (const RowInfo &row : db.getRows()) {
-        const std::size_t id =
-            design.addRow(row.coordinate, row.height, row.sitewidth, row.sitespacing);
-        for (const SubrowInfo &subrow : row.subrows) {
-            design.addSubrow(id, subrow.originX, subrow.numSites);
+    design.setDieArea(db.getDie());
+    for (const Row &row : db.getRows()) {
+        for (const Subrow &subrow : row.subrows) {
+            design.addRow(row.getBox(subrow.x), row.sites.pitch);
         }
     }
     for (const Region &region : db.getConstraints().getRegions()) {
